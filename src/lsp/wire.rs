@@ -52,19 +52,8 @@ pub fn uri(path: &Path) -> String {
 }
 
 pub fn path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?.as_bytes();
-    let mut out = Vec::with_capacity(rest.len());
-    let mut at = 0;
-    while let Some(&b) = rest.get(at) {
-        let hex = rest
-            .get(at + 1..at + 3)
-            .filter(|_| b == b'%')
-            .and_then(|h| std::str::from_utf8(h).ok())
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        out.push(hex.unwrap_or(b));
-        at += if hex.is_some() { 3 } else { 1 };
-    }
-    String::from_utf8(out).ok().map(PathBuf::from)
+    let rest = uri.strip_prefix("file://")?;
+    Some(PathBuf::from(crate::search::percent_decoded(rest)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -178,7 +178,11 @@ impl Server {
     }
 
     fn died(&mut self, at: Instant) {
-        worker::set(&self.state, after_death(self.died, at));
+        let state = after_death(self.died, at);
+        if state == State::Down {
+            self.parked = Docs::default();
+        }
+        worker::set(&self.state, state);
         self.died = Some(at);
     }
 }

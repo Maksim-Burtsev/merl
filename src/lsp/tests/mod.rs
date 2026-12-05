@@ -510,6 +510,7 @@ fn a_uri_round_trips_and_text_before_a_header_is_skipped() {
     let path = Path::new("/p/@scope/a b%#é+.ts");
     assert_eq!(wire::path(&wire::uri(path)).as_deref(), Some(path));
     assert_eq!(wire::uri(Path::new("/a b")), "file:///a%20b");
+    assert_eq!(wire::path("file:///a%+1b"), Some(PathBuf::from("/a%+1b")));
     let stream = b"\nrunning 1 test\nContent-Length: 2\r\n\r\n{}";
     assert_eq!(wire::read(&mut &stream[..]), Some(json!({})));
 }
