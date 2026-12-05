@@ -371,6 +371,76 @@ fn the_usual_toolchain_folders_are_the_home_s_and_homebrew_s() {
 }
 
 #[test]
+fn the_listing_names_each_language_s_server_or_every_place_looked() {
+    let dir = scratch("listing");
+    let main = dir.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("a.py"), "\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "a.py"]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    );
+    let m = machine(&dir, &["bin"]);
+    std::fs::create_dir_all(dir.join("empty")).unwrap();
+    assert_eq!(
+        listing(&dir.join("empty"), &m),
+        "no Python or Rust files here\n"
+    );
+    git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
+    let wt = dir.join("wt");
+    std::fs::write(wt.join("lib.rs"), "\n").unwrap();
+    std::fs::write(wt.join("ui.ts"), "\n").unwrap();
+    program(&main.join(".venv/bin/python"));
+    let based = dir.join("node_modules/basedpyright/langserver.index.js");
+    program(&based);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    symlink(&based, dir.join("bin/pyright-langserver")).unwrap();
+    let (d, mn, w) = (dir.display(), main.display(), wt.display());
+    let zed = zed(&dir);
+    assert_eq!(
+        listing(&wt, &m),
+        format!(
+            "Python     pyright-langserver  {d}/bin/pyright-langserver
+           runs {d}/node_modules/basedpyright/langserver.index.js
+           python {mn}/.venv/bin/python
+           borrowed from the main checkout {mn}
+Rust       none of rust-analyzer in:
+             {w}/node_modules/.bin
+             {d}/bin
+             {d}/home/.local/share/nvim/mason/bin
+             {}
+             {d}/toolchain
+TypeScript no node_modules in this worktree
+",
+            zed.display()
+        )
+    );
+    std::fs::create_dir_all(wt.join("node_modules")).unwrap();
+    program(&wt.join("ra/rust-analyzer"));
+    let mut m = m;
+    m.config.insert(
+        "rust".into(),
+        ServerSetting::Command("ra/rust-analyzer".into()),
+    );
+    m.config.insert("python".into(), ServerSetting::On(false));
+    assert_eq!(
+        listing(&wt, &m),
+        "Python     off in config.toml\nRust       rust-analyzer  ra/rust-analyzer\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn compile_commands_are_looked_for_where_builds_put_them() {
     let dir = scratch("cc");
     assert_eq!(compile_commands(&dir), None);

@@ -7,13 +7,17 @@ use crate::real::canonicalize;
 use crate::theme::ServerSetting;
 
 pub struct Language {
+    pub name: &'static str,
     pub key: &'static str,
+    pub extensions: &'static [&'static str],
     pub programs: &'static [(&'static str, &'static [&'static str])],
 }
 
 pub const LANGUAGES: &[Language] = &[
     Language {
+        name: "Python",
         key: "python",
+        extensions: &["py", "pyi"],
         programs: &[
             ("basedpyright-langserver", &["--stdio"]),
             ("pyright-langserver", &["--stdio"]),
@@ -22,7 +26,9 @@ pub const LANGUAGES: &[Language] = &[
         ],
     },
     Language {
+        name: "Rust",
         key: "rust",
+        extensions: &["rs"],
         programs: &[("rust-analyzer", &[])],
     },
 ];
@@ -155,7 +161,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     let places = places(root, python.as_ref().map(|(v, _)| v.as_path()), machine);
     for (name, args) in &programs {
         let program = if name.contains('/') {
-            Some(PathBuf::from(name)).filter(|p| executable(p))
+            Some(root.join(name)).filter(|p| executable(p))
         } else {
             places.iter().find_map(|p| p.find(name))
         };
@@ -283,6 +289,61 @@ pub fn compile_commands(root: &Path) -> Option<PathBuf> {
         .into_iter()
         .chain(cmake)
         .find(|d| d.join("compile_commands.json").is_file())
+}
+
+pub fn listing(folder: &Path, machine: &Machine) -> String {
+    let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let mut extensions = std::collections::HashSet::new();
+    for entry in ignore::Walk::new(&folder).flatten() {
+        if let Some(e) = entry.path().extension().and_then(OsStr::to_str) {
+            extensions.insert(e.to_owned());
+        }
+    }
+    let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
+    let row = |label: &str, text: String| format!("{label:<11}{text}\n");
+    let mut out = String::new();
+    for lang in LANGUAGES {
+        if !lang.extensions.iter().any(|e| extensions.contains(*e)) {
+            continue;
+        }
+        match find(lang, &folder, machine) {
+            Found::Server(s) => {
+                let name = s.program.file_name().unwrap_or_default().to_string_lossy();
+                out.push_str(&row(lang.name, format!("{name}  {}", shown(&s.program))));
+                if s.real != s.program {
+                    out.push_str(&row("", format!("runs {}", shown(&s.real))));
+                }
+                if let Some(python) = &s.python_path {
+                    out.push_str(&row("", format!("python {}", shown(python))));
+                }
+                if let Some(b) = &s.borrowed {
+                    let main = b.main.display();
+                    out.push_str(&row("", format!("borrowed from the main checkout {main}")));
+                }
+            }
+            Found::Off => out.push_str(&row(lang.name, "off in config.toml".into())),
+            Found::Missing { names, looked } => {
+                out.push_str(&row(lang.name, format!("none of {} in:", names.join(", "))));
+                for place in looked {
+                    out.push_str(&row("", format!("  {}", place.display())));
+                }
+            }
+        }
+    }
+    let typescript = ["ts", "tsx", "mts", "cts"]
+        .iter()
+        .any(|e| extensions.contains(*e));
+    if typescript && checkouts(&folder).is_some() && !folder.join("node_modules").is_dir() {
+        out.push_str(&row(
+            "TypeScript",
+            "no node_modules in this worktree".into(),
+        ));
+    }
+    if out.is_empty() {
+        let names: Vec<&str> = LANGUAGES.iter().map(|l| l.name).collect();
+        out = format!("no {} files here\n", names.join(" or "));
+    }
+    out
 }
 
 #[cfg(test)]

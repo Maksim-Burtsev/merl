@@ -48,3 +48,9 @@ key Enter
 sleep 0.3
 sleep 0.2
 wait the call inside NoteStore.
+# --servers lists the language server merl finds for each language of the folder and where it
+# is, here one named in [servers] in config.toml and one turned off there, so the screen is the
+# same on every machine (#1658).
+run mkdir -p bin && printf '#!/bin/sh\n' > bin/pylsp && chmod +x bin/pylsp && printf '[servers]\npython = "bin/pylsp"\nrust = false\n' >> "$HOME/.config/merl/config.toml"
+merl --servers
+wait merl exited: 0

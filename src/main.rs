@@ -19,7 +19,7 @@ mod search;
     not(test),
     expect(
         dead_code,
-        reason = "only --servers and #1659 call the finder, neither built yet"
+        reason = "Borrowed::in_worktree and compile_commands wait for #1659 and #1662 to call them"
     )
 )]
 mod servers;
@@ -144,6 +144,12 @@ struct Cli {
                 order, the files to skip, answers to your notes), and exit"
     )]
     for_agents: bool,
+    #[arg(
+        long,
+        help = "Print the language server merl finds for each language here and where it is, or \
+                every place it looked, and exit"
+    )]
+    servers: bool,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -241,6 +247,12 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let config = theme::config()?;
+    if cli.servers {
+        let here = resolve(cli.target.as_deref())?.project_root;
+        let machine = servers::Machine::here(config.servers);
+        print_even_to_a_closed_pipe(&servers::listing(&here, &machine));
+        return Ok(());
+    }
     let (theme, name) = match cli.theme.clone() {
         Some(name) => (theme::load(&name)?, name),
         None => (theme::load_configured(&config.theme)?, config.theme.clone()),

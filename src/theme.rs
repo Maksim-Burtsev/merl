@@ -685,7 +685,7 @@ fn mix(fg: SynColor, bg: SynColor, percent: u32) -> SynColor {
     not(test),
     expect(
         dead_code,
-        reason = "language_servers and servers wait for #1659 to start a server"
+        reason = "language_servers waits for #1659 to start a server"
     )
 )]
 pub struct Config {
