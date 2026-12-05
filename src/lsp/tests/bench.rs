@@ -153,7 +153,7 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
     let mut out = std::fs::File::create(&job.out).unwrap();
     for (name, line, col) in &job.cursors {
         let file = job.top.join(name);
-        let root = root(&file, &job.top);
+        let root = root(&file, &job.top, servers.keys());
         let server = servers
             .entry(root.clone())
             .or_insert_with(|| Server::start(launch(), &root, job.log.clone()));

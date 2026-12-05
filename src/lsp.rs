@@ -205,7 +205,18 @@ fn after_death(before: Option<Instant>, at: Instant) -> State {
     }
 }
 
-pub fn root(file: &Path, top: &Path) -> PathBuf {
+/// The root of the server `file` goes to. `running` are the roots of the servers
+/// already running for its language: the nearest one above the file wins, so a
+/// project gets one server. Else the nearest marker, the Cargo workspace for Rust.
+pub fn root<'a>(
+    file: &Path,
+    top: &Path,
+    running: impl IntoIterator<Item = &'a PathBuf>,
+) -> PathBuf {
+    let under = running.into_iter().filter(|r| file.starts_with(r));
+    if let Some(r) = under.max_by_key(|r| r.components().count()) {
+        return r.clone();
+    }
     let markers = markers(language_id(file));
     let dirs: Vec<&Path> = file
         .ancestors()
@@ -217,9 +228,41 @@ pub fn root(file: &Path, top: &Path) -> PathBuf {
             .find(|d| names.iter().any(|n| d.join(n).exists()))
             .map(|d| d.to_path_buf())
     };
-    found(markers)
+    let nearest = found(markers);
+    let workspace = (language_id(file) == "rust")
+        .then(|| workspace(nearest.as_deref()?, &dirs))
+        .flatten();
+    workspace
+        .or(nearest)
         .or_else(|| found(&[".git"]))
         .unwrap_or_else(|| top.to_path_buf())
+}
+
+/// The nearest `Cargo.toml` at or above `package` whose `[workspace]` takes it
+/// in: listed in `members` (`*` and `?` globs) and not under an `exclude`.
+// ponytail: no implicit members (path dependencies) and no `package.workspace`.
+fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
+    let at = dirs.iter().position(|d| *d == package)?;
+    dirs[at..].iter().find_map(|d| {
+        let text = std::fs::read_to_string(d.join("Cargo.toml")).ok()?;
+        let table = toml::from_str::<toml::Table>(&text).ok()?;
+        let ws = table.get("workspace")?;
+        let rel = package.strip_prefix(d).ok()?.to_str()?;
+        let listed = |key: &str| {
+            (ws.get(key).and_then(|v| v.as_array()).into_iter().flatten())
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim_start_matches("./").trim_end_matches('/').to_owned())
+                .collect::<Vec<_>>()
+        };
+        let glob = |m: &str| {
+            let re = regex::escape(m).replace(r"\*", "[^/]*").replace(r"\?", "[^/]");
+            regex::Regex::new(&format!("^{re}$")).is_ok_and(|r| r.is_match(rel))
+        };
+        let member = rel.is_empty()
+            || listed("members").iter().any(|m| glob(m))
+                && !listed("exclude").iter().any(|e| Path::new(rel).starts_with(e));
+        member.then(|| d.to_path_buf())
+    })
 }
 
 fn markers(language_id: &str) -> &'static [&'static str] {
