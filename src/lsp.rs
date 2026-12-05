@@ -10,11 +10,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use worker::{Ask, Docs, Ended, Event, Paths};
+use worker::{Ask, Docs, Ended, Event, FIRST_REQUEST, Paths};
 
 const RESTART_WINDOW: Duration = Duration::from_secs(30);
 const QUIT_GRACE: Duration = Duration::from_millis(500);
-const FIRST_REQUEST: u64 = 2;
 
 pub struct Launch {
     pub command: PathBuf,
@@ -97,10 +96,8 @@ impl Server {
         self.reap();
         match &self.running {
             Some((events, _)) => drop(events.send(Event::Open(path.to_path_buf(), text))),
-            None => drop(
-                self.parked
-                    .show(self.paths.doc(path.to_path_buf(), text), usize::MAX),
-            ),
+            None if worker::get(&self.state) == State::Down => {}
+            None => drop(self.parked.show(self.paths.doc(path.to_path_buf(), text))),
         }
     }
 

@@ -471,15 +471,15 @@ fn open_files_are_closed_oldest_first_once_their_text_passes_the_budget() {
         text: text.to_owned(),
         version: 1,
     };
-    let mut docs = Docs::default();
-    assert_eq!(docs.show(doc("a", "0123456789"), 25), (Shown::New, vec![]));
-    assert_eq!(docs.show(doc("b", "0123456789"), 25), (Shown::New, vec![]));
-    assert_eq!(docs.show(doc("a", "0123456789"), 25), (Shown::Same, vec![]));
-    let (shown, closed) = docs.show(doc("c", "0123456789"), 25);
+    let mut docs = Docs::under(25);
+    assert_eq!(docs.show(doc("a", "0123456789")), (Shown::New, vec![]));
+    assert_eq!(docs.show(doc("b", "0123456789")), (Shown::New, vec![]));
+    assert_eq!(docs.show(doc("a", "0123456789")), (Shown::Same, vec![]));
+    let (shown, closed) = docs.show(doc("c", "0123456789"));
     assert_eq!((shown, closed), (Shown::New, vec![doc("b", "0123456789")]));
-    let (shown, closed) = docs.show(doc("a", "changed"), 25);
+    let (shown, closed) = docs.show(doc("a", "changed"));
     assert_eq!((shown, closed.len()), (Shown::Changed, 0));
-    let (shown, closed) = docs.show(doc("big", &"x".repeat(40)), 25);
+    let (shown, closed) = docs.show(doc("big", &"x".repeat(40)));
     assert_eq!((shown, closed.len()), (Shown::New, 2));
 }
 

@@ -15,6 +15,7 @@ const OPEN_BUDGET: usize = 32 << 20;
 const STDERR_LINES: usize = 20;
 const INITIALIZE: u64 = 0;
 const SHUTDOWN: u64 = 1;
+pub const FIRST_REQUEST: u64 = SHUTDOWN + 1;
 const REAP_AFTER_DEATH: Duration = Duration::from_millis(200);
 
 pub enum Event {
@@ -56,13 +57,26 @@ pub enum Shown {
     Same,
 }
 
-#[derive(Default)]
 pub struct Docs {
     open: Vec<Doc>,
+    budget: usize,
+}
+
+impl Default for Docs {
+    fn default() -> Self {
+        Self::under(OPEN_BUDGET)
+    }
 }
 
 impl Docs {
-    pub fn show(&mut self, doc: Doc, budget: usize) -> (Shown, Vec<Doc>) {
+    pub fn under(budget: usize) -> Self {
+        Self {
+            open: Vec::new(),
+            budget,
+        }
+    }
+
+    pub fn show(&mut self, doc: Doc) -> (Shown, Vec<Doc>) {
         let shown = if let Some(at) = self.open.iter().position(|d| d.path == doc.path) {
             let mut old = self.open.remove(at);
             let shown = if old.text == doc.text {
@@ -79,7 +93,8 @@ impl Docs {
             Shown::New
         };
         let mut closed = Vec::new();
-        while self.open.len() > 1 && self.open.iter().map(|d| d.text.len()).sum::<usize>() > budget
+        while self.open.len() > 1
+            && self.open.iter().map(|d| d.text.len()).sum::<usize>() > self.budget
         {
             closed.push(self.open.remove(0));
         }
@@ -397,7 +412,7 @@ impl Worker {
 
     fn open(&mut self, path: PathBuf, text: String) {
         let doc = self.paths.doc(path, text);
-        let (shown, closed) = self.docs.show(doc, OPEN_BUDGET);
+        let (shown, closed) = self.docs.show(doc);
         for doc in closed {
             self.sync_close(&doc);
         }
