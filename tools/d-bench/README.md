@@ -113,6 +113,10 @@ merl's answers depend on the Julia it finds: the baseline is scored with Julia 1
 `<servers>/julia-1.11.7` (the same julialang-s3 tarball) and the depot in `<servers>/julia-depot`,
 which `run` puts on `PATH` and in `JULIA_DEPOT_PATH`. Without them it stops: on 2026-11-02 the
 row scored without Julia showed 70 cursors worse that were the machine, not the change.
+DataFrames.jl's install adds `Documenter` (from `docs/Project.toml`) and `CategoricalArrays`
+(the `test` target) to that depot through a throwaway environment: `Pkg.instantiate()` fetches
+neither, and without them `julia0160` and `julia0248` score `none` (#1630). It skips
+precompiling, since merl reads only the packages' sources.
 
 Nix (nix-darwin, 2026-10-02) was judged the same way: `nil` and `nixd` both need `nix` itself,
 `nil` already to build. A name a function argument, a `let` or an `inherit (lib)` binds answers
