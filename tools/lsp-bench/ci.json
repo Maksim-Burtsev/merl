@@ -1,0 +1,224 @@
+{
+  "about": "The in-CI set of the client's bench (#1661): made-up cursors on the protocol's edges, each answered by the stand-in server with `reply` and landed where `expect` says, as path from the root, line and byte column. `$root` and `$outside` are the URIs of the server's root and of a folder beside it. Every expectation is read from the protocol, not from what the client did. A cursor marked `known` names the open issue of a difference the client still has: the test fails once it lands, so the mark comes off with the fix.",
+  "groups": [
+    {
+      "name": "a server that counts in UTF-16, the protocol's default",
+      "initialize": { "result": { "capabilities": {} } },
+      "files": {
+        "a.rs": "fn a() {}\nfn b() { a() }\n",
+        "b.rs": "use x;\n\nfn é𝄞b() {}\n",
+        "crlf.py": "x = 1\r\ndéf = 2\r\n",
+        "comb.ts": "const café = 1;\n",
+        "space dir/é file.rs": "fn z() {}\n",
+        "n.rs": "fn a() {}\nfn ñ() {}",
+        "u.rs": "fn u() {}\n",
+        "$outside/lib.rs": "pub fn é() {}\n"
+      },
+      "cursors": [
+        {
+          "name": "one Location",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "a list of one Location",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": [{ "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } }] },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "two Locations in two files, in the server's order",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": [
+            { "uri": "$root/b.rs", "range": { "start": { "line": 2, "character": 6 }, "end": { "line": 2, "character": 7 } } },
+            { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } }
+          ] },
+          "expect": [["b.rs", 2, 9], ["a.rs", 0, 3]]
+        },
+        {
+          "name": "a LocationLink lands on its selection range, not its whole range",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": [{
+            "originSelectionRange": { "start": { "line": 1, "character": 9 }, "end": { "line": 1, "character": 10 } },
+            "targetUri": "$uri",
+            "targetRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 9 } },
+            "targetSelectionRange": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } }
+          }] },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "two LocationLinks",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": [
+            { "targetUri": "$uri",
+              "targetRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 9 } },
+              "targetSelectionRange": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } },
+            { "targetUri": "$root/n.rs",
+              "targetRange": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 10 } },
+              "targetSelectionRange": { "start": { "line": 1, "character": 3 }, "end": { "line": 1, "character": 4 } } }
+          ] },
+          "expect": [["a.rs", 0, 3], ["n.rs", 1, 3]]
+        },
+        {
+          "name": "null is no definition",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 0,
+          "reply": { "result": null },
+          "expect": []
+        },
+        {
+          "name": "an empty list is no definition",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 0,
+          "reply": { "result": [] },
+          "expect": []
+        },
+        {
+          "name": "an error is no definition",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "error": { "code": -32603, "message": "the stand-in failed on purpose" } },
+          "expect": []
+        },
+        {
+          "name": "a place that is not a file is dropped",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": [{ "uri": "jdt://contents/rt.jar/java.lang/String.class", "range": { "start": { "line": 9, "character": 0 }, "end": { "line": 9, "character": 1 } } }] },
+          "expect": []
+        },
+        {
+          "name": "a place that is not a file is dropped and the file beside it kept",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": [
+            { "uri": "untitled:Untitled-1", "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } } },
+            { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } }
+          ] },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "a reply after 300 ms",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "after_ms": 300, "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "a log message and a request of the server's come before the reply",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": {
+            "send": [
+              { "jsonrpc": "2.0", "method": "window/logMessage", "params": { "type": 3, "message": "looking" } },
+              { "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": { "items": [{ "section": "x" }] } }
+            ],
+            "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } }
+          },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "a file merl has not opened is counted from its text on disk, a surrogate pair as two units",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$root/b.rs", "range": { "start": { "line": 2, "character": 6 }, "end": { "line": 2, "character": 7 } } } },
+          "expect": [["b.rs", 2, 9]]
+        },
+        {
+          "name": "a CRLF line counts no carriage return",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$root/crlf.py", "range": { "start": { "line": 1, "character": 3 }, "end": { "line": 1, "character": 4 } } } },
+          "expect": [["crlf.py", 1, 4]]
+        },
+        {
+          "name": "a combining accent is a unit of its own",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$root/comb.ts", "range": { "start": { "line": 0, "character": 11 }, "end": { "line": 0, "character": 12 } } } },
+          "expect": [["comb.ts", 0, 12]]
+        },
+        {
+          "name": "a URI with a space and an accent, percent-encoded in capitals",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$root/space%20dir/%C3%A9%20file.rs", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["space dir/é file.rs", 0, 3]]
+        },
+        {
+          "name": "a URI percent-encoded in small letters",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$root/space%20dir/%c3%a9%20file.rs", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["space dir/é file.rs", 0, 3]]
+        },
+        {
+          "name": "a file outside the root keeps its own path",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$outside/lib.rs", "range": { "start": { "line": 0, "character": 8 }, "end": { "line": 0, "character": 9 } } } },
+          "expect": [["$outside/lib.rs", 0, 9]]
+        },
+        {
+          "name": "a character past the end of the line falls back to the line's end",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 99 }, "end": { "line": 0, "character": 99 } } } },
+          "expect": [["a.rs", 0, 9]]
+        },
+        {
+          "name": "the last line of a file with no final newline",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$root/n.rs", "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 5 } } } },
+          "expect": [["n.rs", 1, 5]]
+        },
+        {
+          "name": "a line inserted unsaved is counted from merl's text, not the disk's",
+          "file": "u.rs", "text": "fn u() {}\nlet é𝄞 = u();\n", "line": 1, "col": 13,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 1, "character": 7 }, "end": { "line": 1, "character": 8 } } } },
+          "expect": [["u.rs", 1, 10]]
+        },
+        {
+          "name": "a press after the unsaved line is the same press again",
+          "file": "u.rs", "text": "fn u() {}\nlet é𝄞 = u();\n", "line": 1, "col": 13,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["u.rs", 0, 3]]
+        }
+      ]
+    },
+    {
+      "name": "a server that counts in UTF-8",
+      "initialize": { "result": { "capabilities": { "positionEncoding": "utf-8" } } },
+      "files": {
+        "b.rs": "use x;\n\nfn é𝄞b() {}\n"
+      },
+      "cursors": [
+        {
+          "name": "a column in bytes on the same line as multi-byte text",
+          "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 6 }, "end": { "line": 0, "character": 10 } } } },
+          "expect": [["a.rs", 0, 6]]
+        },
+        {
+          "name": "a column in bytes in a file merl has not opened",
+          "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
+          "reply": { "result": { "uri": "$root/b.rs", "range": { "start": { "line": 2, "character": 9 }, "end": { "line": 2, "character": 10 } } } },
+          "expect": [["b.rs", 2, 9]]
+        },
+        {
+          "name": "a byte past the end of the line falls back to the line's end",
+          "known": "#1673",
+          "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 99 }, "end": { "line": 0, "character": 99 } } } },
+          "expect": [["a.rs", 0, 15]]
+        }
+      ]
+    },
+    {
+      "name": "a server that takes a second to initialize",
+      "initialize": { "after_ms": 1000, "result": { "capabilities": {} } },
+      "files": {},
+      "cursors": [
+        {
+          "name": "a press while it starts is held and lands",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["a.rs", 0, 3]]
+        },
+        {
+          "name": "the next press lands too",
+          "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 0, "col": 3,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } } },
+          "expect": [["a.rs", 0, 3]]
+        }
+      ]
+    }
+  ]
+}
