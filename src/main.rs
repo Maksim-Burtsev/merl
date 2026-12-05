@@ -23,6 +23,15 @@ mod picture;
 mod real;
 mod reviews;
 mod search;
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only --servers and #1659 call the finder, neither built yet"
+    )
+)]
+mod servers;
 mod stats;
 mod theme;
 mod tree;

@@ -550,6 +550,35 @@ mod tests {
     }
 
     #[test]
+    fn a_write_a_new_file_a_rename_and_a_delete_under_the_root_are_each_heard_at_their_path() {
+        type Seen = fn(&Project, &notify::Event) -> bool;
+        let (dir, p) = project("ops");
+        let (mut w, rx) = watcher();
+        p.watch(&mut w, &mut HashSet::new());
+        std::thread::sleep(Duration::from_millis(300));
+        let at = |f: &str| dir.join(f);
+        let hears = |step: &str, files: &[&str], seen: Seen| {
+            let mut waiting: HashSet<PathBuf> = files.iter().map(|f| at(f)).collect();
+            while !waiting.is_empty() {
+                let ev = rx.recv_timeout(Duration::from_secs(5));
+                let ev = ev.unwrap_or_else(|_| panic!("{step}: no event for {waiting:?}"));
+                if seen(&p, &ev) {
+                    waiting.retain(|f| !ev.paths.contains(f));
+                }
+            }
+        };
+        std::fs::write(at("src/deep/x.rs"), b"y").unwrap();
+        hears("write", &["src/deep/x.rs"], Project::touched);
+        std::fs::write(at("src/deep/new.rs"), b"y").unwrap();
+        hears("create", &["src/deep/new.rs"], Project::concerns);
+        std::fs::rename(at("src/app.rs"), at("src/moved.rs")).unwrap();
+        hears("rename", &["src/app.rs", "src/moved.rs"], Project::concerns);
+        std::fs::remove_file(at("src/deep/x.rs")).unwrap();
+        hears("delete", &["src/deep/x.rs"], Project::concerns);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_head_and_packed_refs_replaced_by_a_rename_are_heard() {
         let git = std::env::temp_dir().join(format!("merl-watch-{}-git", std::process::id()));
         drop(std::fs::remove_dir_all(&git));
