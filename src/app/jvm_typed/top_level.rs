@@ -41,15 +41,25 @@ impl App {
         file: &Path,
         text: &str,
         line1: usize,
-        name: &str,
-        index: usize,
+        d: &search::KotlinDestructured,
     ) -> Option<WrittenType> {
+        if let Some(made) = &d.made {
+            if self.kotlin_called_not_made(file, text, made) {
+                return None;
+            }
+            let resolved = self.jvm_type_on(file, text, made, Some(line1));
+            return matches!(resolved, JvmType::Project(_)).then(|| WrittenType {
+                resolved,
+                written: made.clone(),
+            });
+        }
+        let (name, index) = (d.source.strip_suffix("()")?, d.index);
         let ahead = text.lines().nth(line1.checked_sub(1)?)?;
         let hit = self.kotlin_top_level_fun(file, text, line1, ahead, name)?;
         let t = self.text_of(&hit.path)?;
         if let Some((pair, items)) = search::kotlin_top_level_pair(&hit.text, name) {
             matches!(self.jvm_type_at(&hit.path, &t, &pair), JvmType::Outside(_)).then_some(())?;
-            let written = items.get(index)?.clone();
+            let written = items.get(index)?.clone()?;
             return Some(WrittenType {
                 resolved: self.jvm_type_at(&hit.path, &t, &written),
                 written,
@@ -128,25 +138,49 @@ impl App {
         name: &str,
     ) -> Option<Hit> {
         (file.extension().is_some_and(|e| e == "kt")
-            && search::jvm_enclosing_types(text, line1).is_empty()
-            && search::kotlin_top_level_body(text, line1, ahead)
-            && search::path_bindings(Kind::Jvm, file, text, line1, name).is_empty())
+            && search::jvm_enclosing_types(text, line1).is_empty())
         .then_some(())?;
+        let lambdas = search::kotlin_top_level_body(text, line1, ahead)?;
+        (search::path_bindings(Kind::Jvm, file, text, line1, name).is_empty()
+            && !lambdas.iter().any(|l| self.kotlin_project_fun(file, l)))
+        .then_some(())?;
+        self.kotlin_seen_fun(file, text, line1, name, false)
+    }
+
+    fn kotlin_project_fun(&self, file: &Path, name: &str) -> bool {
+        let cut = self.truncated.replace(false);
+        let found = !self
+            .project_grep(Kind::Jvm, file, &search::kotlin_fun_named(name))
+            .is_empty()
+            || self.truncated.get();
+        self.truncated.set(cut);
+        found
+    }
+
+    pub(super) fn kotlin_seen_fun(
+        &self,
+        file: &Path,
+        text: &str,
+        line1: usize,
+        name: &str,
+        alone: bool,
+    ) -> Option<Hit> {
         let pattern = search::def_patterns(Kind::Jvm, name).join("|");
         let cut = self.truncated.get();
         let mut hits = self.project_definitions(Kind::Jvm, file, name, &pattern);
         let full = self.truncated.get() && !cut;
         self.truncated.set(cut);
+        let top = |h: &Hit| {
+            self.text_of(&h.path)
+                .is_some_and(|t| search::jvm_enclosing_types(&t, h.line1).is_empty())
+        };
         hits.retain(|h| {
-            h.path.extension().is_some_and(|e| e == "kt")
-                && self.jvm_code(h)
-                && self
-                    .text_of(&h.path)
-                    .is_some_and(|t| search::jvm_enclosing_types(&t, h.line1).is_empty())
+            h.path.extension().is_some_and(|e| e == "kt") && self.jvm_code(h) && (alone || top(h))
         });
         let ([hit], false) = (&hits[..], full) else {
             return None;
         };
+        top(hit).then_some(())?;
         let t = self.text_of(&hit.path)?;
         let package = search::jvm_package(&t);
         let base = |p: &[String]| p.split_last().map(|(_, b)| b.join("."));

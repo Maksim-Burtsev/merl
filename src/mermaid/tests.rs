@@ -378,7 +378,7 @@ fn a_diagram_up_to_8192_pixels_draws() {
 
 #[test]
 fn a_gantt_draws_today_inside_its_chart() {
-    let yesterday = jiff::Zoned::now().date().yesterday().unwrap();
+    let yesterday = jiff::ZonedDateTime::now().date().yesterday().unwrap();
     let src = format!("gantt\n  dateFormat YYYY-MM-DD\n  section S\n  A : {yesterday}, 3d\n");
     let request = RenderRequest::svg(&src, OperationControl::new(), SvgRequest::default());
     let Ok(RenderOutput::Svg(Some(out))) = renderer().render(request) else {
@@ -397,7 +397,7 @@ fn a_gantt_draws_today_at_the_local_time() {
     let today_x = |zone: jiff::tz::TimeZone| {
         let at = jiff::Timestamp::from_second(1_700_000_000)
             .unwrap()
-            .to_zoned(zone);
+            .to_zoned_datetime(zone);
         let src = "gantt\n  dateFormat YYYY-MM-DD\n  section S\n  A : 2023-11-14, 2d\n";
         let request = RenderRequest::svg(src, OperationControl::new(), SvgRequest::default());
         let Ok(RenderOutput::Svg(Some(out))) = renderer_at(&at).render(request) else {

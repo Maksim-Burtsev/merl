@@ -75,6 +75,7 @@ impl App {
             && self
                 .python_roots()
                 .is_some_and(|roots| !roots.iter().any(|r| search::python_installed(r, top)))
+            && !crate::typeshed::stdlib().is_some_and(|t| search::python_installed(t, top))
             && let Some(line) = search::import_line1(a.kind, &a.text, a.first())
         {
             let hit = self.line_hit(&a.here, line);
@@ -109,7 +110,6 @@ impl App {
         Some(
             (roots.iter().cloned())
                 .chain(search::python_local_envs(&self.root))
-                .chain(crate::typeshed::stdlib().map(Path::to_path_buf))
                 .collect(),
         )
     }
@@ -346,7 +346,7 @@ impl App {
                     .iter()
                     .map(|b| b.line1)
                     .collect();
-                search::scala_alias_owner(&a.text, line1, s, &bound)
+                search::scala_alias_owner(&a.text, line1, s, &bound, &a.word)
             }
             [t, s] if s == "this" && !search::kotlin(&a.here) => {
                 search::jvm_named_this_owner(&a.text, line1, t)
@@ -365,6 +365,12 @@ impl App {
         {
             let reason = Reason::Path("this".to_owned());
             let lines = search::jvm_members_of(&a.here, &a.text, anon, &a.word);
+            if lines.is_empty()
+                && a.here.extension().is_some_and(|e| e == "java")
+                && let Some(header) = a.text.lines().nth(anon - 1)
+            {
+                return self.jvm_anonymous_inherited(&a.here, &a.text, header, &a.word);
+            }
             return self.lines_here(a, lines, &reason);
         }
         if applies && let Some(owner) = alias.or_else(|| search::jvm_this_owner(&a.text, line1)) {

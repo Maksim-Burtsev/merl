@@ -63,6 +63,10 @@ pub fn qualified(kind: Kind, text: &str, line1: usize, name: &str) -> Option<Str
         return Some(format!("{owner}{sep}{name}"));
     }
     if let Some(owner) = one_line_owner(kind, target, name) {
+        let owner = match kind {
+            Kind::Swift => qualified(kind, text, line1, &owner).unwrap_or(owner),
+            _ => owner,
+        };
         return Some(format!("{owner}{sep}{name}"));
     }
     qualified_by_owner(kind, text, &lines, line1, name)
@@ -889,7 +893,7 @@ pub fn call_head(kind: Kind, line: &str, word_start: usize) -> Option<CallHead> 
     let (call_without_arguments, value) = match value_of(kind, without_cast_brackets) {
         Value::Call(name) => (format!("{name}()"), Value::Call(name)),
         Value::New(name) => (format!("new {name}()"), Value::New(name)),
-        value @ (Value::Type(_) | Value::Cast { .. }) => {
+        value @ (Value::Type(_) | Value::Cast { .. } | Value::AngleCast(_)) => {
             (without_cast_brackets.trim().to_owned(), value)
         }
         _ => return None,

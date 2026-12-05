@@ -122,6 +122,15 @@ fn open_braces(line: &str, at: usize) -> Vec<usize> {
     open
 }
 
+pub fn swift_at_top(text: &str, line1: usize) -> bool {
+    let at = text
+        .split_inclusive('\n')
+        .take(line1.saturating_sub(1))
+        .map(str::len)
+        .sum();
+    open_braces(text, at).is_empty()
+}
+
 pub fn swift_closure_param(line: &str, name: &str, at: usize) -> bool {
     open_braces(line, at).iter().any(|&o| {
         line.get(o + 1..at)
@@ -155,6 +164,24 @@ pub fn swift_param_closure(lead: &str, name: &str) -> Option<(String, String)> {
     let before = uncommented(Kind::Swift, lead.get(..o)?);
     let c = CALL.captures(&before)?;
     Some((c[1].to_owned(), c[2].to_owned()))
+}
+
+pub fn swift_bare_param_closure(lead: &str, name: &str) -> bool {
+    static CALL: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?:^|[^\w.)\]?!])(?:self\.)?[a-z_]\w*\s*$").expect("the regex is a literal")
+    });
+    open_braces(lead, lead.len())
+        .into_iter()
+        .rev()
+        .find_map(|o| {
+            let c = CLOSURE_HEAD.captures(lead.get(o + 1..)?)?;
+            swift_closure_params_bind(&c[2], name).then(|| (o, o + 1 + c.get_match().end()))
+        })
+        .is_some_and(|(o, body)| {
+            lead.get(..o)
+                .is_some_and(|b| CALL.is_match(&uncommented(Kind::Swift, b)))
+                && lead.get(body..).is_some_and(|b| !swift_shadows(b, name))
+        })
 }
 
 pub fn swift_shadows(line: &str, name: &str) -> bool {

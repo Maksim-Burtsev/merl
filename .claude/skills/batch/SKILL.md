@@ -92,7 +92,10 @@ sequence.
 - `ledger.md` there: the weekly percentage at the start, then a row per task under exactly
   `| Name | Task | Kind | Branch | Agent | State | Tokens | Min |`, the issues in `Task` as
   `#N` (`#874 #875`) and `Kind` `epic` for a task of the epic: `epic-body` reads that header
-  and exits naming it when the ledger has another. A merged `epic` row whose issue keeps work starts its State with
+  and exits naming it when the ledger has another. A report is the last text an agent ended its
+  turn with (`end_turn`); `epic-body` finds a row's by `Name` (the task file `task-NAME.md`),
+  then the branch's last segment, then the last agent id in `Agent` (`a57225e6 -> a998829b`
+  for a restart). A merged `epic` row whose issue keeps work starts its State with
   `part:` (`part #874:` when only some of the row's issues do): `epic-body` writes those as
   `Part of`, every other merged issue as `Closes`. Keep it current
   after every agent result: a usage limit can end the run at any moment, and the ledger is what
@@ -124,7 +127,12 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   line): its median and its peak with the time, and how long agents waited for a slot.
 - **Epic issues.** The agent pushes its branch: no PR, no review. Read its diff, merge the
   branch into the epic (`--no-ff`), and check each conflict hunk by hand: fixes for different
-  languages add helpers at the same spot, and a careless union drops a closing brace. A
+  languages add helpers at the same spot, and a careless union drops a closing brace.
+  `changes/N.md` conflicts on almost every merge, both sides appending a line: read its base
+  (the `|||||||` section) first. An empty base keeps both sides; a non-empty one is resolved by
+  hand: on 2026-11-21 keeping both sides kept a line a branch had reworded. Two branches
+  that each add to one function can push it past clippy's 100 lines only together: run
+  `tools/heavy tools/ci-local clippy tests` on the epic after each merge, not only at its close. A
   conflict on `EXPECTS` or `LONG_FILES` in `src/main.rs` is measured again, never unioned:
   `.claude/skills/batch/bin/recount` in the worktree mid-merge, once its other conflicts are
   resolved, runs the two tests that own them and writes and stages the measured values. When
@@ -140,6 +148,12 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   not the builder's to change (`implementer.md`), and on 2026-11-02 four rows its own rule then
   hit were half of Python's and Swift's gains. Take those files out of the branch and give the
   rows the implementer reported to an agent that did not build the rule, as a commit of its own.
+- **Design first.** Every implementer whose task changed code has Punchcard's design review
+  (2.1.0, read-only, one `merl-finder`) read its branch before the branch leaves it
+  (`implementer.md`): two readings at most, never a commit read twice, and a `Wrong shape` waits
+  for the owner under `needs-owner`. It builds nothing and starts no agents, so it runs per
+  task in a night run too, where the full Punchcard runs once on the epic. Its second reading
+  is the last: do not send a branch back for a third.
 - **Own-PR issues.** The agent opens its PR, with before/after screencasts when it is visible
   (then under `needs-owner`), and reviews it with Punchcard once itself. An invisible PR then
   gets `gh pr merge --squash --auto`: GitHub merges it when CI is green, and nobody waits on CI.
