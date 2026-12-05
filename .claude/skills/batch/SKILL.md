@@ -148,6 +148,12 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   not the builder's to change (`implementer.md`), and on 2026-11-02 four rows its own rule then
   hit were half of Python's and Swift's gains. Take those files out of the branch and give the
   rows the implementer reported to an agent that did not build the rule, as a commit of its own.
+- **Design first.** Every implementer whose task changed code has Punchcard's design review
+  (2.1.0, read-only, one `merl-finder`) read its branch before the branch leaves it
+  (`implementer.md`): two readings at most, never a commit read twice, and a `Wrong shape` waits
+  for the owner under `needs-owner`. It builds nothing and starts no agents, so it runs per
+  task in a night run too, where the full Punchcard runs once on the epic. Its second reading
+  is the last: do not send a branch back for a third.
 - **Own-PR issues.** The agent opens its PR, with before/after screencasts when it is visible
   (then under `needs-owner`), and reviews it with Punchcard once itself. An invisible PR then
   gets `gh pr merge --squash --auto`: GitHub merges it when CI is green, and nobody waits on CI.

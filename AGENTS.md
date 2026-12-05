@@ -175,7 +175,10 @@ with its issue closed, or waits under `needs-owner` (see `docs/agents/merging.md
    issue's body now does what the issue wants: run them on the build. Otherwise it says `Part
    of #N`, and what is left is filed as an issue. What you find beyond the body goes into a new
    issue too; a known wrong jump is never left only in a comment.
-8. Once the whole task is in the PR, review it with Punchcard, once. Fix every finding on the
+8. Once the whole task is in the PR and it changed code, have its shape read by Punchcard's
+   design review (`/punchcard:design`, read-only): fix what a `Reshape` names and have the new
+   commit read once more, two readings at most and never the same commit twice; a `Wrong shape`
+   waits for the owner under `needs-owner`. Then review it with Punchcard, once. Fix every finding on the
    branch's own change in this PR; a finding outside it becomes an issue. Do not review again:
    with the fixes pushed, go on as `docs/agents/merging.md` says. A docs-only PR needs no review.
 
