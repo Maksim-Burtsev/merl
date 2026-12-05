@@ -1,0 +1,106 @@
+use crate::lsp::wire;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::PathBuf;
+
+pub const TABLE: &str = "MERL_LSP_STAND_IN";
+pub const TEST: &str = "lsp::tests::stand_in::serve";
+
+#[derive(Deserialize)]
+struct Table {
+    log: PathBuf,
+    #[serde(default)]
+    on: HashMap<String, Vec<Act>>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct Act {
+    result: Value,
+    send: Vec<Value>,
+    after_ms: u64,
+    silent: bool,
+    exit: Option<i32>,
+    stderr: String,
+}
+
+impl Table {
+    fn act(&self, method: &str, nth: usize) -> Act {
+        if let Some(acts) = self.on.get(method) {
+            return acts
+                .get(nth)
+                .or_else(|| acts.last())
+                .cloned()
+                .unwrap_or_default();
+        }
+        match method {
+            "initialize" => Act {
+                result: json!({ "capabilities": {} }),
+                ..Act::default()
+            },
+            "exit" => Act {
+                exit: Some(0),
+                ..Act::default()
+            },
+            _ => Act::default(),
+        }
+    }
+}
+
+fn fill(template: &Value, got: &Value) -> Value {
+    let mut text = template.to_string();
+    let params = &got["params"];
+    for (name, value) in [
+        ("$uri", &params["textDocument"]["uri"]),
+        ("$id", &params["id"]),
+    ] {
+        text = text.replace(&Value::from(name).to_string(), &value.to_string());
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn serve() {
+    let Some(table) = std::env::var_os(TABLE) else {
+        return;
+    };
+    let table: Table = serde_json::from_str(table.to_str().unwrap()).unwrap();
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&table.log)
+        .unwrap();
+    let env: Vec<String> = std::env::vars_os()
+        .map(|(k, _)| k.to_string_lossy().into_owned())
+        .collect();
+    log.write_all(format!("{}\n", json!({ "pid": std::process::id(), "env": env })).as_bytes())
+        .unwrap();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut input = std::io::stdin().lock();
+    let mut out = std::io::stdout().lock();
+    while let Some(got) = wire::read(&mut input) {
+        log.write_all(format!("{got}\n").as_bytes()).unwrap();
+        let method = got["method"].as_str().unwrap_or_default().to_owned();
+        let nth = seen.entry(method.clone()).or_default();
+        let act = table.act(&method, *nth);
+        *nth += 1;
+        if !act.stderr.is_empty() {
+            eprintln!("{}", act.stderr);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(act.after_ms));
+        let mut reply: Vec<Value> = act.send.iter().map(|m| fill(m, &got)).collect();
+        if let Some(id) = got.get("id").filter(|_| !act.silent && !method.is_empty()) {
+            reply.push(json!({ "jsonrpc": "2.0", "id": id, "result": fill(&act.result, &got) }));
+        }
+        for message in reply {
+            out.write_all(&wire::frame(&message)).unwrap();
+        }
+        out.flush().unwrap();
+        if let Some(code) = act.exit {
+            std::process::exit(code);
+        }
+    }
+    std::process::exit(0);
+}
