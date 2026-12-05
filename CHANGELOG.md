@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-06
+
 ### Added
 
 - `*` finds the word under the cursor in the file as a whole word, in its case, and goes to the next one; `n` / `N` walk the rest, and on a selection in one line it finds the selection as `/` does (#923)
@@ -3573,7 +3575,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scroll position, the jump history and the find pattern.
 - Help overlay on `?`, listing every binding; Esc in normal mode clears the find highlights.
 
-[Unreleased]: https://github.com/Maksim-Burtsev/merl/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Maksim-Burtsev/merl/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.9.0
 [0.8.5]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.8.5
