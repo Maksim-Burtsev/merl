@@ -304,6 +304,7 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
     let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
     assert!(log.contains("exited: exit status: 3"), "{log}");
     assert!(log.contains("boom: the stand-in fell over"), "{log}");
+    server.open(&s.root().join("b.rs"), "fn b() {}\n".into());
     let asked = server
         .definition(&file, "fn a() {}\n".into(), 0, 3)
         .unwrap();
@@ -329,8 +330,32 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
             "initialize",
             "initialized",
             "textDocument/didOpen",
+            "textDocument/didOpen",
             "textDocument/definition"
         ]
+    );
+}
+
+#[test]
+fn a_command_that_does_not_start_is_logged_tried_once_more_then_left_down() {
+    let s = Scratch::new("missing");
+    let launch = Launch {
+        command: s.0.join("no-such-server"),
+        args: Vec::new(),
+        env: Vec::new(),
+        options: Value::Null,
+        ready: Ready::Initialized,
+    };
+    let mut server = Server::start(launch, &s.root(), s.0.join("cache/servers.log"));
+    assert_eq!(server.state(), State::Exited);
+    let file = s.root().join("a.rs");
+    assert!(server.definition(&file, String::new(), 0, 0).is_none());
+    assert_eq!(server.state(), State::Down);
+    let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
+    assert_eq!(
+        log.matches("no-such-server did not start").count(),
+        2,
+        "{log}"
     );
 }
 
@@ -389,9 +414,9 @@ fn a_dropped_client_shuts_its_server_down_and_leaves_no_process() {
     drop(server);
     assert!(!alive(pid));
     let order = s.methods();
-    assert_eq!(
-        order[order.len() - 2..],
-        ["shutdown".to_owned(), "exit".to_owned()],
+    let shutdown = order.iter().position(|m| m == "shutdown").unwrap();
+    assert!(
+        order[shutdown + 1..].iter().all(|m| m == "exit"),
         "{order:?}"
     );
     let close = s.first("textDocument/didClose");

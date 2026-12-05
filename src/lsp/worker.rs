@@ -16,7 +16,7 @@ const STDERR_LINES: usize = 20;
 const INITIALIZE: u64 = 0;
 const SHUTDOWN: u64 = 1;
 pub const FIRST_REQUEST: u64 = SHUTDOWN + 1;
-const REAP_AFTER_DEATH: Duration = Duration::from_millis(200);
+const REAP_AFTER_DEATH: Duration = Duration::from_secs(2);
 
 pub enum Event {
     Message(Value),
@@ -309,7 +309,7 @@ impl Worker {
                 "processId": std::process::id(),
                 "clientInfo": { "name": "merl", "version": env!("CARGO_PKG_VERSION") },
                 "rootUri": uri,
-                "rootPath": root,
+                "rootPath": root.to_string_lossy(),
                 "workspaceFolders": [{ "uri": uri, "name": name }],
                 "initializationOptions": options,
                 "capabilities": {
