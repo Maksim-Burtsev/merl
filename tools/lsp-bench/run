@@ -163,6 +163,11 @@ class Bare:
             elif method == "workspace/workspaceFolders":
                 uri = "file://" + quote(self.top)
                 result = [{"uri": uri, "name": ""}]
+            elif method not in ("window/workDoneProgress/create", "client/registerCapability",
+                                "client/unregisterCapability", "window/showMessageRequest"):
+                self.send({"jsonrpc": "2.0", "id": m["id"],
+                           "error": {"code": -32601, "message": f"merl does not handle {method}"}})
+                return
             self.send({"jsonrpc": "2.0", "id": m["id"], "result": result})
         elif method == "experimental/serverStatus" and m["params"].get("quiescent"):
             self.quiet = True
