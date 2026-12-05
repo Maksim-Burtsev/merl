@@ -212,3 +212,58 @@ fn d_in_a_review_answers_in_the_background_as_on_the_spot() {
     assert!(on_the_spot[0].contains("Deleted(3, 1)"), "{on_the_spot:?}");
     assert_eq!(on_the_spot, seen("background-review", Some(Duration::MAX)));
 }
+
+fn files_under(dir: &Path) -> usize {
+    let entries = std::fs::read_dir(dir).unwrap().flatten();
+    (entries.map(|e| e.path()))
+        .map(|p| if p.is_dir() { files_under(&p) } else { 1 })
+        .sum()
+}
+
+#[test]
+fn a_dropped_d_and_the_next_one_build_one_whole_base_tree() {
+    const MANY: usize = 4000;
+    let dir = std::env::temp_dir().join(format!("merl-base-race-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(dir.join("app/gen")).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output();
+        assert!(out.unwrap().status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "t@t"]);
+    git(&["config", "user.name", "t"]);
+    let service = dir.join("app/service.py");
+    let def = "\n\ndef load(x):\n    return x\n";
+    std::fs::write(&service, format!("def get(i):\n    return load(i)\n{def}")).unwrap();
+    for i in 0..MANY {
+        std::fs::write(dir.join(format!("app/gen/f{i}.py")), "X = 1\n").unwrap();
+    }
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    git(&["switch", "-q", "-c", "feature"]);
+    std::fs::write(&service, format!("def get(i):\n    return None\n{def}")).unwrap();
+    git(&["commit", "-qam", "work"]);
+    let (_, files) = crate::tree::build(&dir, false);
+    let mut a = App::new(dir.clone(), Tree::default(), files, Buffer::empty(), None);
+    a.start_review(git::Review::open(&dir, None, None).unwrap());
+    use_roots(&mut a, Kind::Python, &[]);
+    a.background.waits = Some(Duration::from_millis(1));
+    on_deleted(&mut a, &service, "return load(i)", "load");
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    let bases = dir.join(".git/merl/base");
+    let gives_up = Instant::now() + Duration::from_secs(20);
+    while !std::fs::read_dir(&bases).is_ok_and(|d| d.count() > 0) {
+        assert!(Instant::now() < gives_up, "no base tree started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    tick_until(&mut a, |a| !a.searching());
+    assert_ne!(a.message, "no base to read");
+    let base = a.review.clone().unwrap().base_tree(&dir).unwrap();
+    let whole = files_under(&base);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(whole, MANY + 2, "service.py, the stamp and every generated file");
+}
