@@ -540,7 +540,8 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, text).unwrap();
     };
-    let ws = "[workspace]\nmembers = [\"crates/*\", \"./tools/gen/\"]\nexclude = [\"crates/old\"]\n";
+    let ws =
+        "[workspace]\nmembers = [\"crates/*\", \"./tools/gen/\"]\nexclude = [\"crates/old\"]\n";
     write("Cargo.toml", ws);
     write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
     write("tools/gen/Cargo.toml", "[package]\nname = \"gen\"\n");

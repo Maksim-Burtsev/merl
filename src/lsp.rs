@@ -254,12 +254,16 @@ fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
                 .collect::<Vec<_>>()
         };
         let glob = |m: &str| {
-            let re = regex::escape(m).replace(r"\*", "[^/]*").replace(r"\?", "[^/]");
+            let re = regex::escape(m)
+                .replace(r"\*", "[^/]*")
+                .replace(r"\?", "[^/]");
             regex::Regex::new(&format!("^{re}$")).is_ok_and(|r| r.is_match(rel))
         };
         let member = rel.is_empty()
             || listed("members").iter().any(|m| glob(m))
-                && !listed("exclude").iter().any(|e| Path::new(rel).starts_with(e));
+                && !listed("exclude")
+                    .iter()
+                    .any(|e| Path::new(rel).starts_with(e));
         member.then(|| d.to_path_buf())
     })
 }

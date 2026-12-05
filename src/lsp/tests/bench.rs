@@ -71,7 +71,11 @@ fn play(group: &Group, n: usize) -> Vec<String> {
         .to_string()
         .replace("$root", &wire::uri(&std::fs::canonicalize(&root).unwrap()))
         .replace(OUTSIDE, &wire::uri(&outside));
-    let mut server = s.start_at(&root, &serde_json::from_str(&on).unwrap(), Ready::Initialized);
+    let mut server = s.start_at(
+        &root,
+        &serde_json::from_str(&on).unwrap(),
+        Ready::Initialized,
+    );
     let mut wrong = Vec::new();
     for cursor in &group.cursors {
         let file = root.join(&cursor.file);
@@ -135,11 +139,7 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
     let launch = || Launch {
         command: PathBuf::from(&job.cmd[0]),
         args: job.cmd[1..].iter().map(OsString::from).collect(),
-        env: job
-            .env
-            .iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect(),
+        env: job.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
         options: job.options.clone(),
         ready: if job.quiescent {
             Ready::Quiescent
