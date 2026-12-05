@@ -1,4 +1,4 @@
-use jiff::{Timestamp, Zoned, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use serde::{Deserialize, Deserializer, de::Error};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +60,7 @@ impl Clock {
     }
 }
 
-fn show(format: &str, at: &Zoned) -> Option<String> {
+fn show(format: &str, at: &ZonedDateTime) -> Option<String> {
     let mut chrono_r = String::with_capacity(format.len());
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
@@ -77,7 +77,7 @@ fn show(format: &str, at: &Zoned) -> Option<String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn now() -> Zoned {
+fn now() -> ZonedDateTime {
     use std::sync::OnceLock;
     static FIXED: OnceLock<Option<Timestamp>> = OnceLock::new();
     FIXED
@@ -88,7 +88,7 @@ fn now() -> Zoned {
                 .and_then(|secs| Timestamp::from_second(secs).ok())
         })
         .unwrap_or_else(Timestamp::now)
-        .to_zoned(zone())
+        .to_zoned_datetime(zone())
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -131,8 +131,8 @@ pub fn zone() -> TimeZone {
 }
 
 #[cfg(target_family = "wasm")]
-fn now() -> Zoned {
-    Timestamp::now().to_zoned(zone())
+fn now() -> ZonedDateTime {
+    Timestamp::now().to_zoned_datetime(zone())
 }
 
 #[cfg(test)]
@@ -198,7 +198,7 @@ mod tests {
         ] {
             let at = Timestamp::from_second(secs)
                 .unwrap()
-                .to_zoned(TimeZone::UTC);
+                .to_zoned_datetime(TimeZone::UTC);
             assert_eq!(show(&all, &at).unwrap(), chrono, "{secs}");
         }
     }
@@ -207,7 +207,7 @@ mod tests {
     fn every_known_field_formats_as_a_time() {
         let at = Timestamp::from_second(14 * 3600 + 32 * 60 + 5)
             .unwrap()
-            .to_zoned(TimeZone::UTC);
+            .to_zoned_datetime(TimeZone::UTC);
         let show = |f: &str| show(f, &at).unwrap();
         assert_eq!(show("%H:%M"), "14:32");
         assert_eq!(show("%I:%M %p"), "02:32 PM");

@@ -563,10 +563,10 @@ fn draw(src: &str) -> Option<Drawn> {
 }
 
 fn renderer() -> Renderer {
-    renderer_at(&jiff::Timestamp::now().to_zoned(crate::clock::zone()))
+    renderer_at(&jiff::Timestamp::now().to_zoned_datetime(crate::clock::zone()))
 }
 
-fn renderer_at(now: &jiff::Zoned) -> Renderer {
+fn renderer_at(now: &jiff::ZonedDateTime) -> Renderer {
     let clock =
         RuntimePolicy::deterministic().with_fixed_unix_millis(now.timestamp().as_millisecond());
     let policy = clock
