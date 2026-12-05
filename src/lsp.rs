@@ -205,15 +205,12 @@ fn after_death(before: Option<Instant>, at: Instant) -> State {
     }
 }
 
-/// The root of the server `file` goes to. `running` are the roots of the servers
-/// already running for its language: the nearest one above the file wins, so a
-/// project gets one server. Else the nearest marker, the Cargo workspace for Rust.
 pub fn root<'a>(
     file: &Path,
     top: &Path,
-    running: impl IntoIterator<Item = &'a PathBuf>,
+    running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
 ) -> PathBuf {
-    let under = running.into_iter().filter(|r| file.starts_with(r));
+    let under = (running_for_its_language.into_iter()).filter(|r| file.starts_with(r));
     if let Some(r) = under.max_by_key(|r| r.components().count()) {
         return r.clone();
     }
@@ -238,9 +235,6 @@ pub fn root<'a>(
         .unwrap_or_else(|| top.to_path_buf())
 }
 
-/// The nearest `Cargo.toml` at or above `package` whose `[workspace]` takes it
-/// in: listed in `members` (`*` and `?` globs) and not under an `exclude`.
-// ponytail: no implicit members (path dependencies) and no `package.workspace`.
 fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
     let at = dirs.iter().position(|d| *d == package)?;
     dirs[at..].iter().find_map(|d| {
