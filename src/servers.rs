@@ -293,12 +293,10 @@ pub fn compile_commands(root: &Path) -> Option<PathBuf> {
 
 pub fn listing(folder: &Path, machine: &Machine) -> String {
     let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let mut extensions = std::collections::HashSet::new();
-    for entry in ignore::Walk::new(&folder).flatten() {
-        if let Some(e) = entry.path().extension().and_then(OsStr::to_str) {
-            extensions.insert(e.to_owned());
-        }
-    }
+    let (_, files) = crate::tree::build(&folder, false);
+    let extensions: std::collections::HashSet<&str> = (files.iter())
+        .filter_map(|f| f.extension().and_then(OsStr::to_str))
+        .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<11}{text}\n");
     let mut out = String::new();
