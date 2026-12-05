@@ -213,6 +213,100 @@ fn d_in_a_review_answers_in_the_background_as_on_the_spot() {
     assert_eq!(on_the_spot, seen("background-review", Some(Duration::MAX)));
 }
 
+#[test]
+fn esc_stops_a_search_half_way_through_its_files() {
+    let (dir, mut a, _) = searching_from("half-way");
+    press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    let thread = a.background.dropped.pop().expect("the dropped search's thread");
+    release(&dir);
+    let ended = thread.join();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(ended.is_err_and(|why| why.is::<search::Dropped>()));
+}
+
+#[test]
+fn a_dropped_search_lets_the_library_walk_warm_up_again() {
+    let (dir, mut a) = slow_project("warm");
+    let walk = std::thread::spawn(|| (Vec::new(), Vec::new()));
+    a.warming.insert(Kind::Rust, Some(walk));
+    d_on(&mut a, "a.py", "value.frobnicate");
+    assert!(a.searching());
+    press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(!a.warming.contains_key(&Kind::Rust), "warm_up would never start it again");
+    release(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_panic_in_a_dropped_search_ends_merl_on_the_screen_s_thread() {
+    let (dir, mut a) = slow_project("panic");
+    let ended = |a: &mut App, thread: std::thread::JoinHandle<()>| {
+        while !thread.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        a.background.dropped.push(thread);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.tick())).map_err(|why| {
+            why.downcast_ref::<String>().cloned().unwrap_or_default()
+        })
+    };
+    let dropped = std::thread::spawn(|| std::panic::resume_unwind(Box::new(search::Dropped)));
+    assert!(ended(&mut a, dropped).is_ok());
+    let bug = std::thread::spawn(|| panic!("a bug in d"));
+    let why = ended(&mut a, bug).unwrap_err();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(why, "d's search panicked: a bug in d");
+}
+
+#[test]
+fn an_answer_waits_while_the_tutor_s_card_is_up() {
+    let (dir, mut a, asked_at) = searching_from("card");
+    let card = |card| Tutor {
+        step: 0,
+        dir: dir.clone(),
+        drill: None,
+        card,
+    };
+    a.tutor = Some(card(tutor::Card::Up));
+    assert!(a.tutor.as_ref().is_some_and(Tutor::card_up));
+    release(&dir);
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(2));
+        a.tick();
+        assert_eq!(at(&a), asked_at);
+    }
+    assert!(a.searching());
+    a.tutor = Some(card(tutor::Card::Down));
+    tick_until(&mut a, |a| !a.searching());
+    assert_eq!(at(&a), (dir.join("b.py"), 1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn d_searches_unsaved_edits_without_saving_them() {
+    let (dir, mut a) = slow_project("unsaved");
+    let file = dir.join("a.py");
+    a.jump_to(&file, 4);
+    a.buf.lines[5] = "print(local)  # not saved yet".into();
+    (a.dirty, a.last_edit) = (true, Some(Instant::now()));
+    a.autosave = Duration::ZERO;
+    a.col = a.line_str().find("frobnicate").unwrap();
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert!(a.searching());
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(2));
+        a.tick();
+    }
+    let on_disk = std::fs::read_to_string(&file).unwrap();
+    assert!((a.dirty, a.searching()) == (true, true), "{}", a.message);
+    assert!(!on_disk.contains("not saved yet"));
+    release(&dir);
+    tick_until(&mut a, |a| !a.searching());
+    assert_eq!(at(&a), (dir.join("b.py"), 1));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(saved.contains("not saved yet"), "leaving the file saves it, as before");
+}
+
 fn files_under(dir: &Path) -> usize {
     let entries = std::fs::read_dir(dir).unwrap().flatten();
     (entries.map(|e| e.path()))

@@ -352,7 +352,7 @@ pub fn keep_panics_inside() {
         let name = std::thread::current().name().map(str::to_owned);
         if !matches!(
             name.as_deref(),
-            Some(THREAD | MERMAN_THREAD | crate::markdown::data::THREAD)
+            Some(THREAD | MERMAN_THREAD | crate::markdown::data::THREAD | crate::search::THREAD)
         ) {
             hook(info);
         }

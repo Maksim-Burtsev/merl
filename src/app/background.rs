@@ -18,6 +18,7 @@ pub struct Background {
     pub waits: Option<Duration>,
     searcher: Option<Searcher>,
     search: Option<Search>,
+    pub(super) dropped: Vec<JoinHandle<()>>,
 }
 
 struct Searcher {
@@ -82,7 +83,8 @@ impl Searcher {
         let (tell, told) = mpsc::channel();
         let dropped = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&dropped);
-        let thread = std::thread::spawn(move || {
+        let named = std::thread::Builder::new().name(search::THREAD.into());
+        let thread = named.spawn(move || {
             search::drop_this_thread_s_search_on(flag);
             let mut at_base = None;
             for ask in asked {
@@ -92,6 +94,7 @@ impl Searcher {
                 }
             }
         });
+        let thread = thread.expect("a thread for d's search");
         Self {
             asks,
             told,
@@ -191,9 +194,6 @@ impl App {
             stale => {
                 self.background.search = stale;
                 self.drop_search();
-                if !self.flush() {
-                    return self.goto_definition();
-                }
                 self.ask(self.place())
             }
         };
@@ -279,6 +279,8 @@ impl App {
             && let Some(searcher) = self.background.searcher.take()
         {
             searcher.dropped.store(true, Ordering::Relaxed);
+            self.background.dropped.push(searcher.thread);
+            self.warming.retain(|_, walk| walk.is_some());
         }
         if self.message == SEARCHING {
             self.message.clear();
@@ -290,11 +292,24 @@ impl App {
         if let Some(searcher) = self.background.searcher.take()
             && let Err(panic) = searcher.thread.join()
         {
-            std::panic::resume_unwind(panic);
+            panicked(&*panic);
+        }
+    }
+
+    fn reap_dropped(&mut self) {
+        let (ended, running) = std::mem::take(&mut self.background.dropped)
+            .into_iter()
+            .partition(JoinHandle::is_finished);
+        self.background.dropped = running;
+        for thread in ended {
+            if let Err(panic) = thread.join() {
+                panicked(&*panic);
+            }
         }
     }
 
     pub(super) fn definition_tick(&mut self) -> bool {
+        self.reap_dropped();
         if self.background.search.is_none() {
             return false;
         }
@@ -317,7 +332,8 @@ impl App {
                 }
             }
         }
-        if self.mode != Mode::Normal || self.picker.is_some() {
+        let card_takes_keys = self.tutor.as_ref().is_some_and(|t| t.card_up());
+        if self.mode != Mode::Normal || self.picker.is_some() || card_takes_keys {
             return false;
         }
         if search.told.is_some() {
@@ -331,4 +347,17 @@ impl App {
         }
         said
     }
+}
+
+/// A search's own panic ends merl on the screen's thread, where the hook puts the terminal
+/// back; its thread is named so the hook leaves the terminal alone there. A dropped search's
+/// `Dropped` unwind is no panic.
+fn panicked(panic: &(dyn std::any::Any + Send)) {
+    if panic.is::<search::Dropped>() {
+        return;
+    }
+    let why = (panic.downcast_ref::<&str>().copied())
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    panic!("d's search panicked: {why}");
 }

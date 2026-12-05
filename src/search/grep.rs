@@ -36,6 +36,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 pub struct Dropped;
+pub const THREAD: &str = "d search";
 pub fn drop_this_thread_s_search_on(flag: Arc<AtomicBool>) {
     DROPPED.with(|d| *d.borrow_mut() = Some(flag));
 }
