@@ -237,18 +237,20 @@ fn newest_in_zed(languages: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn venv(root: &Path, machine: &Machine) -> Option<(PathBuf, Option<Borrowed>)> {
-    let own = [root.join(".venv"), root.join("venv")]
+    let checkouts = checkouts(root);
+    let main = checkouts.as_ref().map(|(main, _)| main);
+    let v = [root.join(".venv"), root.join("venv")]
         .into_iter()
         .chain(machine.var("VIRTUAL_ENV").map(PathBuf::from))
-        .find(|v| v.join("bin/python").is_file());
-    if let Some(v) = own {
-        return Some((v, None));
-    }
-    let (main, worktree) = checkouts(root)?;
-    let v = [main.join(".venv"), main.join("venv")]
-        .into_iter()
+        .chain(
+            main.into_iter()
+                .flat_map(|m| [m.join(".venv"), m.join("venv")]),
+        )
         .find(|v| v.join("bin/python").is_file())?;
-    Some((v, Some(Borrowed { main, worktree })))
+    let borrowed = checkouts
+        .filter(|(main, _)| canonicalize(&v).is_ok_and(|real| real.starts_with(main)))
+        .map(|(main, worktree)| Borrowed { main, worktree });
+    Some((v, borrowed))
 }
 
 fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {

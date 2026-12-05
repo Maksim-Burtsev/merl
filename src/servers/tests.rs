@@ -292,6 +292,14 @@ fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
     let rust = server(find(RUST, &wt, &m));
     assert_eq!((rust.python_path, rust.borrowed), (None, None));
     assert_eq!(server(find(PYTHON, &main, &m)).borrowed, None, "its own");
+    symlink(main.join(".venv"), wt.join(".venv")).unwrap();
+    let linked = server(find(PYTHON, &wt, &m));
+    assert_eq!(
+        (linked.python_path, linked.borrowed),
+        (Some(wt.join(".venv/bin/python")), Some(borrowed)),
+        "a review folder links the main checkout's .venv in (git::check_out_folder)"
+    );
+    std::fs::remove_file(wt.join(".venv")).unwrap();
     program(&wt.join(".venv/bin/python"));
     let s = server(find(PYTHON, &wt, &m));
     assert_eq!(
