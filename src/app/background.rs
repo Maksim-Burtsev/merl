@@ -332,7 +332,10 @@ impl App {
                 }
             }
         }
-        let card_takes_keys = self.tutor.as_ref().is_some_and(|t| t.card_up());
+        let card_takes_keys = self
+            .tutor
+            .as_ref()
+            .is_some_and(crate::tutor::Tutor::card_up);
         if self.mode != Mode::Normal || self.picker.is_some() || card_takes_keys {
             return false;
         }
