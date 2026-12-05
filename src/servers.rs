@@ -86,7 +86,14 @@ pub struct Borrowed {
 }
 
 impl Borrowed {
+    fn is_main_s(&self, path: &Path) -> bool {
+        path.starts_with(&self.main) && !path.starts_with(&self.worktree)
+    }
+
     pub fn in_worktree(&self, answer: &Path) -> Option<PathBuf> {
+        if !self.is_main_s(answer) {
+            return None;
+        }
         let here = self.worktree.join(answer.strip_prefix(&self.main).ok()?);
         here.is_file().then_some(here)
     }
@@ -248,8 +255,8 @@ fn venv(root: &Path, machine: &Machine) -> Option<(PathBuf, Option<Borrowed>)> {
         )
         .find(|v| v.join("bin/python").is_file())?;
     let borrowed = checkouts
-        .filter(|(main, _)| canonicalize(&v).is_ok_and(|real| real.starts_with(main)))
-        .map(|(main, worktree)| Borrowed { main, worktree });
+        .map(|(main, worktree)| Borrowed { main, worktree })
+        .filter(|b| canonicalize(&v).is_ok_and(|real| b.is_main_s(&real)));
     Some((v, borrowed))
 }
 

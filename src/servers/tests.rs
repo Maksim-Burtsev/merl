@@ -310,6 +310,51 @@ fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
 }
 
 #[test]
+fn a_review_folder_inside_the_main_checkout_s_git_dir_is_not_the_main_checkout() {
+    let dir = scratch("folder");
+    let main = dir.join("main");
+    std::fs::create_dir_all(main.join("pkg")).unwrap();
+    std::fs::write(main.join("pkg/db.py"), "x = 1\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "pkg"]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    );
+    let wt = main.join(".git/merl/branches/b/wt");
+    git(
+        &main,
+        &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()],
+    );
+    program(&dir.join("bin/pylsp"));
+    let m = machine(&dir, &["bin"]);
+    program(&wt.join(".venv/bin/python"));
+    assert_eq!(server(find(PYTHON, &wt, &m)).borrowed, None, "its own venv");
+    std::fs::remove_dir_all(wt.join(".venv")).unwrap();
+    program(&main.join(".venv/bin/python"));
+    symlink(main.join(".venv"), wt.join(".venv")).unwrap();
+    let borrowed = server(find(PYTHON, &wt, &m)).borrowed.unwrap();
+    assert_eq!(
+        borrowed.in_worktree(&main.join("pkg/db.py")),
+        Some(wt.join("pkg/db.py"))
+    );
+    assert_eq!(
+        borrowed.in_worktree(&wt.join("pkg/db.py")),
+        None,
+        "already there"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_usual_toolchain_folders_are_the_home_s_and_homebrew_s() {
     let m = Machine::here(HashMap::new());
     let home = m.home.clone().unwrap();
