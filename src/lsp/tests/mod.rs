@@ -1,3 +1,4 @@
+mod bench;
 mod stand_in;
 
 use super::worker::{Doc, Docs, Shown};

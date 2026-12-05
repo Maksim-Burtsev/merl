@@ -19,6 +19,7 @@ struct Table {
 #[serde(default, deny_unknown_fields)]
 pub struct Act {
     result: Value,
+    error: Option<Value>,
     send: Vec<Value>,
     after_ms: u64,
     silent: bool,
@@ -92,7 +93,10 @@ fn serve() {
         std::thread::sleep(std::time::Duration::from_millis(act.after_ms));
         let mut reply: Vec<Value> = act.send.iter().map(|m| fill(m, &got)).collect();
         if let Some(id) = got.get("id").filter(|_| !act.silent && !method.is_empty()) {
-            reply.push(json!({ "jsonrpc": "2.0", "id": id, "result": fill(&act.result, &got) }));
+            reply.push(match &act.error {
+                Some(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+                None => json!({ "jsonrpc": "2.0", "id": id, "result": fill(&act.result, &got) }),
+            });
         }
         for message in reply {
             out.write_all(&wire::frame(&message)).unwrap();
