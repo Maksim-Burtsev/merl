@@ -522,7 +522,9 @@ impl Review {
         // A dropped `d` keeps building on its thread while the next `d` starts: one builder at
         // a time, so the second finds the first one's tree whole instead of racing it (#1553).
         static ONE_BUILDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = ONE_BUILDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_BUILDER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let git_dir = dirs(root).context("no git directory")?.worktree_head_dir;
         let changed: std::collections::HashSet<&Path> = (self.files.iter())
             .map(|f| f.old.as_deref().unwrap_or(&f.path))

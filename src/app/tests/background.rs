@@ -217,7 +217,11 @@ fn d_in_a_review_answers_in_the_background_as_on_the_spot() {
 fn esc_stops_a_search_half_way_through_its_files() {
     let (dir, mut a, _) = searching_from("half-way");
     press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
-    let thread = a.background.dropped.pop().expect("the dropped search's thread");
+    let thread = a
+        .background
+        .dropped
+        .pop()
+        .expect("the dropped search's thread");
     release(&dir);
     let ended = thread.join();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -232,7 +236,10 @@ fn a_dropped_search_lets_the_library_walk_warm_up_again() {
     d_on(&mut a, "a.py", "value.frobnicate");
     assert!(a.searching());
     press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
-    assert!(!a.warming.contains_key(&Kind::Rust), "warm_up would never start it again");
+    assert!(
+        !a.warming.contains_key(&Kind::Rust),
+        "warm_up would never start it again"
+    );
     release(&dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -245,9 +252,8 @@ fn a_panic_in_a_dropped_search_ends_merl_on_the_screen_s_thread() {
             std::thread::sleep(Duration::from_millis(1));
         }
         a.background.dropped.push(thread);
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.tick())).map_err(|why| {
-            why.downcast_ref::<String>().cloned().unwrap_or_default()
-        })
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.tick()))
+            .map_err(|why| why.downcast_ref::<String>().cloned().unwrap_or_default())
     };
     let dropped = std::thread::spawn(|| std::panic::resume_unwind(Box::new(search::Dropped)));
     assert!(ended(&mut a, dropped).is_ok());
@@ -304,7 +310,10 @@ fn d_searches_unsaved_edits_without_saving_them() {
     assert_eq!(at(&a), (dir.join("b.py"), 1));
     let saved = std::fs::read_to_string(&file).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(saved.contains("not saved yet"), "leaving the file saves it, as before");
+    assert!(
+        saved.contains("not saved yet"),
+        "leaving the file saves it, as before"
+    );
 }
 
 fn files_under(dir: &Path) -> usize {
@@ -321,7 +330,11 @@ fn a_dropped_d_and_the_next_one_build_one_whole_base_tree() {
     drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(dir.join("app/gen")).unwrap();
     let git = |args: &[&str]| {
-        let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output();
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output();
         assert!(out.unwrap().status.success(), "git {args:?}");
     };
     git(&["init", "-q", "-b", "main"]);
@@ -359,5 +372,9 @@ fn a_dropped_d_and_the_next_one_build_one_whole_base_tree() {
     let base = a.review.clone().unwrap().base_tree(&dir).unwrap();
     let whole = files_under(&base);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(whole, MANY + 2, "service.py, the stamp and every generated file");
+    assert_eq!(
+        whole,
+        MANY + 2,
+        "service.py, the stamp and every generated file"
+    );
 }
