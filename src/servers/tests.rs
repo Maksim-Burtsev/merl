@@ -1,0 +1,336 @@
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::Command;
+
+use super::*;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("merl-servers-{name}-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn program(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn machine(dir: &Path, path: &[&str]) -> Machine {
+    let path = std::env::join_paths(path.iter().map(|p| dir.join(p))).unwrap();
+    Machine {
+        home: Some(dir.join("home")),
+        env: vec![
+            ("PATH".into(), path),
+            ("RUSTUP_TOOLCHAIN".into(), "stable".into()),
+            ("CARGO".into(), "/bin/cargo".into()),
+            ("LANG".into(), "C".into()),
+        ],
+        toolchains: vec![dir.join("toolchain"), dir.join("bin")],
+        config: HashMap::new(),
+    }
+}
+
+fn server(found: Found) -> Server {
+    match found {
+        Found::Server(s) => s,
+        other => panic!("{other:?}"),
+    }
+}
+
+const PYTHON: &Language = &LANGUAGES[0];
+const RUST: &Language = &LANGUAGES[1];
+
+fn zed(dir: &Path) -> PathBuf {
+    Machine {
+        home: Some(dir.join("home")),
+        ..machine(dir, &[])
+    }
+    .zed()
+    .unwrap()
+}
+
+#[test]
+fn nothing_found_names_every_program_and_every_place_in_order() {
+    let dir = scratch("missing");
+    let m = machine(&dir, &["bin", "usr"]);
+    let Found::Missing { names, looked } = find(PYTHON, &dir.join("project"), &m) else {
+        panic!("found one");
+    };
+    assert_eq!(
+        names,
+        [
+            "basedpyright-langserver",
+            "pyright-langserver",
+            "ty",
+            "pylsp"
+        ]
+    );
+    let home = dir.join("home");
+    assert_eq!(
+        looked,
+        [
+            dir.join("project/node_modules/.bin"),
+            dir.join("bin"),
+            dir.join("usr"),
+            home.join(".local/share/nvim/mason/bin"),
+            zed(&dir),
+            dir.join("toolchain"),
+        ],
+        "the toolchain folder already on PATH is looked in once"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_first_program_of_the_list_wins_wherever_it_is() {
+    let dir = scratch("order");
+    let project = dir.join("project");
+    program(&project.join(".venv/bin/python"));
+    program(&project.join(".venv/bin/pylsp"));
+    program(&dir.join("toolchain/pyright-langserver"));
+    let m = machine(&dir, &["bin"]);
+    let s = server(find(PYTHON, &project, &m));
+    assert_eq!(s.program, dir.join("toolchain/pyright-langserver"));
+    assert_eq!(s.args, ["--stdio"]);
+    program(&dir.join("bin/pyright-langserver"));
+    let s = server(find(PYTHON, &project, &m));
+    assert_eq!(s.program, dir.join("bin/pyright-langserver"), "PATH first");
+    program(&project.join(".venv/bin/pyright-langserver"));
+    let s = server(find(PYTHON, &project, &m));
+    assert_eq!(
+        s.program,
+        project.join(".venv/bin/pyright-langserver"),
+        "the project's own first"
+    );
+    std::fs::write(dir.join("bin/basedpyright-langserver"), "not executable").unwrap();
+    assert_eq!(server(find(PYTHON, &project, &m)).program, s.program);
+    program(&dir.join("home/.local/share/nvim/mason/bin/basedpyright-langserver"));
+    let s = server(find(PYTHON, &project, &m));
+    assert_eq!(
+        s.program,
+        dir.join("home/.local/share/nvim/mason/bin/basedpyright-langserver")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_name_on_path_is_resolved_to_the_program_behind_it() {
+    let dir = scratch("real");
+    let based = dir.join("node_modules/basedpyright/langserver.index.js");
+    program(&based);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    symlink(&based, dir.join("bin/pyright-langserver")).unwrap();
+    let s = server(find(PYTHON, &dir.join("project"), &machine(&dir, &["bin"])));
+    assert_eq!(s.program, dir.join("bin/pyright-langserver"));
+    assert_eq!(s.real, based);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_config_names_the_command_or_turns_the_language_off() {
+    let dir = scratch("config");
+    program(&dir.join("bin/rust-analyzer"));
+    program(&dir.join("toolchain/my-ra"));
+    program(&dir.join("abs/ra"));
+    let mut m = machine(&dir, &["bin"]);
+    let project = dir.join("project");
+    assert_eq!(
+        server(find(RUST, &project, &m)).program,
+        dir.join("bin/rust-analyzer")
+    );
+    m.config.insert(
+        "rust".into(),
+        ServerSetting::Command("my-ra --log x".into()),
+    );
+    let s = server(find(RUST, &project, &m));
+    assert_eq!(
+        (s.program, s.args),
+        (
+            dir.join("toolchain/my-ra"),
+            vec!["--log".into(), "x".into()]
+        )
+    );
+    let abs = dir.join("abs/ra").display().to_string();
+    m.config.insert("rust".into(), ServerSetting::Command(abs));
+    assert_eq!(server(find(RUST, &project, &m)).program, dir.join("abs/ra"));
+    m.config
+        .insert("rust".into(), ServerSetting::Command("gone".into()));
+    let Found::Missing { names, .. } = find(RUST, &project, &m) else {
+        panic!("found gone");
+    };
+    assert_eq!(names, ["gone"]);
+    m.config.insert("rust".into(), ServerSetting::On(false));
+    assert_eq!(find(RUST, &project, &m), Found::Off);
+    m.config.insert("rust".into(), ServerSetting::On(true));
+    assert_eq!(
+        server(find(RUST, &project, &m)).program,
+        dir.join("bin/rust-analyzer")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn zed_s_newest_version_is_taken() {
+    let dir = scratch("zed");
+    let ra = zed(&dir).join("rust-analyzer");
+    program(&ra.join("rust-analyzer-0.3.9"));
+    program(&ra.join("rust-analyzer-0.3.10"));
+    program(&ra.join("rust-analyzer-0.3.11.metadata"));
+    std::fs::create_dir_all(ra.join("rust-analyzer-0.2.0")).unwrap();
+    let m = machine(&dir, &[]);
+    assert_eq!(
+        server(find(RUST, &dir, &m)).program,
+        ra.join("rust-analyzer-0.3.10")
+    );
+    program(&zed(&dir).join("rust-analyzer/rust-analyzer-2025-01-20"));
+    assert_eq!(
+        server(find(RUST, &dir, &m)).program,
+        ra.join("rust-analyzer-2025-01-20")
+    );
+    let npm = zed(&dir).join("basedpyright/node_modules/.bin/basedpyright-langserver");
+    program(&npm);
+    assert_eq!(server(find(PYTHON, &dir, &m)).program, npm);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_server_does_not_inherit_cargo_s_toolchain() {
+    let dir = scratch("env");
+    program(&dir.join("bin/rust-analyzer"));
+    let s = server(find(RUST, &dir, &machine(&dir, &["bin"])));
+    let keys: Vec<_> = s.env.iter().map(|(k, _)| k.to_str().unwrap()).collect();
+    assert_eq!(keys, ["PATH", "LANG"]);
+    assert_eq!((s.root, s.python_path), (dir.clone(), None));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn python_gets_the_project_s_interpreter() {
+    let dir = scratch("venv");
+    let project = dir.join("project");
+    program(&dir.join("bin/pylsp"));
+    let mut m = machine(&dir, &["bin"]);
+    assert_eq!(server(find(PYTHON, &project, &m)).python_path, None);
+    program(&dir.join("active/bin/python"));
+    m.env
+        .push(("VIRTUAL_ENV".into(), dir.join("active").into()));
+    let python = |m: &Machine| server(find(PYTHON, &project, m)).python_path.unwrap();
+    assert_eq!(python(&m), dir.join("active/bin/python"));
+    program(&project.join("venv/bin/python"));
+    assert_eq!(python(&m), project.join("venv/bin/python"));
+    program(&project.join(".venv/bin/python"));
+    assert_eq!(python(&m), project.join(".venv/bin/python"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
+    let dir = scratch("worktree");
+    let main = dir.join("main");
+    std::fs::create_dir_all(main.join("src/pkg")).unwrap();
+    std::fs::write(main.join("src/pkg/db.py"), "x = 1\n").unwrap();
+    std::fs::write(main.join("only_main.py"), "\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "src"]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    );
+    git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
+    let wt = dir.join("wt");
+    program(&dir.join("bin/pyright-langserver"));
+    let m = machine(&dir, &["bin"]);
+    assert_eq!(
+        server(find(PYTHON, &wt, &m)).python_path,
+        None,
+        "no venv anywhere"
+    );
+    program(&main.join(".venv/bin/python"));
+    program(&main.join(".venv/bin/basedpyright-langserver"));
+    let s = server(find(PYTHON, &wt.join("src"), &m));
+    assert_eq!(s.python_path, Some(main.join(".venv/bin/python")));
+    assert_eq!(s.program, main.join(".venv/bin/basedpyright-langserver"));
+    let borrowed = s.borrowed.unwrap();
+    assert_eq!(
+        borrowed,
+        Borrowed {
+            main: main.clone(),
+            worktree: wt.clone()
+        }
+    );
+    assert_eq!(
+        borrowed.in_worktree(&main.join("src/pkg/db.py")),
+        Some(wt.join("src/pkg/db.py"))
+    );
+    let site = main.join(".venv/lib/python3.12/site-packages/click/core.py");
+    assert_eq!(borrowed.in_worktree(&site), None);
+    assert_eq!(borrowed.in_worktree(&main.join("only_main.py")), None);
+    assert_eq!(borrowed.in_worktree(&dir.join("elsewhere.py")), None);
+    program(&dir.join("bin/rust-analyzer"));
+    let rust = server(find(RUST, &wt, &m));
+    assert_eq!((rust.python_path, rust.borrowed), (None, None));
+    assert_eq!(server(find(PYTHON, &main, &m)).borrowed, None, "its own");
+    program(&wt.join(".venv/bin/python"));
+    let s = server(find(PYTHON, &wt, &m));
+    assert_eq!(
+        (s.python_path, s.borrowed),
+        (Some(wt.join(".venv/bin/python")), None)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_usual_toolchain_folders_are_the_home_s_and_homebrew_s() {
+    let m = Machine::here(HashMap::new());
+    let home = m.home.clone().unwrap();
+    assert_eq!(
+        m.toolchains,
+        [
+            home.join(".cargo/bin"),
+            home.join("go/bin"),
+            home.join(".local/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ]
+    );
+}
+
+#[test]
+fn compile_commands_are_looked_for_where_builds_put_them() {
+    let dir = scratch("cc");
+    assert_eq!(compile_commands(&dir), None);
+    for folder in [
+        "cmake-build-release",
+        "cmake-build-debug",
+        "out",
+        "build",
+        "",
+    ] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("compile_commands.json"), "[]").unwrap();
+        assert_eq!(compile_commands(&dir), Some(dir.join(folder)));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
