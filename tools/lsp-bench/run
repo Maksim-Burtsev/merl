@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import random
+import re
+import select
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import quote, unquote
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KEYWORDS = {
+    "python": set("False None True and as assert async await break class continue def del elif else except "
+                  "finally for from global if import in is lambda nonlocal not or pass raise return try while "
+                  "with yield self cls".split()),
+    "rust": set("as async await break const continue crate dyn else enum extern false fn for if impl in let loop "
+                "match mod move mut pub ref return self Self static struct super trait true type unsafe use "
+                "where while".split()),
+    "typescript": set("abstract as async await break case catch class const continue default delete do else enum "
+                      "export extends false finally for from function if implements import in instanceof "
+                      "interface let new null of private protected public readonly return static super switch "
+                      "this throw true try type typeof undefined var void while yield".split()),
+}
+LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact"}
+MERL_PRESSED = "merl pressed (`d`): not played, #1659 wires `d` to the client"
+
+
+def table(name):
+    rows = [l.rstrip("\n").split("\t") for l in open(os.path.join(HERE, name))]
+    return [dict(zip(rows[0], r)) for r in rows[1:] if r and r[0]]
+
+
+def ensure(cache, p):
+    d = os.path.join(cache, p["name"])
+    if not os.path.isdir(d):
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", p["url"], d], check=True)
+    if subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() \
+            != p["commit"]:
+        subprocess.run(["git", "-C", d, "fetch", "-q", "--depth", "1", "origin", p["commit"]], check=True)
+        subprocess.run(["git", "-C", d, "checkout", "-q", "--detach", p["commit"]], check=True)
+    return os.path.realpath(d)
+
+
+def code(line, lang):
+    line = re.sub(r"(\"([^\"\\]|\\.)*\"|'([^'\\]|\\.)*'|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
+    cut = line.find("#" if lang == "python" else "//")
+    return line if cut < 0 else line[:cut]
+
+
+def draw(root, lang, ext, seed, n):
+    files = sorted(f for f in subprocess.run(["git", "-C", root, "ls-files"], capture_output=True,
+                                             text=True).stdout.split("\n") if os.path.splitext(f)[1] in ext)
+    rng, cursors, seen = random.Random(seed), [], set()
+    for _ in range(n * 200):
+        if len(cursors) == n:
+            break
+        f = rng.choice(files)
+        lines = open(os.path.join(root, f), encoding="utf-8", errors="replace").read().split("\n")
+        i = rng.randrange(len(lines))
+        words = [m for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", code(lines[i], lang))
+                 if m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit()]
+        if not words:
+            continue
+        m = rng.choice(words)
+        c = (f, i, len(lines[i][:m.start()].encode()))
+        if c not in seen:
+            seen.add(c)
+            cursors.append(c)
+    return cursors
+
+
+def server_env():
+    keep = ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "LANG", "TMPDIR")
+    return [[k, os.environ[k]] for k in keep if k in os.environ]
+
+
+def job_for(spec, servers, top, cursors, out, log):
+    cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
+    return {"top": top, "cmd": cmd, "env": server_env(), "options": spec["options"],
+            "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
+
+
+class Meter:
+    def __init__(self, pid):
+        self.pid, self.client, self.servers, self.most_servers = pid, 0, 0, 0
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.poll, daemon=True)
+        self.thread.start()
+
+    def poll(self):
+        while not self.done.wait(0.25):
+            rows = [r.split() for r in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True,
+                                                      text=True).stdout.strip().split("\n")]
+            kids, rss = {}, {}
+            for pid, ppid, kb in (map(int, r) for r in rows if len(r) == 3):
+                kids.setdefault(ppid, []).append(pid)
+                rss[pid] = kb
+            below, todo = [], list(kids.get(self.pid, []))
+            while todo:
+                p = todo.pop()
+                below.append(p)
+                todo.extend(kids.get(p, []))
+            tops = [p for p in kids.get(self.pid, []) if p in rss]
+            self.client = max(self.client, rss.get(self.pid, 0))
+            self.servers = max(self.servers, sum(rss.get(p, 0) for p in below))
+            self.most_servers = max(self.most_servers, len(tops))
+
+    def stop(self):
+        self.done.set()
+        self.thread.join()
+
+
+class Bare:
+    def __init__(self, job):
+        self.p = subprocess.Popen(job["cmd"], cwd=job["top"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=open(job["log"], "ab"), env=dict(job["env"]), start_new_session=True)
+        self.id, self.buf, self.quiet, self.opened = 1, b"", not job["quiescent"], set()
+        uri = "file://" + quote(job["top"])
+        caps = {"general": {"positionEncodings": ["utf-8", "utf-16"]},
+                "textDocument": {"synchronization": {"dynamicRegistration": False},
+                                 "definition": {"linkSupport": True}},
+                "window": {"workDoneProgress": True},
+                "workspace": {"configuration": True, "workspaceFolders": True},
+                "experimental": {"serverStatusNotification": job["quiescent"]}}
+        got = self.request("initialize", {"processId": os.getpid(), "rootUri": uri, "rootPath": job["top"],
+                                          "workspaceFolders": [{"uri": uri, "name": os.path.basename(job["top"])}],
+                                          "initializationOptions": job["options"], "capabilities": caps}, 300)
+        self.encoding = (got or {}).get("capabilities", {}).get("positionEncoding", "utf-16")
+        self.top = job["top"]
+        self.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+
+    def send(self, m):
+        body = json.dumps(m).encode()
+        self.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.p.stdin.flush()
+
+    def read(self, until):
+        while True:
+            if b"\r\n\r\n" in self.buf:
+                head, rest = self.buf.split(b"\r\n\r\n", 1)
+                n = int(re.search(rb"Content-Length: *(\d+)", head, re.I).group(1))
+                if len(rest) >= n:
+                    self.buf = rest[n:]
+                    return json.loads(rest[:n])
+            left = until - time.time()
+            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]:
+                return None
+            chunk = os.read(self.p.stdout.fileno(), 1 << 20)
+            if not chunk:
+                raise RuntimeError("the server exited")
+            self.buf += chunk
+
+    def handle(self, m):
+        method = m.get("method")
+        if method and "id" in m:
+            result = None
+            if method == "workspace/configuration":
+                result = [None] * len(m["params"]["items"])
+            elif method == "workspace/workspaceFolders":
+                uri = "file://" + quote(self.top)
+                result = [{"uri": uri, "name": ""}]
+            self.send({"jsonrpc": "2.0", "id": m["id"], "result": result})
+        elif method == "experimental/serverStatus" and m["params"].get("quiescent"):
+            self.quiet = True
+
+    def request(self, method, params, timeout):
+        self.id += 1
+        rid = self.id
+        self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        until = time.time() + timeout
+        while (m := self.read(until)) is not None:
+            if m.get("id") == rid and "method" not in m:
+                return m.get("result")
+            self.handle(m)
+        return None
+
+    def press(self, file, line, col):
+        start = time.time()
+        while not self.quiet and time.time() - start < 180:
+            m = self.read(time.time() + 0.1)
+            if m:
+                self.handle(m)
+        path = os.path.join(self.top, file)
+        text = open(path, encoding="utf-8", errors="replace").read()
+        uri = "file://" + quote(path)
+        if path not in self.opened:
+            self.opened.add(path)
+            self.send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
+                "uri": uri, "languageId": LANGUAGE_ID[os.path.splitext(path)[1]], "version": 1, "text": text}}})
+        before = text.split("\n")[line].encode()[:col].decode(errors="ignore")
+        units = len(before.encode("utf-16-le")) // 2 if self.encoding == "utf-16" else len(before.encode())
+        result = self.request("textDocument/definition", {"textDocument": {"uri": uri},
+                                                          "position": {"line": line, "character": units}}, 180)
+        return int((time.time() - start) * 1e6), result
+
+    def stop(self):
+        try:
+            self.request("shutdown", None, 5)
+            self.send({"jsonrpc": "2.0", "method": "exit"})
+            self.p.wait(5)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass
+        try:
+            os.killpg(self.p.pid, 9)
+        except OSError:
+            pass
+
+
+def play_bare(job):
+    begun = time.time()
+    meter = Meter(os.getpid())
+    s = Bare(job)
+    try:
+        with open(job["out"], "w") as out:
+            for file, line, col in job["cursors"]:
+                first, result = s.press(file, line, col)
+                again, _ = s.press(file, line, col)
+                out.write(json.dumps({"file": file, "line": line, "col": col, "first_us": first, "again_us": again,
+                                      "encoding": s.encoding, "result": result,
+                                      "since_start_us": int((time.time() - begun) * 1e6)}) + "\n")
+    finally:
+        s.stop()
+        meter.stop()
+    return {"servers_kb": meter.servers, "client_kb": None, "servers": 1}
+
+
+def play_child(cmd, env, job_file):
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    meter = Meter(p.pid)
+    try:
+        p.wait(MINUTES * 60)
+    except subprocess.TimeoutExpired:
+        print("  killed after", MINUTES, "minutes", file=sys.stderr)
+    finally:
+        meter.stop()
+        try:
+            os.killpg(p.pid, 9)
+        except OSError:
+            pass
+    return {"servers_kb": meter.servers, "client_kb": meter.client, "servers": meter.most_servers}
+
+
+def play_nvim(job, job_file, scratch):
+    env = dict(job["env"])
+    for x in ("CONFIG", "DATA", "STATE", "CACHE"):
+        env[f"XDG_{x}_HOME"] = os.path.join(scratch, "xdg", x.lower())
+    return play_child([NVIM, "--headless", "--clean", "-l", os.path.join(HERE, "nvim.lua"), job_file], env,
+                      job_file)
+
+
+def play_client(job, job_file, test_bin):
+    env = {**dict(job["env"]), "MERL_LSP_BENCH": json.dumps(job)}
+    return play_child([test_bin, "--exact", "lsp::tests::bench::the_client_asked_directly_plays_a_job_of_tools_lsp_bench",
+                       "--nocapture"], env, job_file)
+
+
+def places(row, top):
+    out = []
+    if row.get("places") is not None:
+        for path, line, col in row["places"]:
+            out.append((short(path, top), line, col))
+        return out
+    result = row.get("result")
+    if result is None or isinstance(result, dict) and not result:
+        return out
+    for r in result if isinstance(result, list) else [result]:
+        uri = r.get("targetUri") or r.get("uri") or ""
+        rng = r.get("targetSelectionRange") or r.get("range")
+        if not uri.startswith("file://") or not rng:
+            continue
+        path = unquote(uri[7:])
+        line, units = rng["start"]["line"], rng["start"]["character"]
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read().split("\n")[line].rstrip("\r")
+        except (OSError, IndexError):
+            text = ""
+        if row["encoding"] == "utf-16":
+            raw = text.encode("utf-16-le")[:units * 2].decode("utf-16-le", errors="ignore")
+            col = len(raw.encode())
+        else:
+            col = min(units, len(text.encode()))
+        out.append((short(path, top), line, col))
+    return out
+
+
+def short(path, top):
+    real = os.path.realpath(path)
+    return os.path.relpath(real, top) if real.startswith(top + "/") else real
+
+
+def pct(xs, q):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(q * len(xs)))] / 1000 if xs else float("nan")
+
+
+def summary(rows, top):
+    answered = [r for r in rows if places(r, top)]
+    return {
+        "answered": len(answered),
+        "first_p50": pct([r["first_us"] for r in answered], 0.5),
+        "first_p90": pct([r["first_us"] for r in answered], 0.9),
+        "again_p50": pct([r["again_us"] for r in answered], 0.5),
+        "again_p90": pct([r["again_us"] for r in answered], 0.9),
+        "first_answer_s": next((r["since_start_us"] / 1e6 for r in rows if places(r, top)), float("nan")),
+    }
+
+
+def classes(rows, ref_rows, top, ref_top):
+    got = {(r["file"], r["line"], r["col"]): places(r, top) for r in rows}
+    out = {"same": 0, "only the referee answers": 0, "only this one answers": 0, "both answer, elsewhere": 0}
+    for r in ref_rows:
+        a, b = got.get((r["file"], r["line"], r["col"]), []), places(r, ref_top)
+        out["same" if a == b else "only the referee answers" if not a else "only this one answers" if not b
+            else "both answer, elsewhere"] += 1
+    return out
+
+
+def copy(src, dst):
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    subprocess.run(["cp", "-cR", src, dst], check=True)
+    return os.path.realpath(dst)
+
+
+def main():
+    global NVIM, MINUTES
+    ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set, played by the server "
+                                             "asked bare, headless Neovim and merl's client asked directly. The "
+                                             "in-CI set is `cargo test lsp::tests::bench`.")
+    ap.add_argument("set", choices=["pinned"])
+    ap.add_argument("--lang", default="python,rust,typescript")
+    ap.add_argument("--players", default="bare,nvim,client")
+    ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
+    ap.add_argument("--servers", default=os.environ.get("MERL_LSP_SERVERS",
+                                                        os.path.expanduser("~/.cache/merl-d-bench/servers/path")))
+    ap.add_argument("--client-bin", help="merl's test binary (cargo test --release --no-run --bin merl)")
+    ap.add_argument("--nvim", default=shutil.which("nvim") or "/opt/homebrew/bin/nvim")
+    ap.add_argument("--minutes", type=int, default=20, help="a player is killed after this long")
+    ap.add_argument("--cursors", type=int, help="fewer cursors than pinned.tsv says, for a quick look")
+    a = ap.parse_args()
+    NVIM, MINUTES = a.nvim, a.minutes
+    cache = os.path.realpath(os.path.expanduser(a.cache))
+    os.makedirs(os.path.join(cache, "out"), exist_ok=True)
+    specs = json.load(open(os.path.join(HERE, "servers.json")))
+    limits = json.load(open(os.path.join(HERE, "thresholds.json")))
+    players = a.players.split(",")
+    failed = []
+    for p in table("pinned.tsv"):
+        if p["lang"] not in a.lang.split(","):
+            continue
+        spec = specs[p["lang"]]
+        clone = ensure(cache, p)
+        cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
+        version = subprocess.run([os.path.join(a.servers, spec["cmd"][0]), "--version"], capture_output=True,
+                                 text=True, env=dict(server_env())).stdout.strip().split("\n")[0]
+        print(f"\n{p['name']} ({p['lang']}) at {p['commit'][:12]}: {len(cursors)} cursors, "
+              f"{os.path.realpath(os.path.join(a.servers, spec['cmd'][0]))} {version}")
+        results = {}
+        for player in players:
+            if player == "client" and not a.client_bin:
+                print("  client: not played, no --client-bin")
+                continue
+            top = copy(clone, os.path.join(cache, "play", f"{p['name']}-{player}"))
+            out = os.path.join(cache, "out", f"{p['name']}-{player}.jsonl")
+            job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{p['name']}-{player}.log"))
+            job_file = os.path.join(cache, "out", f"{p['name']}-{player}.job.json")
+            json.dump(job, open(job_file, "w"))
+            meters = {"bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
+                      "client": lambda: play_client(job, job_file, a.client_bin)}[player]()
+            rows = [json.loads(l) for l in open(out)] if os.path.exists(out) else []
+            results[player] = (rows, top, meters)
+            s = summary(rows, top)
+            kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
+            print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}; first answer "
+                  f"{s['first_answer_s']:.1f} s after start; press first p50/p90 {s['first_p50']:.0f}/"
+                  f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
+                  f"servers {kb('servers_kb')} ({meters['servers']} at once), client {kb('client_kb')}")
+        for player, ref in (("nvim", "bare"), ("client", "bare"), ("client", "nvim")):
+            if player in results and ref in results:
+                rows, top, _ = results[player]
+                ref_rows, ref_top, _ = results[ref]
+                c = classes(rows, ref_rows, top, ref_top)
+                print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
+        if "client" in results:
+            c_rows, c_top, _ = results["client"]
+            for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
+                if ref not in results:
+                    continue
+                r_rows, r_top, _ = results[ref]
+                scored = [r for r in r_rows if ref == "bare" or places(r, r_top)]
+                same = classes(c_rows, scored, c_top, r_top)["same"]
+                if scored and same / len(scored) < limits[key]:
+                    failed.append(f"{p['name']}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
+            if "bare" in results:
+                c, b = summary(c_rows, c_top), summary(*results["bare"][:2])
+                for k, lim in (("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare")):
+                    if c[k] - b[k] > limits[lim]:
+                        failed.append(f"{p['name']}: client {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms")
+        print("  " + MERL_PRESSED)
+    print("\n" + ("\n".join(["over the thresholds:"] + failed) if failed else "within the thresholds"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
