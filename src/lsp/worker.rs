@@ -1,0 +1,608 @@
+use super::wire::{self, Encoding};
+use super::{Launch, Place, Ready, State};
+use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const OPEN_BUDGET: usize = 32 << 20;
+const STDERR_LINES: usize = 20;
+const INITIALIZE: u64 = 0;
+const SHUTDOWN: u64 = 1;
+pub const FIRST_REQUEST: u64 = SHUTDOWN + 1;
+const REAP_AFTER_DEATH: Duration = Duration::from_secs(2);
+
+pub enum Event {
+    Message(Value),
+    Closed,
+    Open(PathBuf, String),
+    Close(PathBuf),
+    Ask(Ask),
+    Cancel(u64),
+    Stop(Instant),
+}
+
+pub struct Ask {
+    pub id: u64,
+    pub path: PathBuf,
+    pub text: String,
+    pub line: usize,
+    pub col: usize,
+    pub reply: Sender<Vec<Place>>,
+}
+
+pub struct Ended {
+    pub docs: Docs,
+    pub at: Instant,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Doc {
+    pub path: PathBuf,
+    pub uri: String,
+    pub text: String,
+    pub version: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shown {
+    New,
+    Changed,
+    Same,
+}
+
+pub struct Docs {
+    open: Vec<Doc>,
+    budget: usize,
+}
+
+impl Default for Docs {
+    fn default() -> Self {
+        Self::under(OPEN_BUDGET)
+    }
+}
+
+impl Docs {
+    pub fn under(budget: usize) -> Self {
+        Self {
+            open: Vec::new(),
+            budget,
+        }
+    }
+
+    pub fn show(&mut self, doc: Doc) -> (Shown, Vec<Doc>) {
+        let shown = if let Some(at) = self.open.iter().position(|d| d.path == doc.path) {
+            let mut old = self.open.remove(at);
+            let shown = if old.text == doc.text {
+                Shown::Same
+            } else {
+                old.text = doc.text;
+                old.version += 1;
+                Shown::Changed
+            };
+            self.open.push(old);
+            shown
+        } else {
+            self.open.push(doc);
+            Shown::New
+        };
+        let mut closed = Vec::new();
+        while self.open.len() > 1
+            && self.open.iter().map(|d| d.text.len()).sum::<usize>() > self.budget
+        {
+            closed.push(self.open.remove(0));
+        }
+        (shown, closed)
+    }
+
+    pub fn close(&mut self, path: &Path) -> Option<Doc> {
+        let at = self.open.iter().position(|d| d.path == path)?;
+        Some(self.open.remove(at))
+    }
+
+    fn get(&self, path: &Path) -> Option<&Doc> {
+        self.open.iter().find(|d| d.path == path)
+    }
+
+    fn last(&self) -> Option<&Doc> {
+        self.open.last()
+    }
+}
+
+pub struct Paths {
+    pub root: PathBuf,
+    pub real_root: PathBuf,
+}
+
+impl Paths {
+    pub fn doc(&self, path: PathBuf, text: String) -> Doc {
+        let real = match path.strip_prefix(&self.root) {
+            Ok(rest) => self.real_root.join(rest),
+            Err(_) => std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()),
+        };
+        Doc {
+            uri: wire::uri(&real),
+            path,
+            text,
+            version: 1,
+        }
+    }
+
+    fn caller_path(&self, real: PathBuf) -> PathBuf {
+        match real.strip_prefix(&self.real_root) {
+            Ok(rest) => self.root.join(rest),
+            Err(_) => real,
+        }
+    }
+}
+
+struct Request {
+    id: u64,
+    uri: String,
+    line: usize,
+    before: String,
+    reply: Sender<Vec<Place>>,
+}
+
+pub struct Worker {
+    paths: Arc<Paths>,
+    ready_when: Ready,
+    child: Child,
+    writer: Sender<Vec<u8>>,
+    stderr: Arc<Mutex<VecDeque<String>>>,
+    stderr_done: Receiver<()>,
+    state: Arc<Mutex<State>>,
+    docs: Docs,
+    encoding: Encoding,
+    initialized: bool,
+    quiescent: bool,
+    progress: HashSet<String>,
+    held: Vec<Request>,
+    pending: HashMap<u64, Request>,
+    stopping: Option<Instant>,
+    log: PathBuf,
+    command: PathBuf,
+}
+
+pub fn set(state: &Mutex<State>, to: State) {
+    *state.lock().unwrap_or_else(PoisonError::into_inner) = to;
+}
+
+pub fn get(state: &Mutex<State>) -> State {
+    *state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn spawn(
+    launch: &Launch,
+    paths: &Arc<Paths>,
+    docs: Docs,
+    state: &Arc<Mutex<State>>,
+    log: &Path,
+) -> Result<(Sender<Event>, JoinHandle<Ended>), (Docs, std::io::Error)> {
+    let spawned = Command::new(&launch.command)
+        .args(&launch.args)
+        .env_clear()
+        .envs(launch.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&paths.real_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => return Err((docs, e)),
+    };
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        drop(child.kill());
+        drop(child.wait());
+        return Err((docs, std::io::Error::other("no pipes to the server")));
+    };
+    let (events, inbox) = channel();
+    let from_server = events.clone();
+    std::thread::spawn(move || read_messages(stdout, &from_server));
+    let (writer, outgoing) = channel::<Vec<u8>>();
+    std::thread::spawn(move || write_messages(stdin, &outgoing));
+    let tail = Arc::new(Mutex::new(VecDeque::new()));
+    let (stderr_finished, stderr_done) = channel();
+    let kept = Arc::clone(&tail);
+    std::thread::spawn(move || {
+        keep_tail(stderr, &kept);
+        drop(stderr_finished);
+    });
+    set(state, State::Loading);
+    let worker = Worker {
+        paths: Arc::clone(paths),
+        ready_when: launch.ready,
+        child,
+        writer,
+        stderr: tail,
+        stderr_done,
+        state: Arc::clone(state),
+        docs,
+        encoding: Encoding::Utf16,
+        initialized: false,
+        quiescent: false,
+        progress: HashSet::new(),
+        held: Vec::new(),
+        pending: HashMap::new(),
+        stopping: None,
+        log: log.to_path_buf(),
+        command: launch.command.clone(),
+    };
+    worker.initialize(&launch.options);
+    let handle = std::thread::spawn(move || worker.run(&inbox));
+    Ok((events, handle))
+}
+
+fn read_messages(stdout: impl Read, events: &Sender<Event>) {
+    let mut reader = BufReader::new(stdout);
+    while let Some(message) = wire::read(&mut reader) {
+        if events.send(Event::Message(message)).is_err() {
+            return;
+        }
+    }
+    drop(events.send(Event::Closed));
+}
+
+fn write_messages(mut stdin: impl Write, outgoing: &Receiver<Vec<u8>>) {
+    for bytes in outgoing {
+        if stdin
+            .write_all(&bytes)
+            .and_then(|()| stdin.flush())
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn keep_tail(stderr: impl Read, tail: &Mutex<VecDeque<String>>) {
+    for line in BufReader::new(stderr).lines() {
+        let Ok(line) = line else { return };
+        let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
+        if tail.len() == STDERR_LINES {
+            tail.pop_front();
+        }
+        tail.push_back(line);
+    }
+}
+
+pub fn note(log: &Path, what: &str) {
+    if let Some(dir) = log.parent() {
+        drop(std::fs::create_dir_all(dir));
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+    {
+        drop(writeln!(file, "{} {what}", jiff::Timestamp::now()));
+    }
+}
+
+impl Worker {
+    fn write(&self, message: &Value) {
+        drop(self.writer.send(wire::frame(message)));
+    }
+
+    fn notify(&self, method: &str, params: &Value) {
+        self.write(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    fn initialize(&self, options: &Value) {
+        let root = &self.paths.real_root;
+        let uri = wire::uri(root);
+        let name = root.file_name().unwrap_or_default().to_string_lossy();
+        self.write(&json!({
+            "jsonrpc": "2.0",
+            "id": INITIALIZE,
+            "method": "initialize",
+            "params": {
+                "processId": std::process::id(),
+                "clientInfo": { "name": "merl", "version": env!("CARGO_PKG_VERSION") },
+                "rootUri": uri,
+                "rootPath": root.to_string_lossy(),
+                "workspaceFolders": [{ "uri": uri, "name": name }],
+                "initializationOptions": options,
+                "capabilities": {
+                    "general": { "positionEncodings": ["utf-8", "utf-16"] },
+                    "textDocument": {
+                        "synchronization": { "dynamicRegistration": false },
+                        "definition": { "linkSupport": true },
+                    },
+                    "window": { "workDoneProgress": true },
+                    "workspace": { "configuration": true, "workspaceFolders": true },
+                    "experimental": { "serverStatusNotification": self.ready_when == Ready::Quiescent },
+                },
+            },
+        }));
+    }
+
+    fn run(mut self, inbox: &Receiver<Event>) -> Ended {
+        loop {
+            let event = match self.stopping {
+                Some(by) => inbox
+                    .recv_timeout(by.saturating_duration_since(Instant::now()))
+                    .ok(),
+                None => inbox.recv().ok(),
+            };
+            match event {
+                None | Some(Event::Closed) => break,
+                Some(Event::Stop(by)) => {
+                    self.stopping = Some(by);
+                    self.write(&json!({ "jsonrpc": "2.0", "id": SHUTDOWN, "method": "shutdown" }));
+                }
+                Some(Event::Message(m)) => self.message(&m),
+                Some(Event::Open(path, text)) => self.open(path, text),
+                Some(Event::Close(path)) => self.close(&path),
+                Some(Event::Ask(ask)) => self.ask(ask),
+                Some(Event::Cancel(id)) => self.cancel(id),
+            }
+            self.release();
+            set(&self.state, self.showing());
+        }
+        self.end()
+    }
+
+    fn end(mut self) -> Ended {
+        let by = self
+            .stopping
+            .unwrap_or_else(|| Instant::now() + REAP_AFTER_DEATH);
+        let status = reap(&mut self.child, by);
+        if self.stopping.is_none() {
+            let _ = self.stderr_done.recv_timeout(REAP_AFTER_DEATH);
+            let tail = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut what = format!(
+                "{} in {} exited: {status}",
+                self.command.display(),
+                self.paths.root.display()
+            );
+            for line in tail.iter() {
+                what.push_str("\n    ");
+                what.push_str(line);
+            }
+            drop(tail);
+            note(&self.log, &what);
+            set(&self.state, State::Exited);
+        }
+        Ended {
+            docs: std::mem::take(&mut self.docs),
+            at: Instant::now(),
+        }
+    }
+
+    fn showing(&self) -> State {
+        if self.ready() && self.progress.is_empty() {
+            State::Ready
+        } else {
+            State::Loading
+        }
+    }
+
+    fn ready(&self) -> bool {
+        self.initialized && (self.ready_when == Ready::Initialized || self.quiescent)
+    }
+
+    fn release(&mut self) {
+        if !self.ready() || self.stopping.is_some() {
+            return;
+        }
+        for request in std::mem::take(&mut self.held) {
+            let character = self.encoding.units(&request.before);
+            self.write(&json!({
+                "jsonrpc": "2.0",
+                "id": request.id,
+                "method": "textDocument/definition",
+                "params": {
+                    "textDocument": { "uri": request.uri },
+                    "position": { "line": request.line, "character": character },
+                },
+            }));
+            self.pending.insert(request.id, request);
+        }
+    }
+
+    fn open(&mut self, path: PathBuf, text: String) {
+        let doc = self.paths.doc(path, text);
+        let (shown, closed) = self.docs.show(doc);
+        for doc in closed {
+            self.sync_close(&doc);
+        }
+        let Some(doc) = self.docs.last().filter(|_| self.initialized) else {
+            return;
+        };
+        match shown {
+            Shown::New => self.sync_open(doc),
+            Shown::Changed => self.notify(
+                "textDocument/didChange",
+                &json!({
+                    "textDocument": { "uri": doc.uri, "version": doc.version },
+                    "contentChanges": [{ "text": doc.text }],
+                }),
+            ),
+            Shown::Same => {}
+        }
+    }
+
+    fn sync_open(&self, doc: &Doc) {
+        self.notify(
+            "textDocument/didOpen",
+            &json!({ "textDocument": {
+                "uri": doc.uri,
+                "languageId": super::language_id(&doc.path),
+                "version": doc.version,
+                "text": doc.text,
+            } }),
+        );
+    }
+
+    fn sync_close(&self, doc: &Doc) {
+        if self.initialized {
+            self.notify(
+                "textDocument/didClose",
+                &json!({ "textDocument": { "uri": doc.uri } }),
+            );
+        }
+    }
+
+    fn close(&mut self, path: &Path) {
+        if let Some(doc) = self.docs.close(path) {
+            self.sync_close(&doc);
+        }
+    }
+
+    fn ask(&mut self, ask: Ask) {
+        self.open(ask.path.clone(), ask.text);
+        let Some(doc) = self.docs.get(&ask.path) else {
+            return;
+        };
+        self.held.push(Request {
+            id: ask.id,
+            uri: doc.uri.clone(),
+            line: ask.line,
+            before: wire::before(wire::nth_line(&doc.text, ask.line), ask.col).to_owned(),
+            reply: ask.reply,
+        });
+    }
+
+    fn cancel(&mut self, id: u64) {
+        self.held.retain(|r| r.id != id);
+        if self.pending.remove(&id).is_some() {
+            self.notify("$/cancelRequest", &json!({ "id": id }));
+        }
+    }
+
+    fn message(&mut self, m: &Value) {
+        let method = m["method"].as_str();
+        match (method, m.get("id")) {
+            (Some(method), Some(id)) => self.answer_server(method, id, &m["params"]),
+            (Some(method), None) => self.notified(method, &m["params"]),
+            (None, Some(id)) => match id.as_u64() {
+                Some(INITIALIZE) => self.on_initialize(&m["result"]["capabilities"]),
+                Some(SHUTDOWN) => self.notify("exit", &Value::Null),
+                Some(id) => self.answered(id, &m["result"]),
+                None => {}
+            },
+            (None, None) => {}
+        }
+    }
+
+    fn answer_server(&self, method: &str, id: &Value, params: &Value) {
+        let result = match method {
+            "workspace/configuration" => {
+                json!(vec![
+                    Value::Null;
+                    params["items"].as_array().map_or(0, Vec::len)
+                ])
+            }
+            "workspace/workspaceFolders" => {
+                let uri = wire::uri(&self.paths.real_root);
+                json!([{ "uri": uri, "name": "" }])
+            }
+            "window/workDoneProgress/create"
+            | "client/registerCapability"
+            | "client/unregisterCapability"
+            | "window/showMessageRequest" => Value::Null,
+            _ => {
+                self.write(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32601, "message": format!("merl does not handle {method}") },
+                }));
+                return;
+            }
+        };
+        self.write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+    }
+
+    fn notified(&mut self, method: &str, params: &Value) {
+        match method {
+            "$/progress" => {
+                let token = params["token"].to_string();
+                match params["value"]["kind"].as_str() {
+                    Some("begin") => {
+                        self.progress.insert(token);
+                    }
+                    Some("end") => {
+                        self.progress.remove(&token);
+                    }
+                    _ => {}
+                }
+            }
+            "experimental/serverStatus" => {
+                self.quiescent |= params["quiescent"].as_bool().unwrap_or(false);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_initialize(&mut self, capabilities: &Value) {
+        self.encoding = Encoding::of(capabilities);
+        self.notify("initialized", &json!({}));
+        self.initialized = true;
+        for doc in &self.docs.open {
+            self.sync_open(doc);
+        }
+    }
+
+    fn answered(&mut self, id: u64, result: &Value) {
+        let Some(request) = self.pending.remove(&id) else {
+            return;
+        };
+        let places = locations(result)
+            .filter_map(|(uri, line, character)| {
+                let real = wire::path(uri)?;
+                let path = self.paths.caller_path(real.clone());
+                let col = match self.encoding {
+                    Encoding::Utf8 => character,
+                    Encoding::Utf16 => {
+                        let text: Cow<str> = match self.docs.get(&path) {
+                            Some(doc) => Cow::Borrowed(&doc.text),
+                            None => Cow::Owned(std::fs::read_to_string(&real).unwrap_or_default()),
+                        };
+                        self.encoding
+                            .byte_col(wire::nth_line(&text, line), character)
+                    }
+                };
+                Some(Place { path, line, col })
+            })
+            .collect();
+        drop(request.reply.send(places));
+    }
+}
+
+fn locations(result: &Value) -> impl Iterator<Item = (&str, usize, usize)> {
+    let list = match result {
+        Value::Array(list) => list.as_slice(),
+        Value::Null => &[],
+        one => std::slice::from_ref(one),
+    };
+    list.iter().filter_map(|l| {
+        let uri = l.get("targetUri").or_else(|| l.get("uri"))?.as_str()?;
+        let start = &l.get("targetSelectionRange").or_else(|| l.get("range"))?["start"];
+        let n = |k: &str| start[k].as_u64().and_then(|n| usize::try_from(n).ok());
+        Some((uri, n("line")?, n("character")?))
+    })
+}
+
+fn reap(child: &mut Child, by: Instant) -> String {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.to_string(),
+            Ok(None) if Instant::now() < by => std::thread::sleep(Duration::from_millis(10)),
+            _ => break,
+        }
+    }
+    drop(child.kill());
+    child
+        .wait()
+        .map_or_else(|e| e.to_string(), |s| format!("{s}, killed by merl"))
+}

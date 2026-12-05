@@ -7,6 +7,15 @@ mod intraline;
 mod key;
 mod line_edit;
 mod live;
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "nothing calls the client before #1659 wires d to it"
+    )
+)]
+mod lsp;
 mod markdown;
 mod mermaid;
 mod picker;
