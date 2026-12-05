@@ -519,8 +519,6 @@ impl Review {
     }
 
     pub fn base_tree(&self, root: &Path) -> Result<PathBuf> {
-        // A dropped `d` keeps building on its thread while the next `d` starts: one builder at
-        // a time, so the second finds the first one's tree whole instead of racing it (#1553).
         static ONE_BUILDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one = ONE_BUILDER
             .lock()

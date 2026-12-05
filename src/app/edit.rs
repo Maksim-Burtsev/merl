@@ -460,8 +460,6 @@ impl App {
         let parsed = self.parse_tick();
         #[cfg(not(target_family = "wasm"))]
         let parsed = parsed | self.definition_tick();
-        // The search read the buffer as it was; a save under it would move its `Place` and drop
-        // it, so autosave waits for the answer, as it did while `d` held the screen.
         #[cfg(not(target_family = "wasm"))]
         if self.searching() {
             return parsed;

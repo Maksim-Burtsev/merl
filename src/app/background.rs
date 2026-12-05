@@ -292,7 +292,7 @@ impl App {
         if let Some(searcher) = self.background.searcher.take()
             && let Err(panic) = searcher.thread.join()
         {
-            panicked(&*panic);
+            panic_again_unless_dropped(&*panic);
         }
     }
 
@@ -303,7 +303,7 @@ impl App {
         self.background.dropped = running;
         for thread in ended {
             if let Err(panic) = thread.join() {
-                panicked(&*panic);
+                panic_again_unless_dropped(&*panic);
             }
         }
     }
@@ -352,10 +352,7 @@ impl App {
     }
 }
 
-/// A search's own panic ends merl on the screen's thread, where the hook puts the terminal
-/// back; its thread is named so the hook leaves the terminal alone there. A dropped search's
-/// `Dropped` unwind is no panic.
-fn panicked(panic: &(dyn std::any::Any + Send)) {
+fn panic_again_unless_dropped(panic: &(dyn std::any::Any + Send)) {
     if panic.is::<search::Dropped>() {
         return;
     }
