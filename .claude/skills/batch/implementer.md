@@ -58,9 +58,32 @@ points your task to.
   what is left.
 - Merging is the dispatcher's, but for the auto-merge below.
 
+## The design review, before the branch leaves you
+
+When the task changed code (not docs, fixtures, screens or a version bump alone), have its
+shape read before your last push. Start one `merl-finder` agent in the foreground
+(`run_in_background: false`) whose prompt says: read
+`~/.claude/plugins/cache/punchcard/punchcard/2.1.0/skills/punchcard-design/SKILL.md`, follow it
+on `<merge-base>..<head>` of your branch in your worktree, and end your turn with the review
+itself. It reads only: no builds, no tests, no agents of its own. You did not write the review,
+so you do not argue with it in the PR; a card you think is wrong goes into your report as that.
+
+- `Right shape.`: go on.
+- `Reshape …`: fix what its cards name on your own change, commit, and have a fresh agent read
+  the new head once more. That second reading is the last: what it still names goes into your
+  report and, for an own PR, into one comment on the PR, and you go on.
+- `Wrong shape. Talk before more code.`: do not rebuild it on your own. Push what you have, set
+  no auto-merge, label the PR (or the issue, for an `epic` task) `needs-owner`, and report the
+  cards.
+
+Two readings at most for one task, and never a second reading of a commit already read: the
+review's first line names the commit it read. A card about code your change did not touch
+becomes an issue, not a fix.
+
 ## Kind `epic`
 
-Push the branch; open no PR and run no review: the dispatcher merges it into the epic. Root
+After the design review, push the branch; open no PR and run no Punchcard review: the dispatcher
+merges it into the epic. Root
 cause, the smallest fix, a test that fails without it (revert the fix and watch it go red). A
 fix a user can see gets its changelog entry as `changes/N.md` (AGENTS.md `## Working on an
 issue`, step 5), never in `CHANGELOG.md`, and a before/after pair on `media`.
@@ -75,7 +98,7 @@ it, screencast links, what the change leaves alone. Write before, after and the 
 Open a PR into master in the shape of `.github/pull_request_template.md`; a visible change gets
 before/after screencasts and `needs-owner`. The decisions are in the issue: the owner's latest
 comment overrides the body, and what the issue does not decide is not yours to add to the
-screen. Review the PR with Punchcard once, its finders `merl-finder` agents in the foreground
+screen. After the design review, review the PR with Punchcard once, its finders `merl-finder` agents in the foreground
 (`run_in_background: false`), and fix its findings. With the fixes pushed, an invisible PR gets
 `gh pr merge --squash --auto` and you report at once: GitHub merges it when CI is green. A
 `needs-owner` PR gets none. A finding that asks whether a change is the
