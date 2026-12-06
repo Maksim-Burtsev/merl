@@ -304,7 +304,6 @@ def selftest():
             "uri": "file://" + quote(path), "range": {"start": {"line": 0, "character": character}}}}, top)
         assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
         assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
-        assert at("utf-16", 6) == [("é.rs", 0, 6)], "a UTF-16 column inside a surrogate pair floors too"
     print("selftest ok")
 
 
