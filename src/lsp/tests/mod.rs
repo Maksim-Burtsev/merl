@@ -657,7 +657,10 @@ fn a_method_the_server_does_not_list_is_answered_empty_and_never_sent() {
         .implementation(&s.root().join("a.rs"), "a\n".into(), 0, 0)
         .unwrap();
     assert_eq!(answer(&asked), []);
-    assert!(!s.methods().contains(&"textDocument/implementation".to_owned()));
+    assert!(
+        !s.methods()
+            .contains(&"textDocument/implementation".to_owned())
+    );
 }
 
 #[test]

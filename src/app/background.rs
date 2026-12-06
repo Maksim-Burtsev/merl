@@ -3,12 +3,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
 use super::served::{Asking, Refused, Servers};
-use crate::lsp::Failed;
 use super::{
     App, Arc, Buffer, CMode, Duration, HashMap, Instant, KeyCode, KeyEvent, KeyModifiers, Kind,
     MAX_LABEL_TEXT, Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, at_label,
     buffer, clip, git, search,
 };
+use crate::lsp::Failed;
 
 pub const SEARCHING_AFTER: Duration = Duration::from_millis(250);
 pub(super) const SEARCHING: &str = "searching…";
