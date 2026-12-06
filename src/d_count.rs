@@ -14,15 +14,17 @@ pub enum Outcome {
     Jump,
     List,
     NoAnswer,
+    Failed,
     NoServer,
     Dropped,
     Died,
 }
 
-const OUTCOMES: [Outcome; 6] = [
+const OUTCOMES: [Outcome; 7] = [
     Outcome::Jump,
     Outcome::List,
     Outcome::NoAnswer,
+    Outcome::Failed,
     Outcome::NoServer,
     Outcome::Dropped,
     Outcome::Died,
@@ -34,6 +36,7 @@ impl Outcome {
             Self::Jump => "jump",
             Self::List => "list",
             Self::NoAnswer => "no answer",
+            Self::Failed => "failed",
             Self::NoServer => "no server",
             Self::Dropped => "dropped",
             Self::Died => "died",
@@ -192,6 +195,7 @@ mod tests {
         }
         text += "2026-12-07\tlist\tPython\tpyright\t300\tworktree\n\
                  2026-12-07\tno answer\tPython\tpyright\t100\tmain\n\
+                 2026-12-07\tfailed\tPython\tpyright\t5\tmain\n\
                  2026-12-07\tdropped\tPython\tpyright\t9000\tmain\n\
                  2026-12-07\tdied\tPython\tpyright\t7000\tmain\n\
                  2026-12-07\tno server\tGo\t-\t-\tmain\n\
@@ -199,10 +203,11 @@ mod tests {
                  not a row\n";
         assert_eq!(
             summary(&text),
-            "\nd under language_servers: 15 presses\n\
-             \x20 jump          10   66%\n\
+            "\nd under language_servers: 16 presses\n\
+             \x20 jump          10   62%\n\
              \x20 list           1    6%\n\
              \x20 no answer      1    6%\n\
+             \x20 failed         1    6%\n\
              \x20 no server      1    6%\n\
              \x20 dropped        1    6%\n\
              \x20 died           1    6%\n\

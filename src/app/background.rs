@@ -9,6 +9,7 @@ use super::{
     buffer, clip, git, search,
 };
 use crate::d_count::{Outcome, Pressed};
+use crate::lsp::Failed;
 
 pub const SEARCHING_AFTER: Duration = Duration::from_millis(250);
 pub(super) const SEARCHING: &str = "searching…";
@@ -302,7 +303,11 @@ impl App {
         loop {
             let left = by.saturating_duration_since(Instant::now());
             let places = match asking.asked.answer.recv_timeout(left) {
-                Ok(places) => places,
+                Ok(Ok(places)) => places,
+                Ok(Err(Failed)) => {
+                    let said = format!("{}: {} failed", asking.word, asking.name);
+                    return Some(Told::served(Outcome::Failed, &asking.name, said));
+                }
                 Err(RecvTimeoutError::Timeout) => return None,
                 Err(RecvTimeoutError::Disconnected) => {
                     let name = &asking.name;

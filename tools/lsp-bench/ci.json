@@ -1,9 +1,9 @@
 {
-  "about": "The in-CI set of the client's bench (#1661): made-up cursors on the protocol's edges, each answered by the stand-in server with `reply` and landed where `expect` says, as path from the root, line and byte column. `$root` and `$outside` are the URIs of the server's root and of a folder beside it. Every expectation is read from the protocol, not from what the client did. A cursor marked `known` names the open issue of a difference the client still has: the test fails once it lands, so the mark comes off with the fix.",
+  "about": "The in-CI set of the client's bench (#1661): made-up cursors on the protocol's edges, each answered by the stand-in server with `reply` and landed where `expect` says, as path from the root, line and byte column. `$root` and `$outside` are the URIs of the server's root and of a folder beside it; `$failed` lands where the client hands on the server's error. Every expectation is read from the protocol, not from what the client did. A cursor marked `known` names the open issue of a difference the client still has: the test fails once it lands, so the mark comes off with the fix.",
   "groups": [
     {
       "name": "a server that counts in UTF-16, the protocol's default",
-      "initialize": { "result": { "capabilities": {} } },
+      "initialize": { "result": { "capabilities": { "definitionProvider": true } } },
       "files": {
         "a.rs": "fn a() {}\nfn b() { a() }\n",
         "b.rs": "use x;\n\nfn é𝄞b() {}\n",
@@ -73,10 +73,10 @@
           "expect": []
         },
         {
-          "name": "an error is no definition",
+          "name": "an error is the server's failure, not an empty answer",
           "file": "a.rs", "text": "fn a() {}\nfn b() { a() }\n", "line": 1, "col": 9,
           "reply": { "error": { "code": -32603, "message": "the stand-in failed on purpose" } },
-          "expect": []
+          "expect": [["$failed", 0, 0]]
         },
         {
           "name": "a place that is not a file is dropped",
@@ -175,7 +175,7 @@
     },
     {
       "name": "a server that counts in UTF-8",
-      "initialize": { "result": { "capabilities": { "positionEncoding": "utf-8" } } },
+      "initialize": { "result": { "capabilities": { "positionEncoding": "utf-8", "definitionProvider": true } } },
       "files": {
         "b.rs": "use x;\n\nfn é𝄞b() {}\n"
       },
@@ -220,7 +220,7 @@
     },
     {
       "name": "a server that takes a second to initialize",
-      "initialize": { "after_ms": 1000, "result": { "capabilities": {} } },
+      "initialize": { "after_ms": 1000, "result": { "capabilities": { "definitionProvider": true } } },
       "files": {},
       "cursors": [
         {
