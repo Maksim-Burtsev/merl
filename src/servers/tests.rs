@@ -501,7 +501,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::write(wt.join("lib.rs"), "\n").unwrap();
     std::fs::write(wt.join("ui.ts"), "\n").unwrap();
     program(&main.join(".venv/bin/python"));
-    program(&main.join(".venv/bin/rust-analyzer"));
+    program(&main.join(".venv/bin/basedpyright-langserver"));
     let based = dir.join("node_modules/basedpyright/langserver.index.js");
     program(&based);
     std::fs::create_dir_all(dir.join("bin")).unwrap();
