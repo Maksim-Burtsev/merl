@@ -1,5 +1,5 @@
 use super::wire::{self, Encoding};
-use super::{Launch, Place, Ready, State};
+use super::{Failed, Launch, Place, Ready, State};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -17,6 +17,8 @@ const INITIALIZE: u64 = 0;
 const SHUTDOWN: u64 = 1;
 pub const FIRST_REQUEST: u64 = SHUTDOWN + 1;
 const REAP_AFTER_DEATH: Duration = Duration::from_secs(2);
+const CONTENT_MODIFIED: i64 = -32801;
+const CANCELLED: i64 = -32800;
 
 pub enum Event {
     Message(Value),
@@ -35,7 +37,7 @@ pub struct Ask {
     pub text: String,
     pub line: usize,
     pub col: usize,
-    pub reply: Sender<Vec<Place>>,
+    pub reply: Sender<Result<Vec<Place>, Failed>>,
 }
 
 pub struct Ended {
@@ -149,7 +151,8 @@ struct Request {
     uri: String,
     line: usize,
     before: String,
-    reply: Sender<Vec<Place>>,
+    reply: Sender<Result<Vec<Place>, Failed>>,
+    asked_again: bool,
 }
 
 pub struct Worker {
@@ -163,6 +166,7 @@ pub struct Worker {
     state: Arc<Mutex<State>>,
     docs: Docs,
     encoding: Encoding,
+    capabilities: Value,
     initialized: bool,
     quiescent: bool,
     progress: HashSet<String>,
@@ -232,6 +236,7 @@ pub fn spawn(
         state: Arc::clone(state),
         docs,
         encoding: Encoding::Utf16,
+        capabilities: Value::Null,
         initialized: false,
         quiescent: false,
         progress: HashSet::new(),
@@ -407,6 +412,10 @@ impl Worker {
             return;
         }
         for request in std::mem::take(&mut self.held) {
+            if !self.serves(request.method) {
+                drop(request.reply.send(Ok(Vec::new())));
+                continue;
+            }
             let character = self.encoding.units(&request.before);
             self.write(&json!({
                 "jsonrpc": "2.0",
@@ -419,6 +428,18 @@ impl Worker {
             }));
             self.pending.insert(request.id, request);
         }
+    }
+
+    fn serves(&self, method: &str) -> bool {
+        let provider = match method {
+            "textDocument/definition" => "definitionProvider",
+            "textDocument/implementation" => "implementationProvider",
+            _ => return true,
+        };
+        !matches!(
+            self.capabilities.get(provider),
+            None | Some(Value::Null | Value::Bool(false))
+        )
     }
 
     fn open(&mut self, path: PathBuf, text: String) {
@@ -482,6 +503,7 @@ impl Worker {
             line: ask.line,
             before: wire::before(wire::nth_line(&doc.text, ask.line), ask.col).to_owned(),
             reply: ask.reply,
+            asked_again: false,
         });
     }
 
@@ -501,7 +523,7 @@ impl Worker {
                 Some(INITIALIZE) if m.get("error").is_some() => self.refused(&m["error"]),
                 Some(INITIALIZE) => self.on_initialize(&m["result"]["capabilities"]),
                 Some(SHUTDOWN) => self.notify("exit", &Value::Null),
-                Some(id) => self.answered(id, &m["result"]),
+                Some(id) => self.answered(id, m),
                 None => {}
             },
             (None, None) => {}
@@ -567,6 +589,7 @@ impl Worker {
 
     fn on_initialize(&mut self, capabilities: &Value) {
         self.encoding = Encoding::of(capabilities);
+        self.capabilities = capabilities.clone();
         self.notify("initialized", &json!({}));
         self.initialized = true;
         for doc in &self.docs.open {
@@ -574,11 +597,29 @@ impl Worker {
         }
     }
 
-    fn answered(&mut self, id: u64, result: &Value) {
-        let Some(request) = self.pending.remove(&id) else {
+    fn answered(&mut self, id: u64, m: &Value) {
+        let Some(mut request) = self.pending.remove(&id) else {
             return;
         };
-        let places = locations(result)
+        if let Some(error) = m.get("error") {
+            let outdated = matches!(error["code"].as_i64(), Some(CONTENT_MODIFIED | CANCELLED));
+            if outdated && !request.asked_again {
+                request.asked_again = true;
+                self.held.push(request);
+            } else if outdated {
+                drop(request.reply.send(Ok(Vec::new())));
+            } else {
+                let what = format!(
+                    "{} answered {} with {error}",
+                    self.command.display(),
+                    request.method
+                );
+                note(&self.log, &what);
+                drop(request.reply.send(Err(Failed)));
+            }
+            return;
+        }
+        let places = locations(&m["result"])
             .filter_map(|(uri, line, character)| {
                 let real = wire::path(uri)?;
                 let open =
@@ -598,7 +639,7 @@ impl Worker {
                 Some(Place { path, line, col })
             })
             .collect();
-        drop(request.reply.send(places));
+        drop(request.reply.send(Ok(places)));
     }
 }
 

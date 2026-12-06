@@ -45,8 +45,11 @@ pub struct Place {
     pub col: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failed;
+
 pub struct Asked {
-    pub answer: Receiver<Vec<Place>>,
+    pub answer: Receiver<Result<Vec<Place>, Failed>>,
     id: u64,
     events: Sender<Event>,
 }

@@ -166,7 +166,7 @@ fn a_press_while_the_server_loads_is_held_and_lands_when_it_answers() {
     let (dir, mut a, _) = served("loading", &json!({}));
     let b = uri(&dir.join("b.py"));
     let on = json!({
-        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 1500 }],
+        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 1500 }],
         "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
     });
     serve(&mut a, &on);
@@ -189,7 +189,7 @@ fn a_held_press_keeps_saying_the_server_loads_between_its_progress_reports() {
             "params": { "token": "index", "value": { "kind": kind } } })
     };
     let on = json!({
-        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 400,
+        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 400,
             "send": [progress("begin")] }],
         "initialized": [{ "send": [progress("end")] }],
         "textDocument/definition": [{ "result": at_(&b, 4, 4), "after_ms": 600 }],
@@ -212,7 +212,7 @@ fn esc_drops_a_press_held_while_the_server_loads() {
     let (dir, mut a, log) = served("esc", &json!({}));
     let b = uri(&dir.join("b.py"));
     let on = json!({
-        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 800 }],
+        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 800 }],
         "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
     });
     serve(&mut a, &on);
@@ -262,6 +262,38 @@ fn a_server_with_no_answer_leaves_the_cursor_and_says_no_definition() {
         (at(&a), a.message.as_str()),
         ((dir.join("a.py"), 2), "make: no definition")
     );
+}
+
+#[test]
+fn a_server_s_error_leaves_the_cursor_and_says_the_server_failed() {
+    let error = json!({ "code": -32603, "message": "boom" });
+    let on = json!({ "textDocument/definition": [{ "error": error }] });
+    let (dir, mut a, _) = served("error", &on);
+    d_on(&mut a, "a.py", "value = make");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("a.py"), 2), "make: pyright failed")
+    );
+}
+
+#[test]
+fn d_on_the_definition_with_a_server_that_lists_no_implementations_says_no_definition() {
+    let (dir, mut a, log) = served("no-impl", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on = json!({
+        "initialize": [{ "result": { "capabilities": { "definitionProvider": true } } }],
+        "textDocument/definition": [{ "result": [at_(&b, 0, 4)] }],
+        "textDocument/implementation": [{ "result": [at_(&b, 4, 4)] }],
+    });
+    serve(&mut a, &on);
+    d_on(&mut a, "b.py", "^def make");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 0), "make: no definition")
+    );
+    assert!(!methods(&log).contains(&"textDocument/implementation".to_owned()));
 }
 
 #[test]
@@ -559,7 +591,7 @@ fn a_move_drops_a_press_held_while_the_server_loads() {
     let (dir, mut a, log) = served("move", &json!({}));
     let b = uri(&dir.join("b.py"));
     let on = json!({
-        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 800 }],
+        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 800 }],
         "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
     });
     serve(&mut a, &on);
@@ -582,7 +614,7 @@ fn edits_made_before_a_press_held_on_a_server_are_still_autosaved() {
     let (dir, mut a, _) = served("autosave", &json!({}));
     let b = uri(&dir.join("b.py"));
     let on = json!({
-        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 1000 }],
+        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 1000 }],
         "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
     });
     serve(&mut a, &on);

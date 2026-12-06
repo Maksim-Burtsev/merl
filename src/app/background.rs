@@ -3,6 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
 use super::served::{Asking, Refused, Servers};
+use crate::lsp::Failed;
 use super::{
     App, Arc, Buffer, CMode, Duration, HashMap, Instant, KeyCode, KeyEvent, KeyModifiers, Kind,
     MAX_LABEL_TEXT, Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, at_label,
@@ -277,7 +278,11 @@ impl App {
         loop {
             let left = by.saturating_duration_since(Instant::now());
             let places = match asking.asked.answer.recv_timeout(left) {
-                Ok(places) => places,
+                Ok(Ok(places)) => places,
+                Ok(Err(Failed)) => {
+                    let said = format!("{}: {} failed", asking.word, asking.name);
+                    return Some(Told::said(said));
+                }
                 Err(RecvTimeoutError::Timeout) => return None,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Some(Told::said(format!("{} exited", asking.name)));

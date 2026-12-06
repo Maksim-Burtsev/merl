@@ -1,5 +1,5 @@
 use super::{LONG, Scratch};
-use crate::lsp::{Launch, Place, Ready, Server, root, wire};
+use crate::lsp::{Failed, Launch, Place, Ready, Server, root, wire};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -34,6 +34,7 @@ struct Cursor {
 }
 
 const OUTSIDE: &str = "$outside";
+const FAILED: &str = "$failed";
 
 fn ci_set() -> Set {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/ci.json");
@@ -83,7 +84,8 @@ fn play(group: &Group, n: usize) -> Vec<String> {
             .definition(&file, cursor.text.clone(), cursor.line, cursor.col)
             .unwrap();
         let got: Vec<_> = match asked.answer.recv_timeout(LONG) {
-            Ok(places) => places.iter().map(|p| landed(p, &root, &outside)).collect(),
+            Ok(Ok(places)) => places.iter().map(|p| landed(p, &root, &outside)).collect(),
+            Ok(Err(Failed)) => vec![(FAILED.to_owned(), 0, 0)],
             Err(e) => {
                 wrong.push(format!("{} / {}: no answer, {e}", group.name, cursor.name));
                 continue;
@@ -120,7 +122,8 @@ fn press(server: &mut Server, file: &Path, text: &str, line: usize, col: usize) 
     let start = Instant::now();
     let places = server
         .definition(file, text.to_owned(), line, col)
-        .and_then(|asked| asked.answer.recv_timeout(Duration::from_secs(180)).ok());
+        .and_then(|asked| asked.answer.recv_timeout(Duration::from_secs(180)).ok())
+        .and_then(Result::ok);
     let ms = start.elapsed().as_micros();
     let places = places.map(|p| {
         p.iter()

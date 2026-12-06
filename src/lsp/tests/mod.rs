@@ -2,7 +2,9 @@ mod bench;
 pub mod stand_in;
 
 use super::worker::{Doc, Docs, Shown};
-use super::{Asked, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, root, wire};
+use super::{
+    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, root, wire,
+};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -107,7 +109,7 @@ fn alive(pid: u32) -> bool {
 }
 
 fn answer(asked: &Asked) -> Vec<Place> {
-    asked.answer.recv_timeout(LONG).unwrap()
+    asked.answer.recv_timeout(LONG).unwrap().unwrap()
 }
 
 fn wait_for(server: &mut Server, state: State) {
@@ -155,7 +157,7 @@ fn a_position_is_counted_in_bytes_when_the_server_takes_utf_8() {
     let s = Scratch::new("utf8");
     let file = s.root().join("a.rs");
     let on = json!({
-        "initialize": [{ "result": { "capabilities": { "positionEncoding": "utf-8" } } }],
+        "initialize": [{ "result": { "capabilities": { "positionEncoding": "utf-8", "definitionProvider": true } } }],
         "textDocument/definition": [{ "result": [at("$uri", 0, 10)] }],
     });
     let mut server = s.start(&on);
@@ -200,7 +202,7 @@ fn a_utf_8_column_in_an_unopened_file_that_is_not_utf_8_keeps_its_line() {
     std::fs::write(&file, b"int caf\xe9 = 1;\nint abcdef = 2;\n").unwrap();
     let real = std::fs::canonicalize(&file).unwrap();
     let on = json!({
-        "initialize": [{ "result": { "capabilities": { "positionEncoding": "utf-8" } } }],
+        "initialize": [{ "result": { "capabilities": { "positionEncoding": "utf-8", "definitionProvider": true } } }],
         "textDocument/definition": [{ "result": at(&wire::uri(&real), 1, 4) }],
     });
     let mut server = s.start(&on);
@@ -625,6 +627,69 @@ fn a_server_that_refuses_initialize_is_logged_and_never_ready() {
     assert!(log.contains("bad options"), "{log}");
 }
 
+fn definitions_sent(s: &Scratch) -> usize {
+    let asks = s.methods().into_iter();
+    asks.filter(|m| m == "textDocument/definition").count()
+}
+
+#[test]
+fn an_error_reply_reaches_the_caller_as_a_failure_and_is_logged() {
+    let s = Scratch::new("error");
+    let error = json!({ "code": -32603, "message": "boom" });
+    let mut server = s.start(&json!({ "textDocument/definition": [{ "error": error }] }));
+    let asked = server
+        .definition(&s.root().join("a.rs"), "a\n".into(), 0, 0)
+        .unwrap();
+    assert_eq!(asked.answer.recv_timeout(LONG), Ok(Err(Failed)));
+    let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
+    assert!(log.contains("textDocument/definition"), "{log}");
+    assert!(log.contains("boom"), "{log}");
+}
+
+#[test]
+fn a_method_the_server_does_not_list_is_answered_empty_and_never_sent() {
+    let s = Scratch::new("unlisted");
+    let mut server = s.start(&json!({
+        "initialize": [{ "result": { "capabilities": { "definitionProvider": true } } }],
+        "textDocument/implementation": [{ "result": at("$uri", 0, 0) }],
+    }));
+    let asked = server
+        .implementation(&s.root().join("a.rs"), "a\n".into(), 0, 0)
+        .unwrap();
+    assert_eq!(answer(&asked), []);
+    assert!(!s.methods().contains(&"textDocument/implementation".to_owned()));
+}
+
+#[test]
+fn content_modified_is_asked_once_more_and_the_second_answer_lands() {
+    let s = Scratch::new("modified");
+    let modified = json!({ "code": -32801, "message": "content modified" });
+    let mut server = s.start(&json!({
+        "textDocument/definition": [{ "error": modified }, { "result": at("$uri", 1, 0) }],
+    }));
+    let file = s.root().join("a.rs");
+    let asked = server.definition(&file, "a\nb\n".into(), 0, 0).unwrap();
+    let place = Place {
+        path: file,
+        line: 1,
+        col: 0,
+    };
+    assert_eq!(answer(&asked), vec![place]);
+    assert_eq!(definitions_sent(&s), 2);
+}
+
+#[test]
+fn a_request_cancelled_twice_by_the_server_is_no_answer_and_not_a_failure() {
+    let s = Scratch::new("cancelled");
+    let cancelled = json!({ "code": -32800, "message": "request cancelled" });
+    let mut server = s.start(&json!({ "textDocument/definition": [{ "error": cancelled }] }));
+    let asked = server
+        .definition(&s.root().join("a.rs"), "a\n".into(), 0, 0)
+        .unwrap();
+    assert_eq!(answer(&asked), []);
+    assert_eq!(definitions_sent(&s), 2);
+}
+
 #[test]
 fn a_stopped_server_reads_down_and_a_drop_after_it_sends_one_shutdown() {
     let s = Scratch::new("stop");
@@ -670,7 +735,7 @@ fn a_request_dropped_while_held_is_never_sent() {
     let s = Scratch::new("held");
     let file = s.root().join("a.rs");
     let mut server = s.start(&json!({
-        "initialize": [{ "after_ms": 300, "result": { "capabilities": {} } }],
+        "initialize": [{ "after_ms": 300, "result": { "capabilities": stand_in::capabilities() } }],
         "textDocument/definition": [{ "result": at("$uri", 0, 0) }],
     }));
     let text = "fn a() {}\n";
