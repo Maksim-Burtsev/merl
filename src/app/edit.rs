@@ -461,7 +461,7 @@ impl App {
         #[cfg(not(target_family = "wasm"))]
         let parsed = parsed | self.definition_tick();
         #[cfg(not(target_family = "wasm"))]
-        if self.searching() {
+        if self.searching_on_disk() {
             return parsed;
         }
         let due = self.last_edit.is_some_and(|t| t.elapsed() >= self.autosave);

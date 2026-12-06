@@ -1,0 +1,41 @@
+# language-servers: d answered by a language server, behind the hidden setting
+# `language_servers = true` (#1659), against a stand-in server beside the project
+# (stand-in-langserver) that answers d with every `def` and `class` of the name and holds its
+# answer to initialize until the scenario lets it go. app/service.py starts it; d on OrderRepo is
+# held, `searching… stand-in is loading`, then lands in app/repos.py once the server is up; d on
+# self.repo.get opens the list of its four definitions; d in Go, which has no server, says so and
+# stays; a Markdown link still opens its file. When merl quits, no stand-in is left.
+merl app/service.py
+wait class OrderService:
+run mkdir -p "$HOME/.config/merl" && printf 'language_servers = true\n[servers]\npython = "%s"\n' "$PWD/../stand-in-langserver" >> "$HOME/.config/merl/config.toml"
+merl app/service.py
+wait class OrderService:
+key t /
+type OrderRepo
+key Enter d
+wait searching… stand-in is loading
+run touch ../go
+wait OrderRepo: via stand-in
+key [ /
+type get(order_id
+key Enter d
+wait get: via stand-in, 4 declarations
+key Escape o
+type main.go
+key Enter
+wait worker/main.go  1:1
+key /
+type func main
+key Enter d
+wait no language server for Go
+key o
+type notes.md
+key Enter
+wait docs/notes.md  1:1
+key /
+type the README
+key Enter d
+wait README.md  1:
+merl docs/notes.md
+wait docs/notes.md  1:1
+check ! pgrep -f "$PWD/../stand-in-langserver"

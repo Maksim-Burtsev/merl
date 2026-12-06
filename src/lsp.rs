@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod tests;
+pub mod tests;
 mod wire;
 mod worker;
 
@@ -102,6 +102,13 @@ impl Server {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "merl closes no file in a server: the memory budget closes the oldest"
+        )
+    )]
     pub fn close(&mut self, path: &Path) {
         self.reap();
         match &self.running {
@@ -117,6 +124,26 @@ impl Server {
         line: usize,
         col: usize,
     ) -> Option<Asked> {
+        self.request("textDocument/definition", path, text, (line, col))
+    }
+
+    pub fn implementation(
+        &mut self,
+        path: &Path,
+        text: String,
+        line: usize,
+        col: usize,
+    ) -> Option<Asked> {
+        self.request("textDocument/implementation", path, text, (line, col))
+    }
+
+    fn request(
+        &mut self,
+        method: &'static str,
+        path: &Path,
+        text: String,
+        (line, col): (usize, usize),
+    ) -> Option<Asked> {
         if self.state() == State::Exited {
             self.run();
         }
@@ -126,6 +153,7 @@ impl Server {
         self.next_id += 1;
         let ask = Ask {
             id,
+            method,
             path: path.to_path_buf(),
             text,
             line,
@@ -205,7 +233,16 @@ fn after_death(before: Option<Instant>, at: Instant) -> State {
     }
 }
 
-pub fn root(file: &Path, top: &Path) -> PathBuf {
+pub fn root<'a>(
+    file: &Path,
+    top: &Path,
+    running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
+) -> PathBuf {
+    let under = (running_for_its_language.into_iter())
+        .filter(|r| r.starts_with(top) && file.starts_with(r));
+    if let Some(r) = under.max_by_key(|r| r.components().count()) {
+        return r.clone();
+    }
     let markers = markers(language_id(file));
     let dirs: Vec<&Path> = file
         .ancestors()
@@ -217,9 +254,45 @@ pub fn root(file: &Path, top: &Path) -> PathBuf {
             .find(|d| names.iter().any(|n| d.join(n).exists()))
             .map(|d| d.to_path_buf())
     };
-    found(markers)
+    let nearest = found(markers);
+    let workspace = (language_id(file) == "rust")
+        .then(|| workspace(nearest.as_deref()?, &dirs))
+        .flatten();
+    workspace
+        .or(nearest)
         .or_else(|| found(&[".git"]))
         .unwrap_or_else(|| top.to_path_buf())
+}
+
+fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
+    let at = dirs.iter().position(|d| *d == package)?;
+    dirs[at..].iter().find_map(|d| {
+        let text = std::fs::read_to_string(d.join("Cargo.toml")).ok()?;
+        let table = toml::from_str::<toml::Table>(&text).ok()?;
+        let ws = table.get("workspace")?;
+        let rel = package.strip_prefix(d).ok()?.to_str()?;
+        let listed = |key: &str| {
+            (ws.get(key).and_then(|v| v.as_array()).into_iter().flatten())
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim_start_matches("./").trim_end_matches('/').to_owned())
+                .collect::<Vec<_>>()
+        };
+        let glob = |m: &str| {
+            let re = regex::escape(m)
+                .replace(r"\*\*", ".*")
+                .replace(r"\*", "[^/]*")
+                .replace(r"\?", "[^/]");
+            regex::Regex::new(&format!("^{re}$")).is_ok_and(|r| r.is_match(rel))
+        };
+        let members = listed("members");
+        let member = rel.is_empty()
+            || members.iter().any(|m| m == rel)
+            || members.iter().any(|m| glob(m))
+                && !listed("exclude")
+                    .iter()
+                    .any(|e| Path::new(rel).starts_with(e));
+        member.then(|| d.to_path_buf())
+    })
 }
 
 fn markers(language_id: &str) -> &'static [&'static str] {
@@ -233,7 +306,7 @@ fn markers(language_id: &str) -> &'static [&'static str] {
     }
 }
 
-fn language_id(path: &Path) -> &str {
+pub fn language_id(path: &Path) -> &str {
     match path
         .extension()
         .and_then(|e| e.to_str())
