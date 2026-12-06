@@ -194,10 +194,15 @@
         },
         {
           "name": "a byte past the end of the line falls back to the line's end",
-          "known": "#1673",
           "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
           "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 99 }, "end": { "line": 0, "character": 99 } } } },
           "expect": [["a.rs", 0, 15]]
+        },
+        {
+          "name": "a byte inside a character falls back to the character's start",
+          "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
+          "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 8 }, "end": { "line": 0, "character": 10 } } } },
+          "expect": [["a.rs", 0, 6]]
         }
       ]
     },

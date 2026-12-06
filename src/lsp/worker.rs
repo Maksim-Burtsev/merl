@@ -581,17 +581,13 @@ impl Worker {
                     (self.docs.open.iter()).find(|d| wire::path(&d.uri).as_ref() == Some(&real));
                 let path =
                     open.map_or_else(|| self.paths.caller_path(real.clone()), |d| d.path.clone());
-                let col = match self.encoding {
-                    Encoding::Utf8 => character,
-                    Encoding::Utf16 => {
-                        let text: Cow<str> = match open {
-                            Some(doc) => Cow::Borrowed(&doc.text),
-                            None => Cow::Owned(std::fs::read_to_string(&real).unwrap_or_default()),
-                        };
-                        self.encoding
-                            .byte_col(wire::nth_line(&text, line), character)
-                    }
+                let text: Cow<str> = match open {
+                    Some(doc) => Cow::Borrowed(&doc.text),
+                    None => Cow::Owned(std::fs::read_to_string(&real).unwrap_or_default()),
                 };
+                let col = self
+                    .encoding
+                    .byte_col(wire::nth_line(&text, line), character);
                 Some(Place { path, line, col })
             })
             .collect();
