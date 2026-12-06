@@ -601,3 +601,29 @@ fn edits_made_before_a_press_held_on_a_server_are_still_autosaved() {
     answered(&mut a);
     assert_eq!(at(&a), (dir.join("b.py"), 4));
 }
+
+#[test]
+fn a_file_shown_before_is_closed_in_the_server_so_d_into_it_lands_where_it_is_now() {
+    let (dir, mut a, _) = served("left", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let log = serve(&mut a, &definition(&at_(&b, 6, 4)));
+    a.jump_to(&dir.join("b.py"), 1);
+    a.tick();
+    until(|| methods(&log).contains(&"textDocument/didOpen".to_owned()));
+    a.jump_to(&dir.join("a.py"), 1);
+    a.tick();
+    std::fs::write(dir.join("b.py"), format!("\n\n{B}")).unwrap();
+    d_on(&mut a, "a.py", "value = make");
+    answered(&mut a);
+    let about_b: Vec<String> = (got(&log).iter())
+        .filter(|m| m["params"]["textDocument"]["uri"] == b.as_str())
+        .filter_map(|m| m["method"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        about_b,
+        ["textDocument/didOpen", "textDocument/didClose"],
+        "the server reads b.py from disk once merl no longer shows it"
+    );
+    assert_eq!(at(&a), (dir.join("b.py"), 6));
+    assert_eq!(a.line_str(), "def make():");
+}

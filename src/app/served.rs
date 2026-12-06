@@ -66,6 +66,12 @@ impl Servers {
         }
     }
 
+    pub fn close(&mut self, path: &Path) {
+        for r in &mut self.running {
+            r.server.close(path);
+        }
+    }
+
     pub fn ask(
         &mut self,
         path: &Path,

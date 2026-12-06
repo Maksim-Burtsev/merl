@@ -395,16 +395,24 @@ impl App {
         let now = Instant::now();
         let held = (bg.search.as_ref()).and_then(|s| s.server.as_ref());
         servers.tick(now, held);
-        let Some(path) = self.buf.path.clone().filter(|_| !self.buf.binary()) else {
+        let at = (self.buf.path.clone())
+            .filter(|_| !self.buf.binary())
+            .map(|path| (path, self.buf.disk_hash));
+        if servers.synced == at {
+            return;
+        }
+        if let Some((left, _)) = servers.synced.take()
+            && at.as_ref().is_none_or(|(path, _)| *path != left)
+        {
+            servers.close(&left);
+        }
+        let Some(at) = at else {
             return;
         };
-        let at = (path, self.buf.disk_hash);
-        if servers.synced.as_ref() != Some(&at) {
-            let text = self.served_text();
-            if let Some(servers) = &mut self.background.servers {
-                servers.show(&at.0, text, now);
-                servers.synced = Some(at);
-            }
+        let text = self.served_text();
+        if let Some(servers) = &mut self.background.servers {
+            servers.show(&at.0, text, now);
+            servers.synced = Some(at);
         }
     }
 
