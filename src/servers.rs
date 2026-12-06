@@ -245,14 +245,14 @@ fn newest_in_zed(languages: &Path, name: &str) -> Option<PathBuf> {
 
 fn venv(root: &Path, machine: &Machine) -> Option<(PathBuf, Option<Borrowed>)> {
     let checkouts = checkouts(root);
-    let main = checkouts.as_ref().map(|(main, _)| main);
+    let mains = checkouts.iter().flat_map(|(main, worktree)| {
+        let beside = root.strip_prefix(worktree).ok().map(|rest| main.join(rest));
+        beside.into_iter().chain([main.clone()])
+    });
     let v = [root.join(".venv"), root.join("venv")]
         .into_iter()
         .chain(machine.var("VIRTUAL_ENV").map(PathBuf::from))
-        .chain(
-            main.into_iter()
-                .flat_map(|m| [m.join(".venv"), m.join("venv")]),
-        )
+        .chain(mains.flat_map(|m| [m.join(".venv"), m.join("venv")]))
         .find(|v| v.join("bin/python").is_file())?;
     let borrowed = checkouts
         .map(|(main, worktree)| Borrowed { main, worktree })

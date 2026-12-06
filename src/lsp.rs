@@ -20,6 +20,7 @@ pub struct Launch {
     pub args: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
     pub options: Value,
+    pub settings: Value,
     pub ready: Ready,
 }
 

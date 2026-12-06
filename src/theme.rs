@@ -757,8 +757,13 @@ pub fn save(path: &Path, name: &str) -> Result<()> {
     };
     let line = format!("theme = \"{name}\"");
     let re = regex::Regex::new(r"(?m)^[ \t]*theme[ \t]*=.*$").expect("a valid regex");
+    let table = regex::Regex::new(r"(?m)^[ \t]*\[").expect("a valid regex");
     let text = if re.is_match(&text) {
         re.replace(&text, regex::NoExpand(&line)).into_owned()
+    } else if let Some(at) = table.find(&text).map(|m| m.start()) {
+        let mut text = text;
+        text.insert_str(at, &format!("{line}\n"));
+        text
     } else if text.is_empty() || text.ends_with('\n') {
         format!("{text}{line}\n")
     } else {
@@ -1190,6 +1195,12 @@ mod tests {
             toml::from_str::<Config>(&read()).unwrap().theme,
             "rose-pine"
         );
+
+        std::fs::write(&path, "language_servers = true\n[servers]\nrust = false\n").unwrap();
+        save(&path, "dayfox").unwrap();
+        let saved = toml::from_str::<Config>(&read()).unwrap();
+        assert_eq!(saved.theme, "dayfox", "{}", read());
+        assert_eq!(saved.servers.len(), 1, "{}", read());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

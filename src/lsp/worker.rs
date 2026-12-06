@@ -153,6 +153,7 @@ struct Request {
 pub struct Worker {
     paths: Arc<Paths>,
     ready_when: Ready,
+    settings: Value,
     child: Child,
     writer: Sender<Vec<u8>>,
     stderr: Arc<Mutex<VecDeque<String>>>,
@@ -221,6 +222,7 @@ pub fn spawn(
     let worker = Worker {
         paths: Arc::clone(paths),
         ready_when: launch.ready,
+        settings: launch.settings.clone(),
         child,
         writer,
         stderr: tail,
@@ -337,8 +339,12 @@ impl Worker {
             match event {
                 None | Some(Event::Closed) => break,
                 Some(Event::Stop(by)) => {
-                    self.stopping = Some(by);
-                    self.write(&json!({ "jsonrpc": "2.0", "id": SHUTDOWN, "method": "shutdown" }));
+                    if self.stopping.is_none() {
+                        self.stopping = Some(by);
+                        self.write(
+                            &json!({ "jsonrpc": "2.0", "id": SHUTDOWN, "method": "shutdown" }),
+                        );
+                    }
                 }
                 Some(Event::Message(m)) => self.message(&m),
                 Some(Event::Open(path, text)) => self.open(path, text),
@@ -372,6 +378,8 @@ impl Worker {
             drop(tail);
             note(&self.log, &what);
             set(&self.state, State::Exited);
+        } else {
+            set(&self.state, State::Down);
         }
         Ended {
             docs: std::mem::take(&mut self.docs),
@@ -486,6 +494,7 @@ impl Worker {
             (Some(method), Some(id)) => self.answer_server(method, id, &m["params"]),
             (Some(method), None) => self.notified(method, &m["params"]),
             (None, Some(id)) => match id.as_u64() {
+                Some(INITIALIZE) if m.get("error").is_some() => self.refused(&m["error"]),
                 Some(INITIALIZE) => self.on_initialize(&m["result"]["capabilities"]),
                 Some(SHUTDOWN) => self.notify("exit", &Value::Null),
                 Some(id) => self.answered(id, &m["result"]),
@@ -497,12 +506,14 @@ impl Worker {
 
     fn answer_server(&self, method: &str, id: &Value, params: &Value) {
         let result = match method {
-            "workspace/configuration" => {
-                json!(vec![
-                    Value::Null;
-                    params["items"].as_array().map_or(0, Vec::len)
-                ])
-            }
+            "workspace/configuration" => (params["items"].as_array().into_iter().flatten())
+                .map(|item| match item["section"].as_str() {
+                    Some(section) => (section.split('.'))
+                        .fold(&self.settings, |v, k| &v[k])
+                        .clone(),
+                    None => Value::Null,
+                })
+                .collect(),
             "workspace/workspaceFolders" => {
                 let uri = wire::uri(&self.paths.real_root);
                 json!([{ "uri": uri, "name": "" }])
@@ -538,10 +549,16 @@ impl Worker {
                 }
             }
             "experimental/serverStatus" => {
-                self.quiescent |= params["quiescent"].as_bool().unwrap_or(false);
+                self.quiescent = params["quiescent"].as_bool().unwrap_or(false);
             }
             _ => {}
         }
+    }
+
+    fn refused(&mut self, error: &Value) {
+        let what = format!("{} refused initialize: {error}", self.command.display());
+        note(&self.log, &what);
+        drop(self.child.kill());
     }
 
     fn on_initialize(&mut self, capabilities: &Value) {
@@ -560,11 +577,14 @@ impl Worker {
         let places = locations(result)
             .filter_map(|(uri, line, character)| {
                 let real = wire::path(uri)?;
-                let path = self.paths.caller_path(real.clone());
+                let open =
+                    (self.docs.open.iter()).find(|d| wire::path(&d.uri).as_ref() == Some(&real));
+                let path =
+                    open.map_or_else(|| self.paths.caller_path(real.clone()), |d| d.path.clone());
                 let col = match self.encoding {
                     Encoding::Utf8 => character,
                     Encoding::Utf16 => {
-                        let text: Cow<str> = match self.docs.get(&path) {
+                        let text: Cow<str> = match open {
                             Some(doc) => Cow::Borrowed(&doc.text),
                             None => Cow::Owned(std::fs::read_to_string(&real).unwrap_or_default()),
                         };

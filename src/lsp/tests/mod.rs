@@ -42,6 +42,7 @@ impl Scratch {
                 .chain([(stand_in::TABLE.into(), table.to_string().into())])
                 .collect(),
             options: json!({ "from": "the caller" }),
+            settings: json!({ "python": { "pythonPath": "/venv/bin/python" } }),
             ready,
         };
         Server::start(launch, root, self.0.join("cache/servers.log"))
@@ -296,6 +297,7 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
         "textDocument/definition": [{ "stderr": "boom: the stand-in fell over", "exit": 3, "silent": true }],
     }));
     server.open(&file, "fn a() {}\n".into());
+    server.open(&s.root().join("c.rs"), "fn c() {}\n".into());
     let asked = server
         .definition(&file, "fn a() {}\n".into(), 0, 3)
         .unwrap();
@@ -332,6 +334,7 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
             "initialized",
             "textDocument/didOpen",
             "textDocument/didOpen",
+            "textDocument/didOpen",
             "textDocument/definition"
         ]
     );
@@ -345,6 +348,7 @@ fn a_command_that_does_not_start_is_logged_tried_once_more_then_left_down() {
         args: Vec::new(),
         env: Vec::new(),
         options: Value::Null,
+        settings: Value::Null,
         ready: Ready::Initialized,
     };
     let mut server = Server::start(launch, &s.root(), s.0.join("cache/servers.log"));
@@ -416,10 +420,7 @@ fn a_dropped_client_shuts_its_server_down_and_leaves_no_process() {
     assert!(!alive(pid));
     let order = s.methods();
     let shutdown = order.iter().position(|m| m == "shutdown").unwrap();
-    assert!(
-        order[shutdown + 1..].iter().all(|m| m == "exit"),
-        "{order:?}"
-    );
+    assert_eq!(order[shutdown + 1..], ["exit"], "{order:?}");
     let close = s.first("textDocument/didClose");
     assert_eq!(
         close["params"]["textDocument"]["uri"],
@@ -539,4 +540,122 @@ fn a_uri_round_trips_and_text_before_a_header_is_skipped() {
     assert_eq!(wire::path("file:///a%+1b"), Some(PathBuf::from("/a%+1b")));
     let stream = b"\nrunning 1 test\nContent-Length: 2\r\n\r\n{}";
     assert_eq!(wire::read(&mut &stream[..]), Some(json!({})));
+    assert_eq!(wire::frame(&json!({})), b"Content-Length: 2\r\n\r\n{}");
+}
+
+#[test]
+fn a_server_that_refuses_initialize_is_logged_and_never_ready() {
+    let s = Scratch::new("refused");
+    let mut server = s.start(&json!({
+        "initialize": [{ "error": { "code": -32603, "message": "bad options" } }],
+    }));
+    wait_for(&mut server, State::Exited);
+    assert!(!s.methods().contains(&"initialized".to_owned()));
+    let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
+    assert!(log.contains("refused initialize"), "{log}");
+    assert!(log.contains("bad options"), "{log}");
+}
+
+#[test]
+fn a_stopped_server_reads_down_and_a_drop_after_it_sends_one_shutdown() {
+    let s = Scratch::new("stop");
+    let mut server = s.start(&json!({}));
+    wait_for(&mut server, State::Ready);
+    server.stop();
+    server.stop();
+    wait_for(&mut server, State::Down);
+    drop(server);
+    let shutdowns = s.methods().iter().filter(|m| *m == "shutdown").count();
+    assert_eq!(shutdowns, 1, "{:?}", s.methods());
+}
+
+#[test]
+fn a_server_that_reports_it_is_busy_again_holds_the_next_request() {
+    let s = Scratch::new("busy-again");
+    let file = s.root().join("a.rs");
+    let status = |quiescent: bool| {
+        json!({ "jsonrpc": "2.0", "method": "experimental/serverStatus",
+                "params": { "health": "ok", "quiescent": quiescent } })
+    };
+    let on = json!({
+        "initialized": [{ "send": [status(true)] }],
+        "textDocument/didChange": [{ "send": [status(false)] }],
+        "textDocument/definition": [{ "result": at("$uri", 0, 0) }],
+    });
+    let mut server = s.start_at(&s.root(), &on, Ready::Quiescent);
+    wait_for(&mut server, State::Ready);
+    server.open(&file, "fn a() {}\n".into());
+    let text = "fn a() {}\nfn b() {}\n";
+    server.open(&file, text.into());
+    wait_for(&mut server, State::Loading);
+    let asked = server.definition(&file, text.into(), 0, 3).unwrap();
+    assert_eq!(
+        asked.answer.recv_timeout(Duration::from_millis(300)),
+        Err(RecvTimeoutError::Timeout)
+    );
+    assert!(!s.methods().contains(&"textDocument/definition".to_owned()));
+}
+
+#[test]
+fn a_request_dropped_while_held_is_never_sent() {
+    let s = Scratch::new("held");
+    let file = s.root().join("a.rs");
+    let mut server = s.start(&json!({
+        "initialize": [{ "after_ms": 300, "result": { "capabilities": {} } }],
+        "textDocument/definition": [{ "result": at("$uri", 0, 0) }],
+    }));
+    let text = "fn a() {}\n";
+    drop(server.definition(&file, text.into(), 0, 3).unwrap());
+    wait_for(&mut server, State::Ready);
+    let kept = server.definition(&file, text.into(), 0, 3).unwrap();
+    assert_eq!(answer(&kept).len(), 1);
+    let sent: Vec<Value> = (s.got().into_iter())
+        .filter(|m| m["method"] == "textDocument/definition")
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+#[test]
+fn configuration_is_answered_from_the_caller_s_settings_by_section() {
+    let s = Scratch::new("settings");
+    let items =
+        json!([{ "section": "python" }, { "section": "python.pythonPath" }, { "section": "rust" }]);
+    let on = json!({ "initialized": [{ "send": [
+        { "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": { "items": items } },
+    ] }] });
+    let _server = s.start(&on);
+    let got = s.until(|got| {
+        got.iter()
+            .any(|m| m["id"] == "c" && m.get("method").is_none())
+    });
+    let reply = got
+        .iter()
+        .find(|m| m["id"] == "c" && m.get("method").is_none())
+        .unwrap();
+    assert_eq!(
+        reply["result"],
+        json!([{ "pythonPath": "/venv/bin/python" }, "/venv/bin/python", null])
+    );
+}
+
+#[test]
+fn an_answer_in_an_open_file_outside_the_root_keeps_the_caller_s_path_and_text() {
+    let s = Scratch::new("outside");
+    let outside = s.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, s.0.join("linked")).unwrap();
+    let lib = s.0.join("linked/lib.rs");
+    std::fs::write(&lib, "pub fn a() {}\n").unwrap();
+    let real = std::fs::canonicalize(&lib).unwrap();
+    let mut server = s.start(&definition_replies(&at(&wire::uri(&real), 0, 10)));
+    server.open(&lib, "pub fn é𝄞a() {}\n".into());
+    let asked = server
+        .definition(&s.root().join("a.rs"), "fn b() { a() }\n".into(), 0, 9)
+        .unwrap();
+    let place = Place {
+        path: lib,
+        line: 0,
+        col: 13,
+    };
+    assert_eq!(answer(&asked), vec![place]);
 }

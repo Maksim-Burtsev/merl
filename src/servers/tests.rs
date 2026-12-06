@@ -238,6 +238,35 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 #[test]
+fn a_worktree_of_a_nested_project_borrows_the_main_checkout_s_venv_beside_it() {
+    let dir = scratch("nested");
+    let main = dir.join("main");
+    std::fs::create_dir_all(main.join("backend")).unwrap();
+    std::fs::write(main.join("backend/pyproject.toml"), "").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "backend"]);
+    let commit = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "x",
+    ];
+    git(&main, &commit);
+    git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
+    program(&dir.join("bin/pyright-langserver"));
+    program(&main.join(".venv/bin/python"));
+    program(&main.join("backend/.venv/bin/python"));
+    let m = machine(&dir, &["bin"]);
+    let s = server(find(PYTHON, &dir.join("wt/backend"), &m));
+    assert_eq!(s.python_path, Some(main.join("backend/.venv/bin/python")));
+    assert!(s.borrowed.is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
     let dir = scratch("worktree");
     let main = dir.join("main");
