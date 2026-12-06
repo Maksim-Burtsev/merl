@@ -323,7 +323,10 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
             }
             Found::Off => out.push_str(&row(lang.name, "off in config.toml".into())),
             Found::Missing { names, looked } if looked.is_empty() => {
-                out.push_str(&row(lang.name, format!("no program at {}", names.join(", "))));
+                out.push_str(&row(
+                    lang.name,
+                    format!("no program at {}", names.join(", ")),
+                ));
             }
             Found::Missing { names, looked } => {
                 out.push_str(&row(lang.name, format!("none of {} in:", names.join(", "))));
