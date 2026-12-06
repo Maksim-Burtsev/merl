@@ -749,3 +749,91 @@ fn edits_made_before_a_press_held_on_a_server_are_still_autosaved() {
     answered(&mut a);
     assert_eq!(at(&a), (dir.join("b.py"), 4));
 }
+
+fn about(log: &Path, file: &Path) -> Vec<String> {
+    let file = uri(file);
+    (got(log).iter())
+        .filter(|m| m["params"]["textDocument"]["uri"] == file.as_str())
+        .filter_map(|m| m["method"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn shown_once(a: &mut App, log: &Path, file: &Path) {
+    a.jump_to(file, 1);
+    a.tick();
+    until(|| about(log, file).contains(&"textDocument/didOpen".to_owned()));
+}
+
+#[test]
+fn a_file_no_longer_shown_is_closed_in_its_server_before_d_asks_from_another() {
+    let (dir, mut a, _) = served("left", &json!({}));
+    let b = dir.join("b.py");
+    let log = serve(&mut a, &definition(&at_(&uri(&b), 6, 4)));
+    shown_once(&mut a, &log, &b);
+    a.jump_to(&dir.join("a.py"), 1);
+    a.tick();
+    std::fs::write(&b, format!("\n\n{B}")).unwrap();
+    d_on(&mut a, "a.py", "value = make");
+    answered(&mut a);
+    assert_eq!(
+        about(&log, &b),
+        ["textDocument/didOpen", "textDocument/didClose"],
+        "the server reads b.py from disk once merl no longer shows it"
+    );
+    let sent = methods(&log);
+    let at = |m: &str| sent.iter().position(|s| s == m);
+    assert!(at("textDocument/didClose") < at("textDocument/definition"));
+}
+
+#[test]
+fn a_file_saved_on_screen_is_changed_in_its_server_not_closed() {
+    let (dir, mut a, log) = served("saved", &json!({}));
+    let file = dir.join("a.py");
+    shown_once(&mut a, &log, &file);
+    a.buf.lines[3] = "print(value, 2)".into();
+    a.dirty = true;
+    a.save();
+    a.tick();
+    until(|| about(&log, &file).len() > 1);
+    assert_eq!(
+        about(&log, &file),
+        ["textDocument/didOpen", "textDocument/didChange"]
+    );
+}
+
+#[test]
+fn a_file_left_for_a_binary_one_is_closed_and_opened_again_on_return() {
+    let (dir, mut a, log) = served("binary", &json!({}));
+    let b = dir.join("b.py");
+    std::fs::write(dir.join("pic.bin"), b"\0\x01\x02").unwrap();
+    shown_once(&mut a, &log, &b);
+    a.jump_to(&dir.join("pic.bin"), 1);
+    a.tick();
+    a.jump_to(&b, 1);
+    a.tick();
+    until(|| about(&log, &b).len() > 2);
+    assert_eq!(
+        about(&log, &b),
+        [
+            "textDocument/didOpen",
+            "textDocument/didClose",
+            "textDocument/didOpen"
+        ]
+    );
+}
+
+#[test]
+fn a_file_left_for_another_project_is_closed_in_its_own_server() {
+    let (dir, mut a, log) = projects("left-other", &json!({}));
+    let (p1, p2) = (dir.join("p1/m.py"), dir.join("p2/m.py"));
+    shown_once(&mut a, &log, &p1);
+    shown_once(&mut a, &log, &p2);
+    a.jump_to(&p1, 1);
+    a.tick();
+    until(|| about(&log, &p2).len() > 1);
+    assert_eq!(
+        about(&log, &p2),
+        ["textDocument/didOpen", "textDocument/didClose"]
+    );
+    assert_eq!(pids(&log).len(), 2, "one server per project");
+}

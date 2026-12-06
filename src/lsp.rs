@@ -105,13 +105,6 @@ impl Server {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "merl closes no file in a server: the memory budget closes the oldest"
-        )
-    )]
     pub fn close(&mut self, path: &Path) {
         self.reap();
         match &self.running {

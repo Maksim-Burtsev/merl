@@ -1518,7 +1518,7 @@ mod tests {
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
-    const EXPECTS: usize = 156;
+    const EXPECTS: usize = 155;
 
     fn expected_lints(text: &str) -> usize {
         let b = text.as_bytes();
