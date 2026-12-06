@@ -541,12 +541,13 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, text).unwrap();
     };
-    let ws =
-        "[workspace]\nmembers = [\"crates/*\", \"./tools/gen/\"]\nexclude = [\"crates/old\"]\n";
+    let ws = "[workspace]\nmembers = [\"crates/*\", \"./tools/gen/\", \"fuzz\", \"deep/**\", \"pin/keep\"]\nexclude = [\"crates/old\", \"pin\"]\n";
     write("Cargo.toml", ws);
     write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
     write("tools/gen/Cargo.toml", "[package]\nname = \"gen\"\n");
     write("crates/old/Cargo.toml", "[package]\nname = \"old\"\n");
+    write("deep/x/y/Cargo.toml", "[package]\nname = \"y\"\n");
+    write("pin/keep/Cargo.toml", "[package]\nname = \"keep\"\n");
     write("fuzz/Cargo.toml", "[workspace]\nmembers = [\".\"]\n");
     write("other/Cargo.toml", "[package]\nname = \"other\"\n");
     let root = |f: &str, top: &Path| root(&top.join(f), top, []);
@@ -555,6 +556,8 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
     assert_eq!(root("crates/old/src/lib.rs", &top), top.join("crates/old"));
     assert_eq!(root("fuzz/src/lib.rs", &top), top.join("fuzz"));
     assert_eq!(root("other/src/lib.rs", &top), top.join("other"));
+    assert_eq!(root("deep/x/y/src/lib.rs", &top), top);
+    assert_eq!(root("pin/keep/src/lib.rs", &top), top);
     let member = top.join("crates/a");
     assert_eq!(root("src/lib.rs", &member), member);
 }
@@ -572,6 +575,8 @@ fn a_file_under_a_running_root_goes_to_that_server() {
     assert_eq!(root(&inner, &top, [&top]), top);
     assert_eq!(root(&outer, &top, [&nested]), top);
     assert_eq!(root(&inner, &top, [&top, &nested]), nested);
+    assert_eq!(root(&inner, &top, [&nested, &top]), nested);
+    assert_eq!(root(&inner, &nested, [&top]), nested);
 }
 
 #[test]

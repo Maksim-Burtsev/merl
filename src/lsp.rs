@@ -210,7 +210,8 @@ pub fn root<'a>(
     top: &Path,
     running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
 ) -> PathBuf {
-    let under = (running_for_its_language.into_iter()).filter(|r| file.starts_with(r));
+    let under = (running_for_its_language.into_iter())
+        .filter(|r| r.starts_with(top) && file.starts_with(r));
     if let Some(r) = under.max_by_key(|r| r.components().count()) {
         return r.clone();
     }
@@ -250,12 +251,15 @@ fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
         };
         let glob = |m: &str| {
             let re = regex::escape(m)
+                .replace(r"\*\*", ".*")
                 .replace(r"\*", "[^/]*")
                 .replace(r"\?", "[^/]");
             regex::Regex::new(&format!("^{re}$")).is_ok_and(|r| r.is_match(rel))
         };
+        let members = listed("members");
         let member = rel.is_empty()
-            || listed("members").iter().any(|m| glob(m))
+            || members.iter().any(|m| m == rel)
+            || members.iter().any(|m| glob(m))
                 && !listed("exclude")
                     .iter()
                     .any(|e| Path::new(rel).starts_with(e));
