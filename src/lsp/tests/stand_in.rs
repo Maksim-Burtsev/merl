@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 pub const TABLE: &str = "MERL_LSP_STAND_IN";
 pub const TEST: &str = "lsp::tests::stand_in::serve";
 
+pub fn capabilities() -> Value {
+    let pyright_s = json!({ "workDoneProgress": true });
+    json!({ "definitionProvider": pyright_s, "implementationProvider": true })
+}
+
 #[derive(Deserialize)]
 struct Table {
     log: PathBuf,
@@ -40,7 +45,7 @@ impl Table {
         }
         match method {
             "initialize" => Act {
-                result: json!({ "capabilities": {} }),
+                result: json!({ "capabilities": capabilities() }),
                 ..Act::default()
             },
             "exit" => Act {

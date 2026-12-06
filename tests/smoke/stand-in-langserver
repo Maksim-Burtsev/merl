@@ -47,7 +47,7 @@ def main():
             root = unquote(urlparse(params["rootUri"]).path)
             while not os.path.exists(os.path.join(HERE, "go")):
                 time.sleep(0.05)
-            send(m["id"], {"capabilities": {}})
+            send(m["id"], {"capabilities": {"definitionProvider": True, "implementationProvider": True}})
         elif method == "textDocument/didOpen":
             texts[params["textDocument"]["uri"]] = params["textDocument"]["text"]
         elif method == "textDocument/didChange":
