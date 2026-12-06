@@ -156,12 +156,7 @@ fn report(cli: &Cli) -> Result<Option<String>> {
         let path = stats::path().context("no home directory")?;
         let text = stats::report(&path, stats::utc_today())?;
         #[cfg(not(target_family = "wasm"))]
-        let text = match d_count::path() {
-            Some(d) if theme::config().is_ok_and(|c| c.language_servers) => {
-                text + &d_count::report(&d)?
-            }
-            _ => text,
-        };
+        let text = text + &d_count::sum(theme::config(), d_count::path().as_deref());
         return Ok(Some(text));
     }
     if cli.for_agents {
@@ -1004,6 +999,36 @@ mod tests {
         assert_eq!(super::base64(b"fo"), "Zm8=");
         assert_eq!(super::base64(b"foo"), "Zm9v");
         assert_eq!(super::base64("hi\nтам".as_bytes()), "aGkK0YLQsNC8");
+    }
+
+    #[test]
+    fn a_press_is_marked_as_made_in_a_linked_worktree_the_main_checkout_or_no_git() {
+        let dir = std::env::temp_dir().join(format!("merl-checkout-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        let main = dir.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+                .arg(&main)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["worktree", "add", "-q", "../linked"]);
+        let checkout = |at: &Path| super::checkout(super::git::dirs(at).as_ref());
+        assert_eq!(checkout(&main), "main");
+        assert_eq!(checkout(&dir.join("linked")), "worktree");
+        assert_eq!(
+            checkout(&std::env::temp_dir().join("merl-no-git-here")),
+            "-"
+        );
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]

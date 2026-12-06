@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::Result;
 
 use crate::stats;
+use crate::theme::Config;
 
 const HEAD: &str = "date\toutcome\tlanguage\tserver\twait_ms\tcheckout";
 
@@ -86,8 +87,17 @@ pub fn add(path: &Path, today: i64, checkout: &str, pressed: &[Pressed]) -> Resu
     stats::write(path, &text)
 }
 
-pub fn report(path: &Path) -> Result<String> {
-    Ok(summary(&stats::read(path)?))
+pub fn sum(config: Result<Config>, path: Option<&Path>) -> String {
+    let Some(path) = path.filter(|_| config.is_ok_and(|c| c.language_servers)) else {
+        return String::new();
+    };
+    match stats::read(path) {
+        Ok(text) => summary(&text),
+        Err(e) => {
+            eprintln!("merl: {e:#}");
+            String::new()
+        }
+    }
 }
 
 fn summary(text: &str) -> String {
@@ -200,5 +210,61 @@ mod tests {
              \x20 Rust: wait median 500 ms, p90 900 ms over 10 answers\n"
         );
         assert_eq!(summary(HEAD), "");
+    }
+
+    #[test]
+    fn the_sum_is_shown_only_with_the_setting_on_and_never_takes_the_key_table_down() {
+        let dir = std::env::temp_dir().join(format!("merl-d-sum-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.tsv");
+        std::fs::write(
+            &file,
+            format!("{HEAD}\n2026-12-07\tjump\tRust\tra\t70\tmain\n"),
+        )
+        .unwrap();
+        let on = || {
+            let mut config = Config::default();
+            config.language_servers = true;
+            Ok(config)
+        };
+        assert!(sum(on(), Some(&file)).starts_with("\nd under language_servers: 1 press\n"));
+        assert_eq!(sum(Ok(Config::default()), Some(&file)), "");
+        assert_eq!(
+            sum(Err(anyhow::anyhow!("a broken config")), Some(&file)),
+            ""
+        );
+        assert_eq!(sum(on(), None), "");
+        assert_eq!(sum(on(), Some(&dir)), "", "a folder is no file of presses");
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn a_row_added_to_a_file_with_no_last_newline_starts_a_line_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("merl-d-newline-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        let file = dir.join("d.tsv");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &file,
+            format!("{HEAD}\n2026-12-07\tdied\tGo\tgopls\t5\tmain"),
+        )
+        .unwrap();
+        let none = Pressed {
+            outcome: Outcome::NoServer,
+            language: "Go".into(),
+            server: String::new(),
+            wait: None,
+        };
+        add(&file, stats::day("2026-12-08").unwrap(), "-", &[none]).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            text.lines().skip(1).collect::<Vec<_>>(),
+            [
+                "2026-12-07\tdied\tGo\tgopls\t5\tmain",
+                "2026-12-08\tno server\tGo\t-\t-\t-"
+            ]
+        );
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

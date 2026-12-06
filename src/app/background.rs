@@ -82,7 +82,7 @@ struct Told {
     jumped: Vec<PickItem>,
     caches: Option<Caches>,
     warming: Warming,
-    served: Option<(Outcome, String)>,
+    served: Option<(Outcome, String, Instant)>,
 }
 
 impl Search {
@@ -110,7 +110,7 @@ impl Told {
 
     fn served(outcome: Outcome, server: &str, message: String) -> Self {
         Self {
-            served: Some((outcome, server.to_owned())),
+            served: Some((outcome, server.to_owned(), Instant::now())),
             ..Self::said(message)
         }
     }
@@ -243,13 +243,14 @@ impl App {
                 self.drop_search();
                 if served {
                     let language = self.buf.language().unwrap_or_default().to_owned();
+                    let since = Instant::now();
                     let (told, server) = match self.ask_server() {
                         Ok(asking) => (None, Some(asking)),
                         Err(told) => (Some(*told), None),
                     };
                     Search {
                         place,
-                        since: Instant::now(),
+                        since,
                         told,
                         server,
                         language,
@@ -487,8 +488,8 @@ impl App {
             }
         }
         if let Some(mut told) = search.told.take() {
-            if let Some((outcome, server)) = told.served.take() {
-                self.count(&search, outcome, server);
+            if let Some((outcome, server, heard)) = told.served.take() {
+                self.count(&search, outcome, server, heard);
             }
             self.answered(told);
         } else {
@@ -524,7 +525,12 @@ impl App {
             return;
         };
         if let Some(asking) = &search.server {
-            self.count(&search, Outcome::Dropped, asking.name.clone());
+            self.count(
+                &search,
+                Outcome::Dropped,
+                asking.name.clone(),
+                Instant::now(),
+            );
         }
         if search.told.is_none()
             && search.server.is_none()
@@ -539,12 +545,13 @@ impl App {
         }
     }
 
-    fn count(&mut self, search: &Search, outcome: Outcome, server: String) {
+    fn count(&mut self, search: &Search, outcome: Outcome, server: String, end: Instant) {
+        let wait = end.saturating_duration_since(search.since);
         self.background.counted.push(Pressed {
             outcome,
             language: search.language.clone(),
             server,
-            wait: search.server.is_some().then(|| search.since.elapsed()),
+            wait: search.server.is_some().then_some(wait),
         });
     }
 
