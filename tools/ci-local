@@ -19,7 +19,7 @@ typos() {
   command typos
 }
 panic() { cargo test --release --locked no_panic -- --ignored; }
-dbench() { tools/d-bench/run --selftest && tools/theme-bench/run --selftest; }
+dbench() { tools/d-bench/run --selftest && tools/theme-bench/run --selftest && tools/lsp-bench/run --selftest; }
 smoke() { tests/smoke/run.py --golden --new target/release/merl; }
 msrv() (
   local v
