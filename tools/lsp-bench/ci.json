@@ -193,6 +193,18 @@
           "expect": [["b.rs", 2, 9]]
         },
         {
+          "name": "a byte inside a character of a file merl has not opened falls back to the character's start",
+          "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
+          "reply": { "result": { "uri": "$root/b.rs", "range": { "start": { "line": 2, "character": 7 }, "end": { "line": 2, "character": 9 } } } },
+          "expect": [["b.rs", 2, 5]]
+        },
+        {
+          "name": "a byte past the end of a line of a file merl has not opened falls back to the line's end",
+          "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
+          "reply": { "result": { "uri": "$root/b.rs", "range": { "start": { "line": 2, "character": 99 }, "end": { "line": 2, "character": 99 } } } },
+          "expect": [["b.rs", 2, 15]]
+        },
+        {
           "name": "a byte past the end of the line falls back to the line's end",
           "file": "a.rs", "text": "let é𝄞 = 1;\nlet x = é𝄞;\n", "line": 1, "col": 8,
           "reply": { "result": { "uri": "$uri", "range": { "start": { "line": 0, "character": 99 }, "end": { "line": 0, "character": 99 } } } },

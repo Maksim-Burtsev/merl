@@ -583,7 +583,10 @@ impl Worker {
                     open.map_or_else(|| self.paths.caller_path(real.clone()), |d| d.path.clone());
                 let text: Cow<str> = match open {
                     Some(doc) => Cow::Borrowed(&doc.text),
-                    None => Cow::Owned(std::fs::read_to_string(&real).unwrap_or_default()),
+                    None => Cow::Owned(
+                        String::from_utf8_lossy(&std::fs::read(&real).unwrap_or_default())
+                            .into_owned(),
+                    ),
                 };
                 let col = self
                     .encoding
