@@ -6,11 +6,11 @@ on:
     paths: ["src/**", "web/**", "Cargo.*", ".github/workflows/site.yml"]
   pull_request:
     branches: [master]
-    paths: ["src/**", "web/**", "Cargo.*", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
   pages: write
   id-token: write
 
@@ -22,14 +22,26 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(gh api --paginate --jq '.[].filename' \
+            repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files)
+          grep -qE '^(src/|web/|Cargo\.|\.github/workflows/site\.yml$)' <<<"$files" \
+            || echo SITE_SKIP=1 >> "$GITHUB_ENV"
+      - if: ${{ !env.SITE_SKIP }}
+        uses: actions/checkout@v7
+      - if: ${{ !env.SITE_SKIP }}
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
-      - uses: Swatinem/rust-cache@v2
+      - if: ${{ !env.SITE_SKIP }}
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: web
-      - run: |
+      - if: ${{ !env.SITE_SKIP }}
+        run: |
           mkdir -p _site
           cp -R web/site/. _site/
           web/build.sh _site/merl.wasm
