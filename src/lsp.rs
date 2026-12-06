@@ -1,0 +1,253 @@
+#[cfg(test)]
+mod tests;
+mod wire;
+mod worker;
+
+use serde_json::Value;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use worker::{Ask, Docs, Ended, Event, FIRST_REQUEST, Paths};
+
+const RESTART_WINDOW: Duration = Duration::from_secs(30);
+const QUIT_GRACE: Duration = Duration::from_millis(500);
+
+pub struct Launch {
+    pub command: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    pub options: Value,
+    pub settings: Value,
+    pub ready: Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ready {
+    Initialized,
+    Quiescent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Loading,
+    Ready,
+    Exited,
+    Down,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub path: PathBuf,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Asked {
+    pub answer: Receiver<Vec<Place>>,
+    id: u64,
+    events: Sender<Event>,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        drop(self.events.send(Event::Cancel(self.id)));
+    }
+}
+
+pub struct Server {
+    launch: Launch,
+    paths: Arc<Paths>,
+    log: PathBuf,
+    state: Arc<Mutex<State>>,
+    running: Option<(Sender<Event>, JoinHandle<Ended>)>,
+    parked: Docs,
+    died: Option<Instant>,
+    next_id: u64,
+}
+
+impl Server {
+    pub fn start(launch: Launch, root: &Path, log: PathBuf) -> Self {
+        let paths = Paths {
+            root: root.to_path_buf(),
+            real_root: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+        };
+        let mut server = Self {
+            launch,
+            paths: Arc::new(paths),
+            log,
+            state: Arc::new(Mutex::new(State::Loading)),
+            running: None,
+            parked: Docs::default(),
+            died: None,
+            next_id: FIRST_REQUEST,
+        };
+        server.run();
+        server
+    }
+
+    pub fn state(&mut self) -> State {
+        self.reap();
+        worker::get(&self.state)
+    }
+
+    pub fn open(&mut self, path: &Path, text: String) {
+        self.reap();
+        match &self.running {
+            Some((events, _)) => drop(events.send(Event::Open(path.to_path_buf(), text))),
+            None if worker::get(&self.state) == State::Down => {}
+            None => drop(self.parked.show(self.paths.doc(path.to_path_buf(), text))),
+        }
+    }
+
+    pub fn close(&mut self, path: &Path) {
+        self.reap();
+        match &self.running {
+            Some((events, _)) => drop(events.send(Event::Close(path.to_path_buf()))),
+            None => drop(self.parked.close(path)),
+        }
+    }
+
+    pub fn definition(
+        &mut self,
+        path: &Path,
+        text: String,
+        line: usize,
+        col: usize,
+    ) -> Option<Asked> {
+        if self.state() == State::Exited {
+            self.run();
+        }
+        let (events, _) = self.running.as_ref()?;
+        let (reply, answer) = channel();
+        let id = self.next_id;
+        self.next_id += 1;
+        let ask = Ask {
+            id,
+            path: path.to_path_buf(),
+            text,
+            line,
+            col,
+            reply,
+        };
+        events.send(Event::Ask(ask)).ok()?;
+        Some(Asked {
+            answer,
+            id,
+            events: events.clone(),
+        })
+    }
+
+    pub fn stop(&self) {
+        if let Some((events, _)) = &self.running {
+            drop(events.send(Event::Stop(Instant::now() + QUIT_GRACE)));
+        }
+    }
+
+    fn run(&mut self) {
+        let docs = std::mem::take(&mut self.parked);
+        match worker::spawn(&self.launch, &self.paths, docs, &self.state, &self.log) {
+            Ok(running) => self.running = Some(running),
+            Err((docs, error)) => {
+                worker::note(
+                    &self.log,
+                    &format!("{} did not start: {error}", self.launch.command.display()),
+                );
+                self.parked = docs;
+                self.died(Instant::now());
+            }
+        }
+    }
+
+    fn reap(&mut self) {
+        if worker::get(&self.state) != State::Exited {
+            return;
+        }
+        let Some((_, worker)) = self.running.take() else {
+            return;
+        };
+        let at = match worker.join() {
+            Ok(ended) => {
+                self.parked = ended.docs;
+                ended.at
+            }
+            Err(_) => Instant::now(),
+        };
+        self.died(at);
+    }
+
+    fn died(&mut self, at: Instant) {
+        let state = after_death(self.died, at);
+        if state == State::Down {
+            self.parked = Docs::default();
+        }
+        worker::set(&self.state, state);
+        self.died = Some(at);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some((_, worker)) = self.running.take() {
+            drop(worker.join());
+        }
+    }
+}
+
+fn after_death(before: Option<Instant>, at: Instant) -> State {
+    if before.is_some_and(|b| at.saturating_duration_since(b) < RESTART_WINDOW) {
+        State::Down
+    } else {
+        State::Exited
+    }
+}
+
+pub fn root(file: &Path, top: &Path) -> PathBuf {
+    let markers = markers(language_id(file));
+    let dirs: Vec<&Path> = file
+        .ancestors()
+        .skip(1)
+        .take_while(|d| d.starts_with(top))
+        .collect();
+    let found = |names: &[&str]| {
+        dirs.iter()
+            .find(|d| names.iter().any(|n| d.join(n).exists()))
+            .map(|d| d.to_path_buf())
+    };
+    found(markers)
+        .or_else(|| found(&[".git"]))
+        .unwrap_or_else(|| top.to_path_buf())
+}
+
+fn markers(language_id: &str) -> &'static [&'static str] {
+    match language_id {
+        "python" => &["pyproject.toml"],
+        "rust" => &["Cargo.toml"],
+        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => &["tsconfig.json"],
+        "go" => &["go.mod"],
+        "c" | "cpp" => &["compile_commands.json"],
+        _ => &[],
+    }
+}
+
+fn language_id(path: &Path) -> &str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+    {
+        "py" | "pyi" => "python",
+        "rs" => "rust",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        "go" => "go",
+        "c" => "c",
+        "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        other => other,
+    }
+}

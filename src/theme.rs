@@ -677,6 +677,17 @@ fn mix(fg: SynColor, bg: SynColor, percent: u32) -> SynColor {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a switch of its own in config.toml"
+)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "language_servers and servers wait for #1659 to start a server"
+    )
+)]
 pub struct Config {
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -692,6 +703,17 @@ pub struct Config {
     _review_notes: serde::de::IgnoredAny,
     #[serde(default)]
     pub clock: crate::clock::Clock,
+    #[serde(default)]
+    pub language_servers: bool,
+    #[serde(default)]
+    pub servers: HashMap<String, ServerSetting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ServerSetting {
+    Command(String),
+    On(bool),
 }
 
 fn default_autosave() -> u64 {
@@ -716,6 +738,8 @@ impl Default for Config {
             review_open_files_first: true,
             _review_notes: serde::de::IgnoredAny,
             clock: crate::clock::Clock::default(),
+            language_servers: false,
+            servers: HashMap::new(),
         }
     }
 }
@@ -733,8 +757,13 @@ pub fn save(path: &Path, name: &str) -> Result<()> {
     };
     let line = format!("theme = \"{name}\"");
     let re = regex::Regex::new(r"(?m)^[ \t]*theme[ \t]*=.*$").expect("a valid regex");
+    let table = regex::Regex::new(r"(?m)^[ \t]*\[").expect("a valid regex");
     let text = if re.is_match(&text) {
         re.replace(&text, regex::NoExpand(&line)).into_owned()
+    } else if let Some(at) = table.find(&text).map(|m| m.start()) {
+        let mut text = text;
+        text.insert_str(at, &format!("{line}\n"));
+        text
     } else if text.is_empty() || text.ends_with('\n') {
         format!("{text}{line}\n")
     } else {
@@ -1102,6 +1131,19 @@ mod tests {
         std::fs::write(&path, "theme = \"tokyonight-moon\"\nreview_notes = true\n").unwrap();
         let old_setting_let_be = config_from(Some(&path)).unwrap();
         assert_eq!(old_setting_let_be.theme, "tokyonight-moon");
+        assert!(!old_setting_let_be.language_servers);
+        std::fs::write(
+            &path,
+            "language_servers = true\n[servers]\npython = \"pylsp -v\"\nrust = false\n",
+        )
+        .unwrap();
+        let servers = config_from(Some(&path)).unwrap();
+        assert!(servers.language_servers);
+        assert_eq!(
+            servers.servers["python"],
+            ServerSetting::Command("pylsp -v".into())
+        );
+        assert_eq!(servers.servers["rust"], ServerSetting::On(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1153,6 +1195,12 @@ mod tests {
             toml::from_str::<Config>(&read()).unwrap().theme,
             "rose-pine"
         );
+
+        std::fs::write(&path, "language_servers = true\n[servers]\nrust = false\n").unwrap();
+        save(&path, "dayfox").unwrap();
+        let saved = toml::from_str::<Config>(&read()).unwrap();
+        assert_eq!(saved.theme, "dayfox", "{}", read());
+        assert_eq!(saved.servers.len(), 1, "{}", read());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

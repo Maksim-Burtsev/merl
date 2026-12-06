@@ -7,6 +7,15 @@ mod intraline;
 mod key;
 mod line_edit;
 mod live;
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "nothing calls the client before #1659 wires d to it"
+    )
+)]
+mod lsp;
 mod markdown;
 mod mermaid;
 mod picker;
@@ -14,6 +23,15 @@ mod picture;
 mod real;
 mod reviews;
 mod search;
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only --servers and #1659 call the finder, neither built yet"
+    )
+)]
+mod servers;
 mod stats;
 mod theme;
 mod tree;
@@ -1456,7 +1474,7 @@ mod tests {
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
-    const EXPECTS: usize = 156;
+    const EXPECTS: usize = 157;
 
     fn expected_lints(text: &str) -> usize {
         let b = text.as_bytes();
