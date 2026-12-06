@@ -82,6 +82,15 @@ fn answered(a: &mut App) {
     tick_until(a, |a| !a.searching());
 }
 
+fn counted(a: &mut App) -> Vec<String> {
+    (a.counted().into_iter())
+        .map(|p| {
+            let waited = if p.wait.is_some() { "waited" } else { "-" };
+            format!("{}/{}/{}/{waited}", p.outcome.name(), p.language, p.server)
+        })
+        .collect()
+}
+
 fn uri(path: &Path) -> String {
     format!("file://{}", std::fs::canonicalize(path).unwrap().display())
 }
@@ -106,6 +115,7 @@ fn one_place_from_the_server_is_a_jump_that_names_the_server_and_goes_back() {
     assert_eq!(a.message, "make: via pyright");
     press(&mut a, KeyCode::Char('['), KeyModifiers::NONE);
     assert_eq!(at(&a), (dir.join("a.py"), 2));
+    assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
 }
 
 #[test]
@@ -141,6 +151,7 @@ fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
         ]
     );
     assert_eq!(at(&a), (dir.join("a.py"), 2));
+    assert_eq!(counted(&mut a), ["list/Python/pyright/waited"]);
 }
 
 #[test]
@@ -159,6 +170,7 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
         (at(&a), a.message.as_str()),
         ((dir.join("b.py"), 4), "make: via pyright")
     );
+    assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
 }
 
 #[test]
@@ -178,6 +190,10 @@ fn a_press_while_the_server_loads_is_held_and_lands_when_it_answers() {
         (at(&a), a.message.as_str()),
         ((dir.join("b.py"), 4), "make: via pyright")
     );
+    let pressed = a.counted();
+    assert_eq!(pressed.len(), 1, "the landing is not a press of its own");
+    let waited = pressed[0].wait.unwrap();
+    assert!(waited >= Duration::from_millis(1500), "{waited:?}");
 }
 
 #[test]
@@ -228,6 +244,7 @@ fn esc_drops_a_press_held_while_the_server_loads() {
     }
     assert_eq!(at(&a), (dir.join("a.py"), 2));
     assert!(!methods(&log).contains(&"textDocument/definition".to_owned()));
+    assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"]);
 }
 
 #[test]
@@ -251,6 +268,7 @@ fn with_no_server_installed_d_stays_and_says_so_without_the_rules() {
     d_on(&mut a, "main.go", "func main");
     assert_eq!(a.message, "no language server for Go");
     assert!(!a.searching());
+    assert_eq!(counted(&mut a), ["no server/Python//-", "no server/Go//-"]);
 }
 
 #[test]
@@ -262,6 +280,7 @@ fn a_server_with_no_answer_leaves_the_cursor_and_says_no_definition() {
         (at(&a), a.message.as_str()),
         ((dir.join("a.py"), 2), "make: no definition")
     );
+    assert_eq!(counted(&mut a), ["no answer/Python/pyright/waited"]);
 }
 
 #[test]
@@ -275,6 +294,7 @@ fn a_server_s_error_leaves_the_cursor_and_says_the_server_failed() {
         (at(&a), a.message.as_str()),
         ((dir.join("a.py"), 2), "make: pyright failed")
     );
+    assert_eq!(counted(&mut a), ["failed/Python/pyright/waited"]);
 }
 
 #[test]
@@ -312,6 +332,7 @@ fn a_server_that_dies_says_it_exited_and_the_next_d_starts_it_again() {
     answered(&mut a);
     assert_eq!(a.message, "pyright exited");
     assert_eq!(pids(&log).len(), 2, "started once more");
+    assert_eq!(counted(&mut a), ["died/Python/pyright/waited"; 2]);
 }
 
 #[test]
@@ -320,6 +341,98 @@ fn a_markdown_link_opens_its_file_with_no_server() {
     d_on(&mut a, "README.md", "the maker");
     assert_eq!(a.buf.path.as_deref(), Some(&*dir.join("b.py")));
     assert_eq!(pids(&log).len(), 0, "a server started");
+    assert_eq!(counted(&mut a), [""; 0], "no server was asked");
+}
+
+#[test]
+fn with_the_setting_off_d_counts_nothing() {
+    let (_, mut a) = project_app("served-off", &[("a.py", "def make():\n    make()\n")]);
+    a.no_external();
+    d_on(&mut a, "a.py", "    make");
+    assert_eq!(a.line, 0, "the rules answered");
+    assert_eq!(counted(&mut a), [""; 0]);
+}
+
+#[test]
+fn a_press_held_when_merl_quits_counts_as_dropped() {
+    let on = json!({ "initialize": [{ "result": { "capabilities": {} }, "after_ms": 800 }] });
+    let (_, mut a, _) = served("quit-held", &on);
+    d_on(&mut a, "a.py", "value = make");
+    assert!(a.searching());
+    assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"]);
+    assert!(!a.searching());
+}
+
+#[test]
+fn a_press_dropped_by_a_d_in_another_file_keeps_the_language_it_was_pressed_in() {
+    let on = json!({ "initialize": [{ "result": { "capabilities": {} }, "after_ms": 800 }] });
+    let (_, mut a, _) = served("dropped-elsewhere", &on);
+    d_on(&mut a, "a.py", "value = make");
+    assert!(a.searching());
+    d_on(&mut a, "main.go", "func main");
+    assert_eq!(
+        counted(&mut a),
+        ["dropped/Python/pyright/waited", "no server/Go//-"]
+    );
+}
+
+#[test]
+fn the_wait_ends_when_the_server_answers_not_when_help_is_closed() {
+    let (dir, mut a, _) = served("help-open", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on = json!({
+        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 300 }],
+        "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
+    });
+    serve(&mut a, &on);
+    d_on(&mut a, "a.py", "value = make");
+    press(&mut a, KeyCode::Char('?'), KeyModifiers::NONE);
+    let help = Instant::now();
+    while help.elapsed() < Duration::from_millis(2500) {
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick();
+    }
+    assert!(a.searching(), "the answer waits for Help to close");
+    press(&mut a, KeyCode::Char('?'), KeyModifiers::NONE);
+    answered(&mut a);
+    assert_eq!(at(&a), (dir.join("b.py"), 4));
+    let waited = a.counted()[0].wait.unwrap();
+    assert!(waited < Duration::from_millis(2000), "{waited:?}");
+}
+
+#[test]
+fn d_on_no_word_counts_nothing_and_an_unsaved_buffer_has_no_server() {
+    let (dir, mut a, _) = served("no-word", &json!({}));
+    a.jump_to(&dir.join("a.py"), 2);
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert_eq!(a.message, "no word");
+    assert_eq!(counted(&mut a), [""; 0]);
+    a.jump_to(&dir.join("a.py"), 3);
+    a.buf.path = None;
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert_eq!(a.message, "no language server for Python");
+    assert_eq!(counted(&mut a), ["no server/Python//-"]);
+}
+
+#[test]
+fn the_file_of_presses_holds_no_word_and_no_path() {
+    let (dir, mut a, _) = served("no-names", &json!({}));
+    serve(&mut a, &definition(&at_(&uri(&dir.join("b.py")), 4, 4)));
+    d_on(&mut a, "a.py", "value = make");
+    answered(&mut a);
+    let file = dir.with_extension("state").join("d.tsv");
+    crate::d_count::add(&file, 0, "main", &a.counted()).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut row: Vec<&str> = text.lines().nth(1).unwrap().split('\t').collect();
+    assert!(row[4].parse::<u64>().is_ok(), "{row:?}");
+    row[4] = "N";
+    assert_eq!(
+        row,
+        ["1970-01-01", "jump", "Python", "pyright", "N", "main"]
+    );
+    for name in ["make", "a.py", "b.py", "served-no-names"] {
+        assert!(!text.contains(name), "{name} in {text}");
+    }
 }
 
 #[test]
@@ -337,6 +450,7 @@ fn d_on_a_deleted_line_in_review_says_no_definition() {
     press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
     assert_eq!((a.at(), a.message.as_str()), (from, "no definition"));
     assert!(!methods(&log).contains(&"textDocument/definition".to_owned()));
+    assert_eq!(counted(&mut a), ["no answer/Python//-"]);
 }
 
 #[test]
@@ -584,6 +698,7 @@ fn several_implementations_open_the_list_named_so() {
     d_on(&mut a, "b.py", "^def make");
     answered(&mut a);
     assert_eq!(a.message, "make: via pyright, 2 implementations");
+    assert_eq!(counted(&mut a), ["list/Python/pyright/waited"]);
 }
 
 #[test]
@@ -607,6 +722,7 @@ fn a_move_drops_a_press_held_while_the_server_loads() {
     }
     assert_eq!(at(&a), (dir.join("a.py"), 3));
     assert!(!a.message.starts_with("searching"), "{}", a.message);
+    assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"]);
 }
 
 #[test]

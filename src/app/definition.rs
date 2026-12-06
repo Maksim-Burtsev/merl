@@ -943,13 +943,20 @@ impl App {
     }
 
     fn sql_hits(&self, here: &Path, word: &str, hits: &mut Vec<Hit>) {
-        if let Some((range, _)) = self.word_here(Some(Kind::Sql)).filter(|(_, w)| *w == word)
-            && let Some(lead) = self.line_str().get(..range.start)
+        let lead = self
+            .word_here(Some(Kind::Sql))
+            .filter(|(_, w)| *w == word)
+            .and_then(|(range, _)| self.line_str().get(..range.start));
+        let quoted = lead.and_then(|l| l.strip_suffix('"'));
+        if let Some(lead) = quoted.or(lead)
             && hits
                 .iter()
                 .any(|h| search::sql_same_schema(lead, &h.text) == Some(true))
         {
             hits.retain(|h| search::sql_same_schema(lead, &h.text) == Some(true));
+        }
+        if quoted.is_some() {
+            hits.retain(|h| search::sql_defines_quoted(&h.text, word));
         }
         if !hits
             .iter()
