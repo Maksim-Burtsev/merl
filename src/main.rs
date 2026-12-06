@@ -7,6 +7,15 @@ mod intraline;
 mod key;
 mod line_edit;
 mod live;
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "nothing calls the client before #1659 wires d to it"
+    )
+)]
+mod lsp;
 mod markdown;
 mod mermaid;
 mod picker;
@@ -661,6 +670,7 @@ fn event_loop(
     app.no_watch = open_file_dir_watcher.is_none();
     let mut watched: Option<(PathBuf, PathBuf)> = None;
     let mut live = Watching::start(app, project, &diff_tx);
+    app.background.waits = Some(app::SEARCHING_AFTER);
 
     let mut dirty = true;
     loop {
@@ -699,7 +709,7 @@ fn event_loop(
         let idle = Duration::from_millis(if app.picker.is_some() { 10 } else { 100 });
         let idle = app.diagrams.wake.map_or(idle, |w| w.min(idle));
         let idle = if app.parsing() { Duration::ZERO } else { idle };
-        let idle = if sliding {
+        let idle = if sliding || app.searching() {
             idle.min(Duration::from_millis(15))
         } else {
             idle
@@ -1477,7 +1487,7 @@ mod tests {
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
-    const EXPECTS: usize = 156;
+    const EXPECTS: usize = 157;
 
     fn expected_lints(text: &str) -> usize {
         let b = text.as_bytes();

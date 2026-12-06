@@ -1,0 +1,5 @@
+{
+  "python": { "cmd": ["pyright-langserver", "--stdio"], "quiescent": false, "options": {}, "ext": [".py"] },
+  "rust": { "cmd": ["rust-analyzer"], "quiescent": true, "options": {}, "ext": [".rs"] },
+  "typescript": { "cmd": ["typescript-language-server", "--stdio"], "quiescent": false, "options": {}, "ext": [".ts", ".tsx"] }
+}

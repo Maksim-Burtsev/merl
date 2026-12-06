@@ -2,6 +2,7 @@ mod chain;
 mod items;
 mod returns;
 mod sysroot;
+mod typing;
 mod used;
 
 use used::{registry_src, rust_below};
@@ -835,6 +836,7 @@ impl App {
         above: bool,
         col: Option<usize>,
     ) -> Option<(Typed, String)> {
+        let _typing = typing::Typing::begin(file, line0, name, above, col)?;
         let lines: Vec<&str> = text.lines().collect();
         if name == "self" {
             let search::RustSelfType {

@@ -1,0 +1,7 @@
+{
+  "about": "What the client must hold against the referees on the pinned set (#1661). A PR that changes the client does not change this file.",
+  "same_as_bare": 1.0,
+  "same_as_nvim_of_what_nvim_answers": 0.99,
+  "again_p90_ms_over_bare": 50,
+  "first_p90_ms_over_bare": 250
+}

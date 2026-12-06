@@ -105,3 +105,28 @@ impl Dir {
         }
     }
 }
+
+pub fn climb(dir: &Dir) {
+    for dir in dir.parents() {
+        let _ = dir.rules.matched("a").map(|n| n + 1);
+        //                             ^ d: !jump
+    }
+}
+
+pub fn again(dir: &Dir, dirs: Vec<Dir>, found: Option<&Dir>) -> usize {
+    if let Some(dir) = dir.parents().next() { return dir.rules.matched("a").map(|n| n + 1); }
+    while let Some(dir) = dir.parents().next() {
+        return dir.rules.matched("a").map(|n| n + 1);
+    }
+    let _ = match dir.parents().next() {
+        Some(dir) => dir.rules.matched("a").map(|n| n + 1),
+        None => 0,
+    };
+    let Some(dir) = dir.parents().next() else { return 0 };
+    let n = found.map(|found| found.rules.matched("a").map(|n| n + 1));
+    for dirs in dirs.iter() {
+        let _ = dirs.rules.matched("a").map(|n| n + 1);
+    }
+    let dir = dir.parents().next().map(|dir| dir.rules.top);
+    n.unwrap_or(0) + usize::from(dir.unwrap_or(false))
+}

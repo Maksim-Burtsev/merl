@@ -158,10 +158,10 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     let python = (lang.key == "python")
         .then(|| venv(root, machine))
         .flatten();
-    let places = places(root, python.as_ref().map(|(v, _)| v.as_path()), machine);
+    let places = places(machine);
     for (name, args) in &programs {
         let program = if name.contains('/') {
-            Some(root.join(name)).filter(|p| executable(p))
+            Some(PathBuf::from(name)).filter(|p| executable(p))
         } else {
             places.iter().find_map(|p| p.find(name))
         };
@@ -190,11 +190,9 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     }
 }
 
-fn places(root: &Path, venv: Option<&Path>, machine: &Machine) -> Vec<Place> {
+fn places(machine: &Machine) -> Vec<Place> {
     let path = machine.var("PATH").map(std::env::split_paths);
-    let mut folders: Vec<PathBuf> = venv.map(|v| v.join("bin")).into_iter().collect();
-    folders.push(root.join("node_modules/.bin"));
-    folders.extend(path.into_iter().flatten());
+    let mut folders: Vec<PathBuf> = path.into_iter().flatten().collect();
     let mason = (machine.home.as_ref()).map(|h| h.join(".local/share/nvim/mason/bin"));
     folders.extend(mason);
     let mut places: Vec<Place> = Vec::new();
@@ -251,14 +249,14 @@ fn newest_in_zed(languages: &Path, name: &str) -> Option<PathBuf> {
 
 fn venv(root: &Path, machine: &Machine) -> Option<(PathBuf, Option<Borrowed>)> {
     let checkouts = checkouts(root);
-    let main = checkouts.as_ref().map(|(main, _)| main);
+    let mains = checkouts.iter().flat_map(|(main, worktree)| {
+        let beside = root.strip_prefix(worktree).ok().map(|rest| main.join(rest));
+        beside.into_iter().chain([main.clone()])
+    });
     let v = [root.join(".venv"), root.join("venv")]
         .into_iter()
         .chain(machine.var("VIRTUAL_ENV").map(PathBuf::from))
-        .chain(
-            main.into_iter()
-                .flat_map(|m| [m.join(".venv"), m.join("venv")]),
-        )
+        .chain(mains.flat_map(|m| [m.join(".venv"), m.join("venv")]))
         .find(|v| v.join("bin/python").is_file())?;
     let borrowed = checkouts
         .map(|(main, worktree)| Borrowed { main, worktree })
