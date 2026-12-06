@@ -152,7 +152,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     let python = (lang.key == "python")
         .then(|| venv(root, machine))
         .flatten();
-    let places = places(root, python.as_ref().map(|(v, _)| v.as_path()), machine);
+    let places = places(machine);
     for (name, args) in &programs {
         let program = if name.contains('/') {
             Some(PathBuf::from(name)).filter(|p| executable(p))
@@ -184,11 +184,9 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     }
 }
 
-fn places(root: &Path, venv: Option<&Path>, machine: &Machine) -> Vec<Place> {
+fn places(machine: &Machine) -> Vec<Place> {
     let path = machine.var("PATH").map(std::env::split_paths);
-    let mut folders: Vec<PathBuf> = venv.map(|v| v.join("bin")).into_iter().collect();
-    folders.push(root.join("node_modules/.bin"));
-    folders.extend(path.into_iter().flatten());
+    let mut folders: Vec<PathBuf> = path.into_iter().flatten().collect();
     let mason = (machine.home.as_ref()).map(|h| h.join(".local/share/nvim/mason/bin"));
     folders.extend(mason);
     let mut places: Vec<Place> = Vec::new();

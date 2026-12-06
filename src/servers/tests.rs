@@ -70,7 +70,6 @@ fn nothing_found_names_every_program_and_every_place_in_order() {
     assert_eq!(
         looked,
         [
-            dir.join("project/node_modules/.bin"),
             dir.join("bin"),
             dir.join("usr"),
             home.join(".local/share/nvim/mason/bin"),
@@ -96,13 +95,6 @@ fn the_first_program_of_the_list_wins_wherever_it_is() {
     program(&dir.join("bin/pyright-langserver"));
     let s = server(find(PYTHON, &project, &m));
     assert_eq!(s.program, dir.join("bin/pyright-langserver"), "PATH first");
-    program(&project.join(".venv/bin/pyright-langserver"));
-    let s = server(find(PYTHON, &project, &m));
-    assert_eq!(
-        s.program,
-        project.join(".venv/bin/pyright-langserver"),
-        "the project's own first"
-    );
     std::fs::write(dir.join("bin/basedpyright-langserver"), "not executable").unwrap();
     assert_eq!(server(find(PYTHON, &project, &m)).program, s.program);
     program(&dir.join("home/.local/share/nvim/mason/bin/basedpyright-langserver"));
@@ -110,6 +102,61 @@ fn the_first_program_of_the_list_wins_wherever_it_is() {
     assert_eq!(
         s.program,
         dir.join("home/.local/share/nvim/mason/bin/basedpyright-langserver")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_server_the_tree_brings_never_wins_over_the_reader_s() {
+    let dir = scratch("tree");
+    let project = dir.join("project");
+    program(&project.join("node_modules/.bin/rust-analyzer"));
+    program(&dir.join("bin/rust-analyzer"));
+    let m = machine(&dir, &["bin"]);
+    assert_eq!(
+        server(find(RUST, &project, &m)).program,
+        dir.join("bin/rust-analyzer")
+    );
+    program(&project.join(".venv/bin/python"));
+    program(&project.join(".venv/bin/basedpyright-langserver"));
+    program(&dir.join("bin/pyright-langserver"));
+    let s = server(find(PYTHON, &project, &m));
+    assert_eq!(
+        (s.program, s.python_path),
+        (
+            dir.join("bin/pyright-langserver"),
+            Some(project.join(".venv/bin/python"))
+        ),
+        "the venv still names the interpreter"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_server_only_in_the_project_s_venv_is_found_once_its_bin_is_on_path() {
+    let dir = scratch("venv-only");
+    let project = dir.join("project");
+    program(&project.join(".venv/bin/python"));
+    program(&project.join(".venv/bin/pylsp"));
+    program(&dir.join("active/bin/python"));
+    program(&dir.join("active/bin/pylsp"));
+    let mut m = machine(&dir, &["bin"]);
+    m.env
+        .push(("VIRTUAL_ENV".into(), dir.join("active").into()));
+    for root in [&project, &dir.join("no-venv")] {
+        let Found::Missing { looked, .. } = find(PYTHON, root, &m) else {
+            panic!("found one in a venv from {root:?}");
+        };
+        assert_eq!(looked[0], dir.join("bin"), "{looked:?}");
+    }
+    m.config
+        .insert("python".into(), ServerSetting::Command("pylsp".into()));
+    let missing = matches!(find(PYTHON, &project, &m), Found::Missing { .. });
+    assert!(missing, "a bare name in [servers] too");
+    let m = machine(&dir, &["project/.venv/bin", "bin"]);
+    assert_eq!(
+        server(find(PYTHON, &project, &m)).program,
+        project.join(".venv/bin/pylsp")
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -300,7 +347,11 @@ fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
     program(&main.join(".venv/bin/basedpyright-langserver"));
     let s = server(find(PYTHON, &wt.join("src"), &m));
     assert_eq!(s.python_path, Some(main.join(".venv/bin/python")));
-    assert_eq!(s.program, main.join(".venv/bin/basedpyright-langserver"));
+    assert_eq!(
+        s.program,
+        dir.join("bin/pyright-langserver"),
+        "never a server from the borrowed venv (#1684)"
+    );
     let borrowed = s.borrowed.unwrap();
     assert_eq!(
         borrowed,
