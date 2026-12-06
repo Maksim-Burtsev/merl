@@ -75,8 +75,9 @@ card was rewritten into paragraphs). Three things a card needs and some lacked:
 | `diff` | the recommended option's share of changed pixels from `desk-diff`, a number; the page marks a card under 1 |
 | `status` | `archived` hides the card once its decision is in the issue; the file stays |
 
-Every text is in plain English, whatever language the chat is in (the owner moved to English on
-2026-10-15), one or two short sentences each.
+Every text is in plain Russian, whatever language the chat is in (the owner, 2026-12-06), one or
+two short sentences each, addressing the owner as «ты». Keys, code, names and messages merl shows
+stay as they are, in backticks. The issue itself stays in English.
 
 ## `answers/<id>.json`
 
