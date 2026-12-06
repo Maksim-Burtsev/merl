@@ -493,7 +493,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     let m = machine(&dir, &["bin"]);
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
-        listing(&dir.join("empty"), &m),
+        listing(&dir.join("empty"), false, &m),
         "no Python or Rust files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
@@ -509,7 +509,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     let (d, mn) = (dir.display(), main.display());
     let zed = zed(&dir);
     assert_eq!(
-        listing(&wt, &m),
+        listing(&wt, false, &m),
         format!(
             "Python     pyright-langserver  {d}/bin/pyright-langserver
            runs {d}/node_modules/basedpyright/langserver.index.js
@@ -535,8 +535,76 @@ TypeScript no node_modules in this worktree
     );
     m.config.insert("python".into(), ServerSetting::On(false));
     assert_eq!(
-        listing(&wt, &m),
+        listing(&wt, false, &m),
         format!("Python     off in config.toml\nRust       rust-analyzer  {d}/ra/rust-analyzer\n")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_listing_names_only_the_languages_of_the_folder_s_files() {
+    let dir = scratch("listing-languages");
+    let mut m = machine(&dir, &["bin"]);
+    m.config
+        .insert("python".into(), ServerSetting::Command("/no/pylsp".into()));
+    std::fs::create_dir_all(dir.join("stubs/deep")).unwrap();
+    std::fs::write(dir.join("stubs/a.pyi"), "\n").unwrap();
+    std::fs::write(dir.join("stubs/deep/b.rs"), "\n").unwrap();
+    assert_eq!(
+        listing(&dir.join("stubs"), true, &m),
+        "Python     no program at /no/pylsp\n"
+    );
+    assert_eq!(
+        listing(&dir.join("stubs/deep"), false, &m),
+        format!(
+            "Rust       none of rust-analyzer in:
+             {d}/bin
+             {d}/home/.local/share/nvim/mason/bin
+             {}
+             {d}/toolchain
+",
+            zed(&dir).display(),
+            d = dir.display()
+        )
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_worktree_lacks_node_modules_only_for_typescript_and_up_to_its_top() {
+    let dir = scratch("listing-ts");
+    let main = dir.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("a.py"), "\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "a.py"]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    );
+    git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
+    let wt = dir.join("wt");
+    let mut m = machine(&dir, &["bin"]);
+    m.config.insert("python".into(), ServerSetting::On(false));
+    assert_eq!(listing(&wt, false, &m), "Python     off in config.toml\n");
+    std::fs::create_dir_all(wt.join("web")).unwrap();
+    std::fs::write(wt.join("web/app.tsx"), "\n").unwrap();
+    assert_eq!(
+        listing(&wt.join("web"), false, &m),
+        "TypeScript no node_modules in this worktree\n"
+    );
+    std::fs::create_dir_all(wt.join("node_modules")).unwrap();
+    assert_eq!(
+        listing(&wt.join("web"), false, &m),
+        "no Python or Rust files here\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

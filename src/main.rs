@@ -257,9 +257,10 @@ fn run() -> Result<()> {
     }
     let config = theme::config()?;
     if cli.servers {
-        let here = resolve(cli.target.as_deref())?.project_root;
+        let here = resolve(cli.target.as_deref())?;
         let machine = servers::Machine::here(config.servers);
-        print_even_to_a_closed_pipe(&servers::listing(&here, &machine));
+        let listing = servers::listing(&here.project_root, here.shallow, &machine);
+        print_even_to_a_closed_pipe(&listing);
         return Ok(());
     }
     let (theme, name) = match cli.theme.clone() {

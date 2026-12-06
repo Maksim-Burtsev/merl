@@ -184,9 +184,13 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
             });
         }
     }
+    let searched = programs.iter().any(|(name, _)| !name.contains('/'));
     Found::Missing {
         names: programs.into_iter().map(|(n, _)| n).collect(),
-        looked: places.iter().map(|p| p.path().to_path_buf()).collect(),
+        looked: (places.iter())
+            .filter(|_| searched)
+            .map(|p| p.path().to_path_buf())
+            .collect(),
     }
 }
 
@@ -289,9 +293,9 @@ pub fn compile_commands(root: &Path) -> Option<PathBuf> {
         .find(|d| d.join("compile_commands.json").is_file())
 }
 
-pub fn listing(folder: &Path, machine: &Machine) -> String {
+pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
     let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let (_, files) = crate::tree::build(&folder, false);
+    let (_, files) = crate::tree::build(&folder, shallow);
     let extensions: std::collections::HashSet<&str> = (files.iter())
         .filter_map(|f| f.extension().and_then(OsStr::to_str))
         .collect();
@@ -318,6 +322,9 @@ pub fn listing(folder: &Path, machine: &Machine) -> String {
                 }
             }
             Found::Off => out.push_str(&row(lang.name, "off in config.toml".into())),
+            Found::Missing { names, looked } if looked.is_empty() => {
+                out.push_str(&row(lang.name, format!("no program at {}", names.join(", "))));
+            }
             Found::Missing { names, looked } => {
                 out.push_str(&row(lang.name, format!("none of {} in:", names.join(", "))));
                 for place in looked {
@@ -329,7 +336,12 @@ pub fn listing(folder: &Path, machine: &Machine) -> String {
     let typescript = ["ts", "tsx", "mts", "cts"]
         .iter()
         .any(|e| extensions.contains(*e));
-    if typescript && checkouts(&folder).is_some() && !folder.join("node_modules").is_dir() {
+    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
+        !(folder.ancestors())
+            .take_while(|d| d.starts_with(&top))
+            .any(|d| d.join("node_modules").is_dir())
+    });
+    if typescript && without_node_modules {
         out.push_str(&row(
             "TypeScript",
             "no node_modules in this worktree".into(),
