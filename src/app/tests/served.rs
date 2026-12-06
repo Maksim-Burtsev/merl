@@ -381,7 +381,7 @@ fn the_wait_ends_when_the_server_answers_not_when_help_is_closed() {
     let (dir, mut a, _) = served("help-open", &json!({}));
     let b = uri(&dir.join("b.py"));
     let on = json!({
-        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 300 }],
+        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 300 }],
         "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
     });
     serve(&mut a, &on);
