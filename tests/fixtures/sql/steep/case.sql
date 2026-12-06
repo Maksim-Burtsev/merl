@@ -23,3 +23,8 @@ SELECT "ID", "Id", "id" FROM "Caddy";
 --                  ^ d: steep/case.sql:7
 SELECT id FROM tisanes;
 --             ^ d: steep/case.sql:4
+SELECT 'GREEN'::leaf;
+--              ^ d: steep/case.sql:2
+CREATE TABLE "Ewer" ("Glaze" integer);
+SELECT glaze FROM "Ewer";
+--     ^ d: steep/case.sql:28

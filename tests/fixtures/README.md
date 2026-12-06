@@ -1232,8 +1232,9 @@ CTE's outer query binds again to `urns`.
 `steep/case.sql` (#1698) holds quoted names in another case than their definition: the column
 `"leaf"` beside `CREATE TYPE "Leaf"`, an `INSERT` list's `"steeping"` beside `"Steeping"` (a
 known miss, #1713), and `"ID"` and `"Id"` read in a table that has only `"id"`, all of which
-answer nothing, beside the type `"Leaf"` and the column `"id"` in their own case and an unquoted
-`tisanes` that still finds `Tisanes`.
+answer nothing, beside the type `"Leaf"` and the column `"id"` in their own case; unquoted names
+still match in any case, as on master: `tisanes` finds `Tisanes`, `::leaf` the type `"Leaf"`,
+and `glaze` the only column of `"Ewer"`, `"Glaze"`.
 
 `jvm/src/main/java/tea/` and `jvm/src/main/kotlin/brew/` are the adversarial corners of #961 for
 Java and Kotlin, each in names of its own so the two do not answer for each other. `tea/` has a
