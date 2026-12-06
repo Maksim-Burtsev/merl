@@ -8,6 +8,7 @@ import select
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import quote, unquote
@@ -288,9 +289,23 @@ def places(row, top):
             raw = text.encode("utf-16-le")[:units * 2].decode("utf-16-le", errors="ignore")
             col = len(raw.encode())
         else:
-            col = min(units, len(text.encode()))
+            col = len(text.encode()[:units].decode(errors="ignore").encode())
         out.append((short(path, top), line, col))
     return out
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as d:
+        top = os.path.realpath(d)
+        path = os.path.join(top, "é.rs")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("let é𝄞 = 1;\n")
+        at = lambda encoding, character: places({"encoding": encoding, "result": {
+            "uri": "file://" + quote(path), "range": {"start": {"line": 0, "character": character}}}}, top)
+        assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
+        assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
+        assert at("utf-16", 6) == [("é.rs", 0, 6)], "a UTF-16 column inside a surrogate pair floors too"
+    print("selftest ok")
 
 
 def short(path, top):
@@ -338,7 +353,8 @@ def main():
     ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set, played by the server "
                                              "asked bare, headless Neovim and merl's client asked directly. The "
                                              "in-CI set is `cargo test lsp::tests::bench`.")
-    ap.add_argument("set", choices=["pinned"])
+    ap.add_argument("set", nargs="?", choices=["pinned"])
+    ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
     ap.add_argument("--lang", default="python,rust,typescript")
     ap.add_argument("--players", default="bare,nvim,client")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
@@ -349,6 +365,10 @@ def main():
     ap.add_argument("--minutes", type=int, default=20, help="a player is killed after this long")
     ap.add_argument("--cursors", type=int, help="fewer cursors than pinned.tsv says, for a quick look")
     a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    if not a.set:
+        ap.error("name the set to play, pinned, or pass --selftest")
     NVIM, MINUTES = a.nvim, a.minutes
     cache = os.path.realpath(os.path.expanduser(a.cache))
     os.makedirs(os.path.join(cache, "out"), exist_ok=True)
