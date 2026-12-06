@@ -11,7 +11,8 @@ pub const TABLE: &str = "MERL_LSP_STAND_IN";
 pub const TEST: &str = "lsp::tests::stand_in::serve";
 
 pub fn capabilities() -> Value {
-    json!({ "definitionProvider": true, "implementationProvider": true })
+    let pyright_s = json!({ "workDoneProgress": true });
+    json!({ "definitionProvider": pyright_s, "implementationProvider": true })
 }
 
 #[derive(Deserialize)]

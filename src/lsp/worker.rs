@@ -19,6 +19,7 @@ pub const FIRST_REQUEST: u64 = SHUTDOWN + 1;
 const REAP_AFTER_DEATH: Duration = Duration::from_secs(2);
 const CONTENT_MODIFIED: i64 = -32801;
 const CANCELLED: i64 = -32800;
+const SERVER_CANCELLED: i64 = -32802;
 
 pub enum Event {
     Message(Value),
@@ -151,6 +152,7 @@ struct Request {
     method: &'static str,
     provider: &'static str,
     uri: String,
+    version: i64,
     line: usize,
     before: String,
     reply: Sender<Result<Vec<Place>, Failed>>,
@@ -498,6 +500,7 @@ impl Worker {
             method: ask.method,
             provider: ask.provider,
             uri: doc.uri.clone(),
+            version: doc.version,
             line: ask.line,
             before: wire::before(wire::nth_line(&doc.text, ask.line), ask.col).to_owned(),
             reply: ask.reply,
@@ -600,8 +603,13 @@ impl Worker {
             return;
         };
         if let Some(error) = m.get("error") {
-            let outdated = matches!(error["code"].as_i64(), Some(CONTENT_MODIFIED | CANCELLED));
-            if outdated && !request.asked_again {
+            let outdated = matches!(
+                error["code"].as_i64(),
+                Some(CONTENT_MODIFIED | CANCELLED | SERVER_CANCELLED)
+            );
+            let same_text = (self.docs.open.iter())
+                .any(|d| d.uri == request.uri && d.version == request.version);
+            if outdated && same_text && !request.asked_again {
                 request.asked_again = true;
                 self.held.push(request);
             } else if outdated {

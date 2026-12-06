@@ -650,7 +650,7 @@ fn an_error_reply_reaches_the_caller_as_a_failure_and_is_logged() {
 fn a_method_the_server_does_not_list_is_answered_empty_and_never_sent() {
     let s = Scratch::new("unlisted");
     let mut server = s.start(&json!({
-        "initialize": [{ "result": { "capabilities": { "definitionProvider": true } } }],
+        "initialize": [{ "result": { "capabilities": { "implementationProvider": false } } }],
         "textDocument/implementation": [{ "result": at("$uri", 0, 0) }],
     }));
     let asked = server
@@ -685,12 +685,45 @@ fn content_modified_is_asked_once_more_and_the_second_answer_lands() {
 fn a_request_cancelled_twice_by_the_server_is_no_answer_and_not_a_failure() {
     let s = Scratch::new("cancelled");
     let cancelled = json!({ "code": -32800, "message": "request cancelled" });
-    let mut server = s.start(&json!({ "textDocument/definition": [{ "error": cancelled }] }));
+    let server_cancelled = json!({ "code": -32802, "message": "server cancelled" });
+    let mut server = s.start(&json!({
+        "textDocument/definition": [{ "error": cancelled }, { "error": server_cancelled }],
+    }));
     let asked = server
         .definition(&s.root().join("a.rs"), "a\n".into(), 0, 0)
         .unwrap();
     assert_eq!(answer(&asked), []);
     assert_eq!(definitions_sent(&s), 2);
+}
+
+#[test]
+fn a_failure_after_content_modified_is_still_a_failure() {
+    let s = Scratch::new("modified-then-failed");
+    let modified = json!({ "code": -32801, "message": "content modified" });
+    let error = json!({ "code": -32603, "message": "boom" });
+    let mut server = s.start(&json!({
+        "textDocument/definition": [{ "error": modified }, { "error": error }],
+    }));
+    let asked = server
+        .definition(&s.root().join("a.rs"), "a\n".into(), 0, 0)
+        .unwrap();
+    assert_eq!(asked.answer.recv_timeout(LONG), Ok(Err(Failed)));
+    let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
+    assert!(log.contains("boom"), "{log}");
+}
+
+#[test]
+fn content_modified_after_the_text_changed_is_no_answer_and_not_asked_again() {
+    let s = Scratch::new("modified-text");
+    let modified = json!({ "code": -32801, "message": "content modified" });
+    let mut server = s.start(&json!({
+        "textDocument/definition": [{ "error": modified, "after_ms": 300 }, { "result": at("$uri", 1, 0) }],
+    }));
+    let file = s.root().join("a.rs");
+    let asked = server.definition(&file, "a\nb\n".into(), 0, 0).unwrap();
+    server.open(&file, "x\na\nb\n".into());
+    assert_eq!(answer(&asked), []);
+    assert_eq!(definitions_sent(&s), 1);
 }
 
 #[test]
