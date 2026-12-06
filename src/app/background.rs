@@ -8,6 +8,7 @@ use super::{
     MAX_LABEL_TEXT, Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, at_label,
     buffer, clip, git, search,
 };
+use crate::d_count::{Outcome, Pressed};
 
 pub const SEARCHING_AFTER: Duration = Duration::from_millis(250);
 pub(super) const SEARCHING: &str = "searching…";
@@ -22,6 +23,7 @@ pub struct Background {
     search: Option<Search>,
     pub(super) dropped: Vec<JoinHandle<()>>,
     pub servers: Option<Servers>,
+    counted: Vec<Pressed>,
 }
 
 struct Searcher {
@@ -36,6 +38,7 @@ struct Search {
     since: Instant,
     told: Option<Told>,
     server: Option<Asking>,
+    language: String,
 }
 
 #[derive(PartialEq)]
@@ -79,6 +82,7 @@ struct Told {
     jumped: Vec<PickItem>,
     caches: Option<Caches>,
     warming: Warming,
+    served: Option<(Outcome, String, Instant)>,
 }
 
 impl Search {
@@ -100,6 +104,14 @@ impl Told {
             jumped: Vec::new(),
             caches: None,
             warming: Warming::new(),
+            served: None,
+        }
+    }
+
+    fn served(outcome: Outcome, server: &str, message: String) -> Self {
+        Self {
+            served: Some((outcome, server.to_owned(), Instant::now())),
+            ..Self::said(message)
         }
     }
 }
@@ -174,6 +186,7 @@ impl Ask {
             jumped,
             caches: Some(app.caches()),
             warming: std::mem::take(&mut app.warming),
+            served: None,
         }
     }
 }
@@ -229,17 +242,18 @@ impl App {
                 self.background.search = stale;
                 self.drop_search();
                 if served {
-                    match self.ask_server() {
-                        Ok(asking) => Search {
-                            place,
-                            since: Instant::now(),
-                            told: None,
-                            server: Some(asking),
-                        },
-                        Err(message) => {
-                            self.message = message;
-                            return;
-                        }
+                    let language = self.buf.language().unwrap_or_default().to_owned();
+                    let since = Instant::now();
+                    let (told, server) = match self.ask_server() {
+                        Ok(asking) => (None, Some(asking)),
+                        Err(told) => (Some(*told), None),
+                    };
+                    Search {
+                        place,
+                        since,
+                        told,
+                        server,
+                        language,
                     }
                 } else {
                     self.ask(self.place())
@@ -249,26 +263,37 @@ impl App {
         self.wait_for(search, wait);
     }
 
-    fn ask_server(&mut self) -> Result<Asking, String> {
+    fn ask_server(&mut self) -> Result<Asking, Box<Told>> {
         if self.base_place().is_some() {
-            return Err("no definition".into());
+            return Err(Box::new(Told::served(
+                Outcome::NoAnswer,
+                "",
+                "no definition".into(),
+            )));
         }
         let language = self.buf.language().unwrap_or("this file").to_owned();
+        let no_server = || {
+            let message = format!("no language server for {language}");
+            Box::new(Told::served(Outcome::NoServer, "", message))
+        };
         let Some((_, word)) = self.word_here(self.kind()) else {
-            return Err("no word".into());
+            return Err(Box::new(Told::said("no word".into())));
         };
         let word = word.to_owned();
         let Some(path) = self.buf.path.clone() else {
-            return Err(format!("no language server for {language}"));
+            return Err(no_server());
         };
         let text = self.served_text();
         let at = (self.line, self.col);
-        let servers = (self.background.servers.as_mut()).ok_or_else(String::new)?;
+        let servers = (self.background.servers.as_mut())
+            .ok_or_else(|| Box::new(Told::said(String::new())))?;
         servers
             .ask(&path, text, at, word, false)
             .map_err(|refused| match refused {
-                Refused::NoServer => format!("no language server for {language}"),
-                Refused::Exited(name) => format!("{name} exited"),
+                Refused::NoServer => no_server(),
+                Refused::Exited(name) => {
+                    Box::new(Told::served(Outcome::Died, &name, format!("{name} exited")))
+                }
             })
     }
 
@@ -280,7 +305,8 @@ impl App {
                 Ok(places) => places,
                 Err(RecvTimeoutError::Timeout) => return None,
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Some(Told::said(format!("{} exited", asking.name)));
+                    let name = &asking.name;
+                    return Some(Told::served(Outcome::Died, name, format!("{name} exited")));
                 }
             };
             if let Some(told) = self.told_of(asking, places) {
@@ -291,8 +317,14 @@ impl App {
             let word = std::mem::take(&mut asking.word);
             match servers.ask(&asking.path, text, asking.at, word, true) {
                 Ok(again) => *asking = again,
-                Err(Refused::NoServer) => return Some(Told::said("no definition".into())),
-                Err(Refused::Exited(name)) => return Some(Told::said(format!("{name} exited"))),
+                Err(Refused::NoServer) => {
+                    let message = "no definition".into();
+                    return Some(Told::served(Outcome::NoAnswer, &asking.name, message));
+                }
+                Err(Refused::Exited(name)) => {
+                    let message = format!("{name} exited");
+                    return Some(Told::served(Outcome::Died, &name, message));
+                }
             }
         }
     }
@@ -313,11 +345,11 @@ impl App {
         }
         let files: Vec<PathBuf> = found.iter().map(|p| p.path.clone()).collect();
         found.sort_by_key(|p| (files.iter().position(|f| *f == p.path), p.line));
-        let word = &asking.word;
-        let via = format!("{word}: via {}", asking.name);
+        let (word, name) = (&asking.word, &asking.name);
+        let via = format!("{word}: via {name}");
         let items: Vec<PickItem> = found.iter().map(|p| self.served_item(p)).collect();
         Some(match items.len() {
-            0 => Told::said(format!("{word}: no definition")),
+            0 => Told::served(Outcome::NoAnswer, name, format!("{word}: no definition")),
             1 => Told {
                 jumped: (items.into_iter())
                     .map(|item| PickItem {
@@ -325,7 +357,7 @@ impl App {
                         ..item
                     })
                     .collect(),
-                ..Told::said(via)
+                ..Told::served(Outcome::Jump, name, via)
             },
             n => {
                 let what = if asking.implementations {
@@ -336,7 +368,7 @@ impl App {
                 let status = format!("{via}, {n} {what}");
                 Told {
                     picked: Some((PickerKind::Definitions, status.clone(), items)),
-                    ..Told::said(status)
+                    ..Told::served(Outcome::List, name, status)
                 }
             }
         })
@@ -443,6 +475,7 @@ impl App {
             since: Instant::now(),
             told: None,
             server: None,
+            language: String::new(),
         }
     }
 
@@ -462,7 +495,10 @@ impl App {
                 Err(RecvTimeoutError::Disconnected) => return self.searcher_died(),
             }
         }
-        if let Some(told) = search.told {
+        if let Some(mut told) = search.told.take() {
+            if let Some((outcome, server, heard)) = told.served.take() {
+                self.count(&search, outcome, server, heard);
+            }
             self.answered(told);
         } else {
             self.background.search = Some(search);
@@ -496,6 +532,14 @@ impl App {
         let Some(search) = self.background.search.take() else {
             return;
         };
+        if let Some(asking) = &search.server {
+            self.count(
+                &search,
+                Outcome::Dropped,
+                asking.name.clone(),
+                Instant::now(),
+            );
+        }
         if search.told.is_none()
             && search.server.is_none()
             && let Some(searcher) = self.background.searcher.take()
@@ -507,6 +551,21 @@ impl App {
         if self.message.starts_with(SEARCHING) {
             self.message.clear();
         }
+    }
+
+    fn count(&mut self, search: &Search, outcome: Outcome, server: String, end: Instant) {
+        let wait = end.saturating_duration_since(search.since);
+        self.background.counted.push(Pressed {
+            outcome,
+            language: search.language.clone(),
+            server,
+            wait: search.server.is_some().then_some(wait),
+        });
+    }
+
+    pub fn counted(&mut self) -> Vec<Pressed> {
+        self.drop_search();
+        std::mem::take(&mut self.background.counted)
     }
 
     fn searcher_died(&mut self) {
