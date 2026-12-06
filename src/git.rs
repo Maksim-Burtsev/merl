@@ -520,6 +520,10 @@ impl Review {
     }
 
     pub fn base_tree(&self, root: &Path) -> Result<PathBuf> {
+        static ONE_BUILDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE_BUILDER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let git_dir = dirs(root).context("no git directory")?.worktree_head_dir;
         let changed: std::collections::HashSet<&Path> = (self.files.iter())
             .map(|f| f.old.as_deref().unwrap_or(&f.path))

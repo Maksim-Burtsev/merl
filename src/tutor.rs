@@ -228,6 +228,10 @@ pub fn fresh(a: &mut App) -> Result<()> {
     new.config = a.config.take();
     new.autosave = a.autosave;
     new.no_watch = a.no_watch;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        new.background.waits = a.background.waits;
+    }
     (new.view_w, new.view_h, new.tree_h) = (a.view_w, a.view_h, a.tree_h);
     new.tutor = tutor;
     *a = new;
@@ -605,12 +609,14 @@ mod tests {
     fn a_fresh_app_keeps_what_main_set() {
         let mut a = app("carried", (99, 33));
         (a.autosave, a.no_watch) = (a.autosave * 3 + Duration::from_millis(7), !a.no_watch);
+        a.background.waits = Some(crate::app::SEARCHING_AFTER);
         let (autosave, no_watch) = (a.autosave, a.no_watch);
         fresh(&mut a).unwrap();
         assert_eq!(
             (a.autosave, a.no_watch, a.view_w, a.view_h),
             (autosave, no_watch, 99, 33)
         );
+        assert_eq!(a.background.waits, Some(crate::app::SEARCHING_AFTER));
         assert!(a.tutor.is_some());
         std::fs::remove_dir_all(dir("carried")).unwrap();
     }
