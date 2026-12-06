@@ -8,13 +8,6 @@ mod key;
 mod line_edit;
 mod live;
 #[cfg(not(target_family = "wasm"))]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "nothing calls the client before #1659 wires d to it"
-    )
-)]
 mod lsp;
 mod markdown;
 mod mermaid;
@@ -24,13 +17,6 @@ mod real;
 mod reviews;
 mod search;
 #[cfg(not(target_family = "wasm"))]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only --servers and #1659 call the finder, neither built yet"
-    )
-)]
 mod servers;
 mod stats;
 mod theme;
@@ -315,6 +301,12 @@ fn run() -> Result<()> {
     configure(&mut app, &config, name);
     if cli.tutor || cli.drill.is_some() {
         start_tutor(&mut app, cli.drill, dir)?;
+    } else if config.language_servers {
+        let log = dirs::home_dir()
+            .unwrap_or_default()
+            .join(".cache/merl/servers.log");
+        let machine = servers::Machine::here(config.servers.clone());
+        app.background.servers = Some(app::served::Servers::new(dir, machine, log));
     }
 
     let (tx, rx) = mpsc::channel();

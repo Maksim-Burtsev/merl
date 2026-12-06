@@ -1,9 +1,11 @@
 use crate::lsp::wire;
+use crate::servers::Machine;
+use crate::theme::ServerSetting;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const TABLE: &str = "MERL_LSP_STAND_IN";
 pub const TEST: &str = "lsp::tests::stand_in::serve";
@@ -48,6 +50,25 @@ impl Table {
             _ => Act::default(),
         }
     }
+}
+
+pub fn as_pyright(bin: &Path, on: &Value) -> (Machine, PathBuf) {
+    drop(std::fs::remove_dir_all(bin));
+    std::fs::create_dir_all(bin).unwrap();
+    let link = bin.join("pyright-langserver");
+    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &link).unwrap();
+    let log = bin.join("got.jsonl");
+    let table = json!({ "log": log, "on": on });
+    let command = format!("{} --exact {TEST} --nocapture", link.display());
+    let machine = Machine {
+        home: None,
+        env: std::env::vars_os()
+            .chain([(TABLE.into(), table.to_string().into())])
+            .collect(),
+        toolchains: Vec::new(),
+        config: HashMap::from([("python".to_owned(), ServerSetting::Command(command))]),
+    };
+    (machine, log)
 }
 
 fn fill(template: &Value, got: &Value) -> Value {

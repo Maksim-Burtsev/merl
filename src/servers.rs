@@ -273,6 +273,10 @@ fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {
     ))
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "C and C++ get a server in #1662")
+)]
 pub fn compile_commands(root: &Path) -> Option<PathBuf> {
     let mut cmake: Vec<PathBuf> = (std::fs::read_dir(root).into_iter().flatten().flatten())
         .filter(|e| e.file_name().to_string_lossy().starts_with("cmake-build-"))

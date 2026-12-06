@@ -30,6 +30,7 @@ pub enum Event {
 
 pub struct Ask {
     pub id: u64,
+    pub method: &'static str,
     pub path: PathBuf,
     pub text: String,
     pub line: usize,
@@ -144,6 +145,7 @@ impl Paths {
 
 struct Request {
     id: u64,
+    method: &'static str,
     uri: String,
     line: usize,
     before: String,
@@ -319,6 +321,7 @@ impl Worker {
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "linkSupport": true },
+                        "implementation": { "linkSupport": true },
                     },
                     "window": { "workDoneProgress": true },
                     "workspace": { "configuration": true, "workspaceFolders": true },
@@ -408,7 +411,7 @@ impl Worker {
             self.write(&json!({
                 "jsonrpc": "2.0",
                 "id": request.id,
-                "method": "textDocument/definition",
+                "method": request.method,
                 "params": {
                     "textDocument": { "uri": request.uri },
                     "position": { "line": request.line, "character": character },
@@ -474,6 +477,7 @@ impl Worker {
         };
         self.held.push(Request {
             id: ask.id,
+            method: ask.method,
             uri: doc.uri.clone(),
             line: ask.line,
             before: wire::before(wire::nth_line(&doc.text, ask.line), ask.col).to_owned(),

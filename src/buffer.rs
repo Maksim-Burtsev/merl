@@ -82,6 +82,11 @@ impl Buffer {
         self.readonly == Some(BINARY)
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub fn language(&self) -> Option<&str> {
+        self.syntax.map(|s| s.name.as_str())
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let meta = std::fs::metadata(path).with_context(|| format!("{}", path.display()))?;
         if !meta.is_file() && !meta.is_dir() {
