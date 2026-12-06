@@ -194,6 +194,28 @@ fn a_position_is_counted_in_bytes_when_the_server_takes_utf_8() {
 }
 
 #[test]
+fn a_utf_8_column_in_an_unopened_file_that_is_not_utf_8_keeps_its_line() {
+    let s = Scratch::new("latin1");
+    let file = s.root().join("latin1.c");
+    std::fs::write(&file, b"int caf\xe9 = 1;\nint abcdef = 2;\n").unwrap();
+    let real = std::fs::canonicalize(&file).unwrap();
+    let on = json!({
+        "initialize": [{ "result": { "capabilities": { "positionEncoding": "utf-8" } } }],
+        "textDocument/definition": [{ "result": at(&wire::uri(&real), 1, 4) }],
+    });
+    let mut server = s.start(&on);
+    let asked = server
+        .definition(&s.root().join("a.c"), "int x = abcdef;\n".into(), 0, 8)
+        .unwrap();
+    let place = Place {
+        path: file,
+        line: 1,
+        col: 4,
+    };
+    assert_eq!(answer(&asked), vec![place]);
+}
+
+#[test]
 fn crlf_text_is_sent_as_it_is_and_its_columns_ignore_the_carriage_return() {
     let s = Scratch::new("crlf");
     let file = s.root().join("a.py");
