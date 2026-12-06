@@ -85,8 +85,7 @@ fn nothing_found_names_every_program_and_every_place_in_order() {
 fn the_first_program_of_the_list_wins_wherever_it_is() {
     let dir = scratch("order");
     let project = dir.join("project");
-    program(&project.join(".venv/bin/python"));
-    program(&project.join(".venv/bin/pylsp"));
+    program(&dir.join("bin/pylsp"));
     program(&dir.join("toolchain/pyright-langserver"));
     let m = machine(&dir, &["bin"]);
     let s = server(find(PYTHON, &project, &m));
@@ -133,30 +132,51 @@ fn a_server_the_tree_brings_never_wins_over_the_reader_s() {
 }
 
 #[test]
-fn a_server_only_in_the_project_s_venv_is_found_once_its_bin_is_on_path() {
-    let dir = scratch("venv-only");
+fn a_server_only_in_the_tree_is_missing_until_its_folder_is_on_path() {
+    let dir = scratch("tree-only");
     let project = dir.join("project");
+    program(&project.join("node_modules/.bin/rust-analyzer"));
     program(&project.join(".venv/bin/python"));
     program(&project.join(".venv/bin/pylsp"));
+    program(&dir.join("plain/venv/bin/python"));
+    program(&dir.join("plain/venv/bin/pylsp"));
     program(&dir.join("active/bin/python"));
     program(&dir.join("active/bin/pylsp"));
     let mut m = machine(&dir, &["bin"]);
     m.env
         .push(("VIRTUAL_ENV".into(), dir.join("active").into()));
-    for root in [&project, &dir.join("no-venv")] {
-        let Found::Missing { looked, .. } = find(PYTHON, root, &m) else {
-            panic!("found one in a venv from {root:?}");
-        };
-        assert_eq!(looked[0], dir.join("bin"), "{looked:?}");
+    let readers = vec![
+        dir.join("bin"),
+        dir.join("home/.local/share/nvim/mason/bin"),
+        zed(&dir),
+        dir.join("toolchain"),
+    ];
+    let missing = |lang: &Language, root: &Path, m: &Machine| match find(lang, root, m) {
+        Found::Missing { names, looked } => (names, looked),
+        other => panic!("{root:?}: {other:?}"),
+    };
+    assert_eq!(
+        missing(RUST, &project, &m),
+        (vec!["rust-analyzer".to_owned()], readers.clone())
+    );
+    for root in [&project, &dir.join("plain"), &dir.join("no-venv")] {
+        assert_eq!(missing(PYTHON, root, &m).1, readers, "{root:?}");
     }
     m.config
         .insert("python".into(), ServerSetting::Command("pylsp".into()));
-    let missing = matches!(find(PYTHON, &project, &m), Found::Missing { .. });
-    assert!(missing, "a bare name in [servers] too");
-    let m = machine(&dir, &["project/.venv/bin", "bin"]);
+    assert_eq!(
+        missing(PYTHON, &project, &m),
+        (vec!["pylsp".to_owned()], readers),
+        "a bare name in [servers]"
+    );
+    let m = machine(&dir, &["project/.venv/bin", "project/node_modules/.bin"]);
     assert_eq!(
         server(find(PYTHON, &project, &m)).program,
         project.join(".venv/bin/pylsp")
+    );
+    assert_eq!(
+        server(find(RUST, &project, &m)).program,
+        project.join("node_modules/.bin/rust-analyzer")
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
