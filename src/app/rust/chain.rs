@@ -714,9 +714,6 @@ impl App {
         let open = opening(&format!("{expr})"), b')', b'(')?;
         let arg = search::top_split(expr.get(open + 1..)?).len() - 1;
         let mut w = walk_back(expr.get(..open)?)?;
-        if !w.head_call && w.head == [name] {
-            return None;
-        }
         if w.links.is_empty() {
             return self.rust_fn_closure_input(file, text, at, &w, (arg, input));
         }

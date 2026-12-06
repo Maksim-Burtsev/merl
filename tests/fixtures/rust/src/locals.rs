@@ -211,3 +211,12 @@ pub fn sums(rels: Vec<&str>) -> usize {
     rels.iter().map(|rels| rels.len()).sum()
     //          ^ d: !jump
 }
+
+pub fn each(rels: Vec<&str>) -> usize {
+    let mut n = 0;
+    for rels in rels.iter() {
+        n += rels.to_uppercase().len();
+        //        ^ d: !jump
+    }
+    n
+}
