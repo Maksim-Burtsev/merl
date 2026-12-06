@@ -54,3 +54,7 @@ wait the call inside NoteStore.
 run mkdir -p bin && printf '#!/bin/sh\n' > bin/pylsp && chmod +x bin/pylsp && printf '[servers]\npython = "bin/pylsp"\nrust = false\n' >> "$HOME/.config/merl/config.toml"
 merl --servers
 wait merl exited: 0
+# tmux writes `merl exited` on a new last row, which scrolls the first printed row off the
+# screen; a row more brings it back from the history
+size 80x25
+wait pylsp  bin/pylsp

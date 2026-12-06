@@ -306,7 +306,7 @@ pub fn listing(folder: &Path, machine: &Machine) -> String {
             Found::Server(s) => {
                 let name = s.program.file_name().unwrap_or_default().to_string_lossy();
                 out.push_str(&row(lang.name, format!("{name}  {}", shown(&s.program))));
-                if s.real != s.program {
+                if shown(&s.real) != shown(&s.program) {
                     out.push_str(&row("", format!("runs {}", shown(&s.real))));
                 }
                 if let Some(python) = &s.python_path {
