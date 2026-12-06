@@ -28,3 +28,26 @@ SELECT 'GREEN'::leaf;
 CREATE TABLE "Ewer" ("Glaze" integer);
 SELECT glaze FROM "Ewer";
 --     ^ d: steep/case.sql:28
+CREATE TABLE brass."Trivet" (x integer);
+CREATE TABLE copper."trivet" (x integer);
+SELECT * FROM brass."trivet", brass."Trivet";
+--                   ^ d: none
+--                                   ^ d: steep/case.sql:31
+ALTER TABLE kiln RENAME TO "Cosy";
+SELECT * FROM "cosy", "Cosy";
+--             ^ d: none
+--                     ^ d: steep/case.sql:36
+CREATE TABLE `Crock` (id integer);
+SELECT * FROM "Crock", "crock";
+--             ^ d: steep/case.sql:40
+--                      ^ d: none
+SELECT * FROM "tisanes", "Tisanes";
+--             ^ d: steep/case.sql:4
+--                        ^ d: none
+CREATE TABLE "Sire" ("ID" integer);
+CREATE TABLE "Foal" ("id" integer) INHERITS ("Sire");
+SELECT "ID" FROM "Foal";
+--      ^ d: steep/case.sql:47
+WITH steeper AS (SELECT 1 AS x) SELECT x FROM "Steeper", "steeper";
+--                                             ^ d: none
+--                                                        ^ d: steep/case.sql:51

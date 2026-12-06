@@ -772,10 +772,11 @@ pub fn sql_same_schema(lead: &str, decl: &str) -> Option<bool> {
 pub fn sql_defines_quoted(decl: &str, word: &str) -> bool {
     let name = format!(r"(?:{SQL_NAME_PART}\.)?({SQL_NAME_PART})");
     let head = format!(r"(?:{}{name})|(?i:\sRENAME\s+TO\s+{name})", sql_create!());
-    let Some(c) = Regex::new(&head).expect("a valid pattern").captures(decl) else {
-        return true;
-    };
-    let spelled = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+    let spelled = Regex::new(&head)
+        .expect("a valid pattern")
+        .captures(decl)
+        .and_then(|c| c.get(1).or_else(|| c.get(2)))
+        .map_or(word, |m| m.as_str());
     let bare = spelled.trim_matches(['"', '`']);
     sql_fold(bare, bare.len() < spelled.len()) == word
 }

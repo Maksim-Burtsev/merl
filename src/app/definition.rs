@@ -947,15 +947,16 @@ impl App {
             .word_here(Some(Kind::Sql))
             .filter(|(_, w)| *w == word)
             .and_then(|(range, _)| self.line_str().get(..range.start));
-        if lead.is_some_and(|l| l.ends_with('"')) {
-            hits.retain(|h| search::sql_defines_quoted(&h.text, word));
-        }
-        if let Some(lead) = lead
+        let quoted = lead.and_then(|l| l.strip_suffix('"'));
+        if let Some(lead) = quoted.or(lead)
             && hits
                 .iter()
                 .any(|h| search::sql_same_schema(lead, &h.text) == Some(true))
         {
             hits.retain(|h| search::sql_same_schema(lead, &h.text) == Some(true));
+        }
+        if quoted.is_some() {
+            hits.retain(|h| search::sql_defines_quoted(&h.text, word));
         }
         if !hits
             .iter()
