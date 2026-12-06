@@ -1,6 +1,8 @@
 mod app;
 mod buffer;
 mod clock;
+#[cfg(not(target_family = "wasm"))]
+mod d_count;
 mod for_agents;
 mod git;
 mod intraline;
@@ -152,7 +154,14 @@ fn main() {
 fn report(cli: &Cli) -> Result<Option<String>> {
     if cli.keys {
         let path = stats::path().context("no home directory")?;
-        return Ok(Some(stats::report(&path, stats::utc_today())?));
+        let mut text = stats::report(&path, stats::utc_today())?;
+        #[cfg(not(target_family = "wasm"))]
+        if theme::config().is_ok_and(|c| c.language_servers)
+            && let Some(path) = d_count::path()
+        {
+            text += &d_count::report(&path)?;
+        }
+        return Ok(Some(text));
     }
     if cli.for_agents {
         return Ok(Some(for_agents::guide()));
@@ -259,6 +268,7 @@ fn run() -> Result<()> {
     let diagrams = mermaid::Diagrams::detect();
     let (review, pushed_folder) = open_review(&cli, &mut root, &mut file)?;
     let git_dirs = git::dirs(&root);
+    let checkout = checkout(git_dirs.as_ref());
     let tree_order = (git_toplevel(&root))
         .zip(git_dirs.clone())
         .filter(|_| tree::orders_on() && review.is_none())
@@ -323,8 +333,17 @@ fn run() -> Result<()> {
     if let Some(line) = app.notes_farewell() {
         println!("{line}");
     }
-    record_presses_and_reviews(&mut app);
+    record_presses_and_reviews(&mut app, checkout);
     result
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn checkout(dirs: Option<&git::GitDirs>) -> &'static str {
+    match dirs {
+        Some(d) if d.worktree_head_dir != d.common_refs_dir => "worktree",
+        Some(_) => "main",
+        None => "-",
+    }
 }
 
 fn print_even_to_a_closed_pipe(text: &str) {
@@ -428,9 +447,15 @@ fn remove_sample_project_and_print_drill(tutor: &Tutor) {
     }
 }
 
-fn record_presses_and_reviews(app: &mut App) {
+#[cfg(not(target_family = "wasm"))]
+fn record_presses_and_reviews(app: &mut App, checkout: &str) {
     if let Some(path) = stats::path()
         && let Err(e) = stats::add(&path, stats::utc_today(), &app.pressed, &app.missed)
+    {
+        eprintln!("merl: {e:#}");
+    }
+    if let Some(path) = d_count::path()
+        && let Err(e) = d_count::add(&path, stats::utc_today(), checkout, &app.counted())
     {
         eprintln!("merl: {e:#}");
     }
