@@ -59,6 +59,7 @@ merl                 # the current directory
 merl FILE:LINE[:COL] # what compilers, linters and grep print, pasted straight in
 merl --review        # the branch you are on, as a diff over the real files
 merl --tutor         # every key, hands on, in about ten minutes
+merl --servers       # the language servers merl finds here, or where it looked
 ```
 
 `merl --help` has the rest.
