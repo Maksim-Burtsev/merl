@@ -51,3 +51,8 @@ SELECT "ID" FROM "Foal";
 WITH steeper AS (SELECT 1 AS x) SELECT x FROM "Steeper", "steeper";
 --                                             ^ d: none
 --                                                        ^ d: steep/case.sql:51
+CREATE TYPE "Gaiwan" AS ENUM ('CLAY');
+CREATE TABLE "Salver" ("gaiwan" integer);
+SELECT "Gaiwan", "gaiwan" FROM "Salver";
+--      ^ d: none
+--                ^ d: steep/case.sql:55

@@ -1237,7 +1237,8 @@ still match in any case, as on master: `tisanes` finds `Tisanes`, `::leaf` the t
 and `glaze` the only column of `"Ewer"`, `"Glaze"`. After them come the review's cases: `brass."trivet"`
 beside a `brass."Trivet"` and a `copper."trivet"` (none, not the other schema's), a `RENAME TO "Cosy"`,
 a table created in backticks, a quoted `"tisanes"` and `"Tisanes"` against `Tisanes`, a quoted
-column found in an `INHERITS` parent, and a quoted reference to an unquoted CTE in both cases.
+column found in an `INHERITS` parent, a quoted reference to an unquoted CTE in both cases, and
+`"Gaiwan"` read in a `"Salver"` whose column is `"gaiwan"`: none, not the type `"Gaiwan"`.
 
 `jvm/src/main/java/tea/` and `jvm/src/main/kotlin/brew/` are the adversarial corners of #961 for
 Java and Kotlin, each in names of its own so the two do not answer for each other. `tea/` has a

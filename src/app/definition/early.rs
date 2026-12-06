@@ -735,11 +735,18 @@ impl App {
             (table, lines)
         };
         let found = table
-            .map(|t| self.sql_column(&a.here, &t, (&a.word, quoted), 4))
+            .as_ref()
+            .map(|t| self.sql_column(&a.here, t, (&a.word, quoted), 4))
             .unwrap_or_default();
         if found.is_empty() && !lines.is_empty() {
             let found = self.lines_here(a, lines, &Reason::Local);
             return Some(self.show_found(a, found));
+        }
+        if found.is_empty()
+            && quoted
+            && table.is_some_and(|t| !self.sql_column(&a.here, &t, (&a.word, false), 4).is_empty())
+        {
+            return Some(self.none_found(format!("no definition for {}", a.word)));
         }
         (!found.is_empty()).then(|| self.show_found(a, found))
     }
