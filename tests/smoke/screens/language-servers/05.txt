@@ -1,0 +1,57 @@
+wait get: via stand-in, 4 declarations
+ 1 from app.config import Settings
+ 2 from app.models import Order, OrderStatus
+ 3 from app.repos import OrderRepo
+ 4 from app.uow import UnitOfWork
+ 5
+ 6
+ 7 class OrderNotFound(Exception):
+ 8     pass
+ 9
+10
+11 class OrderService:
+12     def __init__┌get: via stand-in, 4 declarations (4/4)───────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+13         self.rep│>                                                                                                                                                 │
+14         self.uow│app/repos.py                                                                                                                                      │
+15         self.set│  10  def get(self, order_id: int) -> Order | None:                                                                                               │
+16                 │  40  def get(self, order_id: int) -> Order | None:                                                                                               │
+17     def get(self│app/service.py                                                                                                                                    │
+18         order = │  17  def get(self, order_id: int) -> Order:                                                                                                      │
+19         if order│tests/test_service.py                                                                                                                             │
+20             rais│  15  def get(self, order_id):                                                                                                                    │
+21         return o│                                                                                                                                                  │
+22                 │                                                                                                                                                  │
+23     def mark_pai│                                                                                                                                                  │
+24         order = │                                                                                                                                                  │
+25         order.st│                                                                                                                                                  │
+26         self.rep│                                                                                                                                                  │
+27         return o│                                                                                                                                                  │
+28                 │                                                                                                                                                  │
+29     def cancel(s│                                                                                                                                                  │
+30         order = │                                                                                                                                                  │
+31         if not o│                                                                                                                                                  │
+32             rais│                                                                                                                                                  │
+33         order.st│                                                                                                                                                  │
+34         with sel│                                                                                                                                                  │
+35             self│                                                                                                                                                  │
+36         return o│                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+app/service.py  18:27  [code]  get: via stand-in, 4 declarations                                                                                                                   14:32
+cursor (x,y,shown) 22,12,0

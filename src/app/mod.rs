@@ -69,6 +69,8 @@ mod ruby_value;
 mod rust;
 mod scroll;
 mod search_job;
+#[cfg(not(target_family = "wasm"))]
+pub mod served;
 mod solidity;
 mod starlark;
 mod swift;

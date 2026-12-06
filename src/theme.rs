@@ -681,13 +681,6 @@ fn mix(fg: SynColor, bg: SynColor, percent: u32) -> SynColor {
     clippy::struct_excessive_bools,
     reason = "each bool is a switch of its own in config.toml"
 )]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "language_servers and servers wait for #1659 to start a server"
-    )
-)]
 pub struct Config {
     #[serde(default = "default_theme")]
     pub theme: String,

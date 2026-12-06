@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod tests;
+pub mod tests;
 mod wire;
 mod worker;
 
@@ -102,6 +102,13 @@ impl Server {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "merl closes no file in a server: the memory budget closes the oldest"
+        )
+    )]
     pub fn close(&mut self, path: &Path) {
         self.reap();
         match &self.running {
@@ -117,6 +124,26 @@ impl Server {
         line: usize,
         col: usize,
     ) -> Option<Asked> {
+        self.request("textDocument/definition", path, text, (line, col))
+    }
+
+    pub fn implementation(
+        &mut self,
+        path: &Path,
+        text: String,
+        line: usize,
+        col: usize,
+    ) -> Option<Asked> {
+        self.request("textDocument/implementation", path, text, (line, col))
+    }
+
+    fn request(
+        &mut self,
+        method: &'static str,
+        path: &Path,
+        text: String,
+        (line, col): (usize, usize),
+    ) -> Option<Asked> {
         if self.state() == State::Exited {
             self.run();
         }
@@ -126,6 +153,7 @@ impl Server {
         self.next_id += 1;
         let ask = Ask {
             id,
+            method,
             path: path.to_path_buf(),
             text,
             line,
@@ -278,7 +306,7 @@ fn markers(language_id: &str) -> &'static [&'static str] {
     }
 }
 
-fn language_id(path: &Path) -> &str {
+pub fn language_id(path: &Path) -> &str {
     match path
         .extension()
         .and_then(|e| e.to_str())

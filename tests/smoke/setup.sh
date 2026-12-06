@@ -6,6 +6,7 @@ rm -rf "$dir"
 mkdir -p "$dir/home"
 printf 'export EDITOR=merl\nalias gs="git status"\n' > "$dir/home/.zshrc"
 cp -R "$here/project" "$dir/orders"
+cp "$here/stand-in-langserver" "$dir/"
 cd "$dir/orders"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     GIT_AUTHOR_NAME=dev GIT_AUTHOR_EMAIL=dev@example.com GIT_AUTHOR_DATE=2026-09-01T10:00:00Z \

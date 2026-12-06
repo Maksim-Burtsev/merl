@@ -1,5 +1,5 @@
 mod bench;
-mod stand_in;
+pub mod stand_in;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{Asked, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, root, wire};

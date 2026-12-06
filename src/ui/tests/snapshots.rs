@@ -92,6 +92,34 @@ const STATES: &[State] = &[
         on_call(a);
         press(a, "d");
     }),
+    ("served-list", |a| {
+        let models = std::fs::canonicalize(a.root.join("models.py")).unwrap();
+        let place = |line: usize| {
+            let at = serde_json::json!({ "line": line, "character": 8 });
+            serde_json::json!({ "uri": format!("file://{}", models.display()),
+                "range": { "start": at, "end": at } })
+        };
+        let places = [47, 53, 60].map(place);
+        served(
+            a,
+            &serde_json::json!({ "textDocument/definition": [{ "result": places }] }),
+        );
+        at(a, "cli.py", 24, "render");
+        press(a, "d");
+        let gives_up = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while a.picker.is_none() && std::time::Instant::now() < gives_up {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.tick();
+        }
+    }),
+    ("served-loading", |a| {
+        served(
+            a,
+            &serde_json::json!({ "initialize": [{ "silent": true }] }),
+        );
+        on_call(a);
+        press(a, "d");
+    }),
     ("themes", |a| press(a, "T")),
     ("goto", |a| {
         on_call(a);
@@ -218,6 +246,13 @@ const STATES: &[State] = &[
         crate::tutor::begin(a).unwrap();
     }),
 ];
+
+fn served(a: &mut App, on: &serde_json::Value) {
+    let bin = a.root.with_extension("bin");
+    let (machine, _) = crate::lsp::tests::stand_in::as_pyright(&bin, on);
+    let servers = crate::app::served::Servers::new(a.root.clone(), machine, bin.join("log"));
+    a.background.servers = Some(servers);
+}
 
 fn at(a: &mut App, file: &str, line: usize, word: &str) {
     a.jump_to(&a.root.join(file), line);
@@ -501,6 +536,8 @@ snapshots! {
     snapshot_usages: "usages",
     snapshot_definitions: "definitions",
     snapshot_definition_jump: "definition-jump",
+    snapshot_served_list: "served-list",
+    snapshot_served_loading: "served-loading",
     snapshot_themes: "themes",
     snapshot_goto: "goto",
     snapshot_find: "find",
