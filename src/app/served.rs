@@ -16,6 +16,7 @@ pub struct Servers {
     running: Vec<Running>,
     stopping: Vec<lsp::Server>,
     idle: Vec<(&'static str, PathBuf)>,
+    missing: Vec<(&'static str, PathBuf)>,
     pub(super) synced: Option<(PathBuf, u64)>,
 }
 
@@ -54,6 +55,7 @@ impl Servers {
             running: Vec::new(),
             stopping: Vec::new(),
             idle: Vec::new(),
+            missing: Vec::new(),
             synced: None,
         }
     }
@@ -100,10 +102,12 @@ impl Servers {
             .is_some_and(|r| r.server.state() == State::Loading)
     }
 
-    pub fn tick(&mut self, now: Instant) {
-        while let Some(i) =
-            (self.running.iter()).position(|r| now.saturating_duration_since(r.asked) >= IDLE)
-        {
+    pub fn tick(&mut self, now: Instant, held: Option<&Asking>) {
+        let idle = |r: &Running| {
+            now.saturating_duration_since(r.asked) >= IDLE
+                && held.is_none_or(|a| (a.language, &a.root) != (r.language, &r.root))
+        };
+        while let Some(i) = self.running.iter().position(idle) {
             let r = &self.running[i];
             self.idle.push((r.language, r.root.clone()));
             self.retire(i);
@@ -127,15 +131,22 @@ impl Servers {
             }
             self.idle.retain(|k| *k != key);
         }
+        if self.missing.contains(&key) && !asked {
+            return None;
+        }
         let Found::Server(found) = servers::find(language, &key.1, &self.machine) else {
+            if !self.missing.contains(&key) {
+                self.missing.push(key);
+            }
             return None;
         };
+        self.missing.retain(|k| *k != key);
         if self.running.len() >= AT_ONCE
             && let Some(oldest) = (0..self.running.len()).min_by_key(|&i| self.running[i].asked)
         {
             self.retire(oldest);
         }
-        let name = name_of(&found.program);
+        let name = name_of(&found.name);
         let launch = Launch {
             command: found.program,
             args: found.args,
@@ -183,7 +194,7 @@ impl Asking {
     }
 }
 
-fn name_of(program: &Path) -> String {
-    let name = program.file_name().unwrap_or_default().to_string_lossy();
-    name.strip_suffix("-langserver").unwrap_or(&name).to_owned()
+fn name_of(searched: &str) -> String {
+    let name = searched.rsplit('/').next().unwrap_or(searched);
+    name.strip_suffix("-langserver").unwrap_or(name).to_owned()
 }

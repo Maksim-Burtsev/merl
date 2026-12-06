@@ -251,10 +251,9 @@ fn zed_s_newest_version_is_taken() {
         ra.join("rust-analyzer-0.3.10")
     );
     program(&zed(&dir).join("rust-analyzer/rust-analyzer-2025-01-20"));
-    assert_eq!(
-        server(find(RUST, &dir, &m)).program,
-        ra.join("rust-analyzer-2025-01-20")
-    );
+    let dated = server(find(RUST, &dir, &m));
+    assert_eq!(dated.program, ra.join("rust-analyzer-2025-01-20"));
+    assert_eq!(dated.name, "rust-analyzer");
     let npm = zed(&dir).join("basedpyright/node_modules/.bin/basedpyright-langserver");
     program(&npm);
     assert_eq!(server(find(PYTHON, &dir, &m)).program, npm);

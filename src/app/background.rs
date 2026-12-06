@@ -81,6 +81,16 @@ struct Told {
     warming: Warming,
 }
 
+impl Search {
+    fn still_at(&self, now: &Place) -> bool {
+        let was = &self.place;
+        let saved_since = was.on_disk != now.on_disk;
+        let unsaved_text_was_sent = self.server.is_some();
+        (&was.at, was.edits, was.previewing) == (&now.at, now.edits, now.previewing)
+            && (!saved_since || unsaved_text_was_sent)
+    }
+}
+
 impl Told {
     fn said(message: String) -> Self {
         Self {
@@ -173,6 +183,10 @@ impl App {
         self.background.search.is_some()
     }
 
+    pub fn searching_on_disk(&self) -> bool {
+        (self.background.search.as_ref()).is_some_and(|s| s.server.is_none())
+    }
+
     fn place(&self) -> Place {
         Place {
             at: self.pos(),
@@ -210,7 +224,7 @@ impl App {
         };
         let place = self.place();
         let search = match self.background.search.take() {
-            Some(s) if s.place == place => s,
+            Some(s) if s.still_at(&place) => s,
             stale => {
                 self.background.search = stale;
                 self.drop_search();
@@ -239,12 +253,15 @@ impl App {
         if self.base_place().is_some() {
             return Err("no definition".into());
         }
-        let Some(((_, word), path)) = self.word_here(self.kind()).zip(self.buf.path.clone()) else {
+        let language = self.buf.language().unwrap_or("this file").to_owned();
+        let Some((_, word)) = self.word_here(self.kind()) else {
             return Err("no word".into());
         };
         let word = word.to_owned();
-        let text = String::from_utf8_lossy(&self.buf.to_bytes()).into_owned();
-        let language = self.buf.language().unwrap_or("this file").to_owned();
+        let Some(path) = self.buf.path.clone() else {
+            return Err(format!("no language server for {language}"));
+        };
+        let text = self.served_text();
         let at = (self.line, self.col);
         let servers = (self.background.servers.as_mut()).ok_or_else(String::new)?;
         servers
@@ -269,7 +286,7 @@ impl App {
             if let Some(told) = self.told_of(asking, places) {
                 return Some(told);
             }
-            let text = String::from_utf8_lossy(&self.buf.to_bytes()).into_owned();
+            let text = self.served_text();
             let servers = self.background.servers.as_mut()?;
             let word = std::mem::take(&mut asking.word);
             match servers.ask(&asking.path, text, asking.at, word, true) {
@@ -298,11 +315,16 @@ impl App {
         found.sort_by_key(|p| (files.iter().position(|f| *f == p.path), p.line));
         let word = &asking.word;
         let via = format!("{word}: via {}", asking.name);
-        let items: Vec<PickItem> = found.into_iter().map(|p| self.served_item(p)).collect();
+        let items: Vec<PickItem> = found.iter().map(|p| self.served_item(p)).collect();
         Some(match items.len() {
             0 => Told::said(format!("{word}: no definition")),
             1 => Told {
-                jumped: items,
+                jumped: (items.into_iter())
+                    .map(|item| PickItem {
+                        path: self.root.join(&item.path),
+                        ..item
+                    })
+                    .collect(),
                 ..Told::said(via)
             },
             n => {
@@ -320,7 +342,7 @@ impl App {
         })
     }
 
-    fn served_item(&self, p: crate::lsp::Place) -> PickItem {
+    fn served_item(&self, p: &crate::lsp::Place) -> PickItem {
         let text = if self.buf.path.as_deref() == Some(p.path.as_path()) {
             self.buf.lines.get(p.line).cloned()
         } else {
@@ -336,7 +358,7 @@ impl App {
             line: p.line + 1,
             col: p.col,
             deleted: false,
-            path: p.path,
+            path: shown.to_path_buf(),
         }
     }
 
@@ -357,23 +379,32 @@ impl App {
         SEARCHING.into()
     }
 
+    fn served_text(&self) -> String {
+        let text = String::from_utf8_lossy(&self.buf.to_bytes()).into_owned();
+        match text.strip_prefix('\u{feff}') {
+            Some(without_bom) => without_bom.to_owned(),
+            None => text,
+        }
+    }
+
     fn sync_shown(&mut self) {
-        let Some(servers) = &mut self.background.servers else {
+        let bg = &mut self.background;
+        let Some(servers) = &mut bg.servers else {
             return;
         };
         let now = Instant::now();
-        servers.tick(now);
+        let held = (bg.search.as_ref()).and_then(|s| s.server.as_ref());
+        servers.tick(now, held);
         let Some(path) = self.buf.path.clone().filter(|_| !self.buf.binary()) else {
             return;
         };
         let at = (path, self.buf.disk_hash);
         if servers.synced.as_ref() != Some(&at) {
-            servers.show(
-                &at.0,
-                String::from_utf8_lossy(&self.buf.to_bytes()).into(),
-                now,
-            );
-            servers.synced = Some(at);
+            let text = self.served_text();
+            if let Some(servers) = &mut self.background.servers {
+                servers.show(&at.0, text, now);
+                servers.synced = Some(at);
+            }
         }
     }
 
@@ -501,7 +532,7 @@ impl App {
         let Some(mut search) = self.background.search.take() else {
             return false;
         };
-        if search.place != place {
+        if !search.still_at(&place) {
             self.background.search = Some(search);
             self.drop_search();
             return true;

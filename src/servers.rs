@@ -70,6 +70,7 @@ impl Machine {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
+    pub name: String,
     pub program: PathBuf,
     pub real: PathBuf,
     pub args: Vec<OsString>,
@@ -165,6 +166,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                 None => (None, None),
             };
             return Found::Server(Server {
+                name: name.clone(),
                 real: canonicalize(&program).unwrap_or_else(|_| program.clone()),
                 program,
                 args: args.clone(),

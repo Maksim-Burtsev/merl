@@ -1,6 +1,6 @@
 use super::review_deleted::{on_deleted, orders_review};
 use super::*;
-use crate::app::served::Servers;
+use crate::app::served::{Asking, Servers};
 use crate::lsp::tests::stand_in;
 use crate::servers::Machine;
 use crate::theme::ServerSetting;
@@ -123,11 +123,15 @@ fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
     d_on(&mut a, "a.py", "value = make");
     answered(&mut a);
     assert_eq!(a.message, "make: via pyright, 3 declarations");
-    let rows: Vec<String> = {
+    let (rows, paths): (Vec<String>, Vec<PathBuf>) = {
         let p = a.picker.as_mut().expect("the list");
         p.settle();
-        (p.window(9).0.into_iter()).map(|r| r.item.label).collect()
+        (p.window(9).0.into_iter())
+            .map(|r| (r.item.label, r.item.path))
+            .unzip()
     };
+    let relative = ["b.py", "b.py", "a.py"].map(PathBuf::from);
+    assert_eq!(paths, relative, "the review's marks look rows up by these");
     assert_eq!(
         rows,
         [
@@ -341,8 +345,7 @@ fn no_server_is_left_once_merl_quits_or_panics() {
     }
 }
 
-#[test]
-fn three_servers_run_at_once_and_one_not_asked_for_ten_minutes_stops() {
+fn projects(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
     let files: Vec<(String, &str)> = (1..=4)
         .flat_map(|n| {
             [
@@ -352,23 +355,190 @@ fn three_servers_run_at_once_and_one_not_asked_for_ten_minutes_stops() {
         })
         .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
-    let (dir, mut a) = project_app("served-three", &files);
-    let log = serve(&mut a, &json!({}));
+    let (dir, mut a) = project_app(&format!("served-{tag}"), &files);
+    let log = serve(&mut a, on);
+    (dir, a, log)
+}
+
+fn shown(servers: &mut Servers, dir: &Path, n: usize, now: Instant) {
+    servers.show(&dir.join(format!("p{n}/m.py")), "x = 1\n".into(), now);
+}
+
+fn asked_in(servers: &mut Servers, dir: &Path, n: usize) -> Asking {
+    let path = dir.join(format!("p{n}/m.py"));
+    let Ok(asking) = servers.ask(&path, "x = 1\n".into(), (0, 0), "x".into(), false) else {
+        panic!("no server for p{n}");
+    };
+    asking
+}
+
+#[test]
+fn a_fourth_server_stops_the_one_asked_longest_ago() {
+    let (dir, mut a, log) = projects("fourth", &json!({}));
     let servers = a.background.servers.as_mut().unwrap();
     let now = Instant::now();
-    for n in 1..=4 {
-        servers.show(&dir.join(format!("p{n}/m.py")), "x = 1\n".into(), now);
+    for n in 1..=3 {
+        shown(servers, &dir, n, now);
         until(|| pids(&log).len() == n);
     }
+    drop(asked_in(servers, &dir, 1));
+    shown(servers, &dir, 4, now);
+    until(|| pids(&log).len() == 4);
     let p = pids(&log);
-    until(|| !alive(p[0]));
-    assert!(p[1..].iter().all(|&pid| alive(pid)), "{p:?}");
-    servers.tick(now + Duration::from_secs(601));
-    until(|| p[1..].iter().all(|&pid| !alive(pid)));
-    servers.show(&dir.join("p2/m.py"), "x = 1\n".into(), now);
-    assert_eq!(
-        pids(&log).len(),
-        4,
-        "an idle server waits for d, not for a file shown"
+    until(|| !alive(p[1]));
+    assert!([p[0], p[2], p[3]].iter().all(|&pid| alive(pid)), "{p:?}");
+}
+
+#[test]
+fn a_server_not_asked_for_ten_minutes_stops_and_waits_for_d_not_for_a_file() {
+    let (dir, mut a, log) = projects("idle", &json!({}));
+    let servers = a.background.servers.as_mut().unwrap();
+    let now = Instant::now();
+    shown(servers, &dir, 1, now);
+    until(|| pids(&log).len() == 1);
+    servers.tick(now + Duration::from_secs(599), None);
+    assert!(alive(pids(&log)[0]), "stopped before ten minutes");
+    servers.tick(now + Duration::from_secs(601), None);
+    until(|| !alive(pids(&log)[0]));
+    shown(servers, &dir, 1, now);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(pids(&log).len(), 1, "a file shown started it again");
+    drop(asked_in(servers, &dir, 1));
+    until(|| pids(&log).len() == 2);
+}
+
+#[test]
+fn a_server_a_press_is_held_on_is_in_use_however_long_ago_it_was_asked() {
+    let (dir, mut a, log) = projects("held", &json!({ "initialize": [{ "silent": true }] }));
+    let servers = a.background.servers.as_mut().unwrap();
+    let now = Instant::now();
+    let held = asked_in(servers, &dir, 1);
+    until(|| pids(&log).len() == 1);
+    servers.tick(now + Duration::from_secs(601), Some(&held));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(alive(pids(&log)[0]), "stopped under a held press");
+}
+
+#[test]
+fn quitting_with_three_servers_waits_one_grace_not_three() {
+    let (dir, mut a, log) = projects("grace", &json!({ "shutdown": [{ "silent": true }] }));
+    let servers = a.background.servers.as_mut().unwrap();
+    let now = Instant::now();
+    for n in 1..=3 {
+        shown(servers, &dir, n, now);
+        until(|| methods(&log).iter().filter(|m| *m == "initialized").count() == n);
+    }
+    let quit = Instant::now();
+    drop(a);
+    assert!(
+        quit.elapsed() < Duration::from_millis(1200),
+        "{:?}",
+        quit.elapsed()
     );
+    assert!(pids(&log).iter().all(|&pid| !alive(pid)));
+}
+
+#[test]
+fn a_missing_server_is_looked_for_again_on_d_not_on_every_file_shown() {
+    let (dir, a, _) = served("missing-later", &json!({}));
+    let bin = dir.with_extension("later");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("pyright-langserver");
+    let command = format!(
+        "{} --exact {} --nocapture",
+        program.display(),
+        stand_in::TEST
+    );
+    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    machine.config = HashMap::from([("python".to_owned(), ServerSetting::Command(command))]);
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let now = Instant::now();
+    servers.show(&dir.join("a.py"), "x\n".into(), now);
+    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
+    servers.show(&dir.join("b.py"), "x\n".into(), now);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(pids(&log).len(), 0, "looked again for a file shown");
+    let asked = servers.ask(&dir.join("a.py"), "x\n".into(), (0, 0), "x".into(), false);
+    assert!(asked.is_ok(), "d did not look again");
+    until(|| pids(&log).len() == 1);
+    drop(a);
+}
+
+#[test]
+fn the_first_line_of_a_file_with_a_bom_is_asked_at_the_cursor() {
+    let (dir, mut a, log) = served("bom", &definition(&Value::Null));
+    std::fs::write(dir.join("c.py"), "\u{feff}value = make()\n").unwrap();
+    a.jump_to(&dir.join("c.py"), 1);
+    a.col = a.line_str().find("make").unwrap();
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    answered(&mut a);
+    let asked = got(&log)
+        .into_iter()
+        .find(|m| m["method"] == "textDocument/definition");
+    assert_eq!(
+        asked.unwrap()["params"]["position"],
+        json!({ "line": 0, "character": 8 })
+    );
+}
+
+#[test]
+fn several_implementations_open_the_list_named_so() {
+    let (dir, mut a, _) = served("implementations", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on = json!({
+        "textDocument/definition": [{ "result": [at_(&b, 0, 4)] }],
+        "textDocument/implementation": [{ "result": [at_(&b, 4, 4), at_(&b, 1, 4)] }],
+    });
+    serve(&mut a, &on);
+    d_on(&mut a, "b.py", "^def make");
+    answered(&mut a);
+    assert_eq!(a.message, "make: via pyright, 2 implementations");
+}
+
+#[test]
+fn a_move_drops_a_press_held_while_the_server_loads() {
+    let (dir, mut a, log) = served("move", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on = json!({
+        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 800 }],
+        "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
+    });
+    serve(&mut a, &on);
+    d_on(&mut a, "a.py", "value = make");
+    assert!(a.searching());
+    press(&mut a, KeyCode::Down, KeyModifiers::NONE);
+    a.tick();
+    assert!(!a.searching());
+    until(|| methods(&log).contains(&"initialized".to_owned()));
+    for _ in 0..40 {
+        a.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(at(&a), (dir.join("a.py"), 3));
+    assert!(!a.message.starts_with("searching"), "{}", a.message);
+}
+
+#[test]
+fn edits_made_before_a_press_held_on_a_server_are_still_autosaved() {
+    let (dir, mut a, _) = served("autosave", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on = json!({
+        "initialize": [{ "result": { "capabilities": {} }, "after_ms": 1000 }],
+        "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
+    });
+    serve(&mut a, &on);
+    let file = dir.join("a.py");
+    a.jump_to(&file, 3);
+    a.buf.lines[3] = "print(value)  # not saved yet".into();
+    (a.dirty, a.last_edit) = (true, Some(Instant::now()));
+    a.autosave = Duration::ZERO;
+    a.col = a.line_str().find("make").unwrap();
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert!(a.searching());
+    tick_until(&mut a, |_| {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("not saved yet"))
+    });
+    assert!(a.searching(), "the save dropped the press");
+    answered(&mut a);
+    assert_eq!(at(&a), (dir.join("b.py"), 4));
 }
