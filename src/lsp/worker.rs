@@ -33,6 +33,7 @@ pub enum Event {
 pub struct Ask {
     pub id: u64,
     pub method: &'static str,
+    pub provider: &'static str,
     pub path: PathBuf,
     pub text: String,
     pub line: usize,
@@ -148,6 +149,7 @@ impl Paths {
 struct Request {
     id: u64,
     method: &'static str,
+    provider: &'static str,
     uri: String,
     line: usize,
     before: String,
@@ -412,7 +414,7 @@ impl Worker {
             return;
         }
         for request in std::mem::take(&mut self.held) {
-            if !self.serves(request.method) {
+            if !self.serves(request.provider) {
                 drop(request.reply.send(Ok(Vec::new())));
                 continue;
             }
@@ -430,12 +432,7 @@ impl Worker {
         }
     }
 
-    fn serves(&self, method: &str) -> bool {
-        let provider = match method {
-            "textDocument/definition" => "definitionProvider",
-            "textDocument/implementation" => "implementationProvider",
-            _ => return true,
-        };
+    fn serves(&self, provider: &str) -> bool {
         !matches!(
             self.capabilities.get(provider),
             None | Some(Value::Null | Value::Bool(false))
@@ -499,6 +496,7 @@ impl Worker {
         self.held.push(Request {
             id: ask.id,
             method: ask.method,
+            provider: ask.provider,
             uri: doc.uri.clone(),
             line: ask.line,
             before: wire::before(wire::nth_line(&doc.text, ask.line), ask.col).to_owned(),

@@ -127,7 +127,8 @@ impl Server {
         line: usize,
         col: usize,
     ) -> Option<Asked> {
-        self.request("textDocument/definition", path, text, (line, col))
+        let method = ("textDocument/definition", "definitionProvider");
+        self.request(method, path, text, (line, col))
     }
 
     pub fn implementation(
@@ -137,12 +138,13 @@ impl Server {
         line: usize,
         col: usize,
     ) -> Option<Asked> {
-        self.request("textDocument/implementation", path, text, (line, col))
+        let method = ("textDocument/implementation", "implementationProvider");
+        self.request(method, path, text, (line, col))
     }
 
     fn request(
         &mut self,
-        method: &'static str,
+        (method, provider): (&'static str, &'static str),
         path: &Path,
         text: String,
         (line, col): (usize, usize),
@@ -157,6 +159,7 @@ impl Server {
         let ask = Ask {
             id,
             method,
+            provider,
             path: path.to_path_buf(),
             text,
             line,
