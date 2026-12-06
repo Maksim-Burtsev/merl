@@ -943,8 +943,14 @@ impl App {
     }
 
     fn sql_hits(&self, here: &Path, word: &str, hits: &mut Vec<Hit>) {
-        if let Some((range, _)) = self.word_here(Some(Kind::Sql)).filter(|(_, w)| *w == word)
-            && let Some(lead) = self.line_str().get(..range.start)
+        let lead = self
+            .word_here(Some(Kind::Sql))
+            .filter(|(_, w)| *w == word)
+            .and_then(|(range, _)| self.line_str().get(..range.start));
+        if lead.is_some_and(|l| l.ends_with('"')) {
+            hits.retain(|h| search::sql_defines_quoted(&h.text, word));
+        }
+        if let Some(lead) = lead
             && hits
                 .iter()
                 .any(|h| search::sql_same_schema(lead, &h.text) == Some(true))
