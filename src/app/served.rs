@@ -119,7 +119,10 @@ impl Servers {
     fn serving(&mut self, path: &Path, now: Instant, asked: bool) -> Option<usize> {
         let id = lsp::language_id(path);
         let language = servers::LANGUAGES.iter().find(|l| l.key == id)?;
-        let root = lsp::root(path, &self.top);
+        let running = (self.running.iter()).map(|r| (r.language, &r.root));
+        let idle = self.idle.iter().map(|(l, root)| (*l, root));
+        let known = running.chain(idle).filter(|(l, _)| *l == language.key);
+        let root = lsp::root(path, &self.top, known.map(|(_, root)| root));
         let same = |r: &Running| r.language == language.key && r.root == root;
         if let Some(i) = self.running.iter().position(same) {
             return Some(i);

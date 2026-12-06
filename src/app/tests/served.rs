@@ -438,6 +438,65 @@ fn quitting_with_three_servers_waits_one_grace_not_three() {
     assert!(pids(&log).iter().all(|&pid| !alive(pid)));
 }
 
+fn opened(log: &Path) -> Vec<String> {
+    (got(log).into_iter())
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .map(|m| {
+            m["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server() {
+    let (dir, a) = project_app(
+        "served-workspace",
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            ("crates/a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("crates/a/src/lib.rs", "pub fn a() {}\n"),
+            ("crates/b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            ("crates/b/src/lib.rs", "pub fn b() {}\n"),
+        ],
+    );
+    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    let python = machine.config.remove("python").unwrap();
+    machine.config.insert("rust".to_owned(), python);
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let now = Instant::now();
+    for member in ["a", "b"] {
+        let file = dir.join(format!("crates/{member}/src/lib.rs"));
+        servers.show(&file, "pub fn x() {}\n".into(), now);
+    }
+    until(|| opened(&log).len() == 2);
+    assert_eq!(pids(&log).len(), 1, "{:?}", opened(&log));
+    drop(a);
+}
+
+#[test]
+fn a_nested_project_s_file_goes_to_the_server_running_above_it() {
+    let (dir, a) = project_app(
+        "served-nested",
+        &[
+            ("pyproject.toml", ""),
+            ("m.py", "x = 1\n"),
+            ("tools/pyproject.toml", ""),
+            ("tools/n.py", "y = 2\n"),
+        ],
+    );
+    let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let now = Instant::now();
+    servers.show(&dir.join("m.py"), "x = 1\n".into(), now);
+    servers.show(&dir.join("tools/n.py"), "y = 2\n".into(), now);
+    until(|| opened(&log).len() == 2);
+    assert_eq!(pids(&log).len(), 1, "{:?}", opened(&log));
+    drop(a);
+}
+
 #[test]
 fn a_missing_server_is_looked_for_again_on_d_not_on_every_file_shown() {
     let (dir, a, _) = served("missing-later", &json!({}));
