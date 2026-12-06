@@ -201,3 +201,13 @@ pub fn either(v: u32, o: Option<u32>) -> u32 {
     //                   ^ d: src/locals.rs:197; want src/locals.rs:200 (#1557)
     //                                  ^ d: src/locals.rs:197
 }
+
+pub fn lens(rel: Option<&str>) -> Option<usize> {
+    rel.map(|rel| rel.len())
+    //  ^ d: !jump
+}
+
+pub fn sums(rels: Vec<&str>) -> usize {
+    rels.iter().map(|rels| rels.len()).sum()
+    //          ^ d: !jump
+}
