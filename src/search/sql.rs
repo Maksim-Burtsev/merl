@@ -769,6 +769,26 @@ pub fn sql_same_schema(lead: &str, decl: &str) -> Option<bool> {
     )
 }
 
+pub fn sql_defines_quoted(decl: &str, word: &str) -> bool {
+    let name = format!(r"(?:{SQL_NAME_PART}\.)?({SQL_NAME_PART})");
+    let head = format!(r"(?:{}{name})|(?i:\sRENAME\s+TO\s+{name})", sql_create!());
+    let spelled = Regex::new(&head)
+        .expect("a valid pattern")
+        .captures(decl)
+        .and_then(|c| c.get(1).or_else(|| c.get(2)))
+        .map_or(word, |m| m.as_str());
+    let bare = spelled.trim_matches(['"', '`']);
+    sql_fold(bare, bare.len() < spelled.len()) == word
+}
+
+fn sql_fold(name: &str, quoted: bool) -> String {
+    if quoted {
+        name.to_owned()
+    } else {
+        name.to_ascii_lowercase()
+    }
+}
+
 pub fn sql_renames(line: &str) -> bool {
     Regex::new(r"(?i)^\s*ALTER\s.*\sRENAME\s+TO\s")
         .expect("a valid pattern")
@@ -1433,14 +1453,7 @@ pub fn sql_table_column(text: &str, create: usize, column: &str, quoted: bool) -
     };
     let item = Regex::new(&item).expect("an escaped name keeps it valid");
     let from_word = Regex::new(r"(?i)^FROM\b").expect("a valid pattern");
-    let fold = |n: &str, q: bool| {
-        if q {
-            n.to_owned()
-        } else {
-            n.to_ascii_lowercase()
-        }
-    };
-    let wanted = fold(column, quoted);
+    let wanted = sql_fold(column, quoted);
     let b = code.as_bytes();
     let mut found = Vec::new();
     for (i, &c) in b.iter().enumerate().skip(open) {
@@ -1461,7 +1474,7 @@ pub fn sql_table_column(text: &str, create: usize, column: &str, quoted: bool) -
                     let spelled = m.as_str();
                     let unquoted = spelled.trim_matches('"');
                     found.push((
-                        fold(unquoted, unquoted.len() < spelled.len()) == wanted,
+                        sql_fold(unquoted, unquoted.len() < spelled.len()) == wanted,
                         line1,
                     ));
                 }
@@ -1479,6 +1492,6 @@ pub fn sql_table_column(text: &str, create: usize, column: &str, quoted: bool) -
     found
         .iter()
         .find(|f| f.0)
-        .or_else(|| found.first())
+        .or_else(|| found.first().filter(|_| !quoted))
         .map(|f| f.1)
 }
