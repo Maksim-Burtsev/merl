@@ -154,13 +154,14 @@ fn main() {
 fn report(cli: &Cli) -> Result<Option<String>> {
     if cli.keys {
         let path = stats::path().context("no home directory")?;
-        let mut text = stats::report(&path, stats::utc_today())?;
+        let text = stats::report(&path, stats::utc_today())?;
         #[cfg(not(target_family = "wasm"))]
-        if theme::config().is_ok_and(|c| c.language_servers)
-            && let Some(path) = d_count::path()
-        {
-            text += &d_count::report(&path)?;
-        }
+        let text = match d_count::path() {
+            Some(d) if theme::config().is_ok_and(|c| c.language_servers) => {
+                text + &d_count::report(&d)?
+            }
+            _ => text,
+        };
         return Ok(Some(text));
     }
     if cli.for_agents {
