@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use worker::{Ask, Docs, Ended, Event, FIRST_REQUEST, Paths};
@@ -43,6 +43,13 @@ pub struct Place {
     pub path: PathBuf,
     pub line: usize,
     pub col: usize,
+    pub end: (usize, usize),
+}
+
+impl Place {
+    pub fn covers(&self, at: (usize, usize)) -> bool {
+        self.line == at.0 && self.col <= at.1 && at <= self.end
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,20 +104,30 @@ impl Server {
     }
 
     pub fn open(&mut self, path: &Path, text: String) {
-        self.reap();
-        match &self.running {
-            Some((events, _)) => drop(events.send(Event::Open(path.to_path_buf(), text))),
-            None if worker::get(&self.state) == State::Down => {}
-            None => drop(self.parked.show(self.paths.doc(path.to_path_buf(), text))),
+        if let Err(Event::Open(path, text)) = self.tell(Event::Open(path.to_path_buf(), text))
+            && worker::get(&self.state) != State::Down
+        {
+            drop(self.parked.show(self.paths.doc(path, text)));
         }
     }
 
     pub fn close(&mut self, path: &Path) {
-        self.reap();
-        match &self.running {
-            Some((events, _)) => drop(events.send(Event::Close(path.to_path_buf()))),
-            None => drop(self.parked.close(path)),
+        if self.tell(Event::Close(path.to_path_buf())).is_err() {
+            drop(self.parked.close(path));
         }
+    }
+
+    fn tell(&mut self, event: Event) -> Result<(), Event> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((events, _)) = &self.running
+            && *state != State::Exited
+        {
+            drop(events.send(event));
+            return Ok(());
+        }
+        drop(state);
+        self.reap();
+        Err(event)
     }
 
     pub fn definition(

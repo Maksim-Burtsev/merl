@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 pub const TABLE: &str = "MERL_LSP_STAND_IN";
 pub const TEST: &str = "lsp::tests::stand_in::serve";
+pub const FIRST_ASK: u64 = crate::lsp::FIRST_REQUEST;
 
 pub fn capabilities() -> Value {
     let pyright_s = json!({ "workDoneProgress": true });
@@ -32,6 +33,7 @@ pub struct Act {
     silent: bool,
     exit: Option<i32>,
     stderr: String,
+    stderr_open_s: u64,
 }
 
 impl Table {
@@ -129,6 +131,13 @@ fn serve() {
         }
         out.flush().unwrap();
         if let Some(code) = act.exit {
+            if act.stderr_open_s > 0 {
+                let held = format!("sleep {} </dev/null >/dev/null &", act.stderr_open_s);
+                std::process::Command::new("sh")
+                    .args(["-c", &held])
+                    .status()
+                    .unwrap();
+            }
             std::process::exit(code);
         }
     }

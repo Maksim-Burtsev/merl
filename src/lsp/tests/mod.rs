@@ -185,6 +185,7 @@ fn a_position_crosses_multi_byte_text_in_utf_16_when_the_server_offers_nothing_e
         path: file.clone(),
         line: 0,
         col: "let é𝄞".len(),
+        end: (0, "let é𝄞".len()),
     };
     assert_eq!(answer(&asked), vec![place]);
     let asked = s.first("textDocument/definition")["params"]["position"].clone();
@@ -210,6 +211,7 @@ fn a_position_is_counted_in_bytes_when_the_server_takes_utf_8() {
         path: file.clone(),
         line: 0,
         col: "let é𝄞".len(),
+        end: (0, "let é𝄞".len()),
     };
     assert_eq!(answer(&asked), vec![place]);
     let initialize = &s.first("initialize")["params"];
@@ -252,6 +254,7 @@ fn a_utf_8_column_in_an_unopened_file_that_is_not_utf_8_keeps_its_line() {
         path: file,
         line: 1,
         col: 4,
+        end: (1, 4),
     };
     assert_eq!(answer(&asked), vec![place]);
 }
@@ -269,6 +272,7 @@ fn crlf_text_is_sent_as_it_is_and_its_columns_ignore_the_carriage_return() {
         path: file.clone(),
         line: 1,
         col: "bé ".len(),
+        end: (1, "bé ".len()),
     };
     assert_eq!(answer(&asked), vec![place]);
     assert_eq!(
@@ -292,6 +296,7 @@ fn a_file_with_no_final_newline_is_sent_without_one() {
         path: file.clone(),
         line: 0,
         col: 3,
+        end: (0, 3),
     };
     assert_eq!(answer(&asked), vec![place]);
     let open = &s.first("textDocument/didOpen")["params"]["textDocument"];
@@ -319,6 +324,7 @@ fn a_symlinked_root_is_sent_as_its_real_path_and_answered_as_the_caller_s() {
         path: file,
         line: 0,
         col: 0,
+        end: (0, 0),
     };
     assert_eq!(answer(&asked), vec![place]);
     let real_file = wire::uri(&std::fs::canonicalize(&real).unwrap().join("a.rs"));
@@ -346,6 +352,7 @@ fn a_reply_that_comes_after_its_cancel_reaches_nobody() {
         path: file,
         line: 2,
         col: 0,
+        end: (2, 0),
     };
     assert_eq!(answer(&second), vec![place]);
     let asked = s.first("textDocument/definition")["id"].clone();
@@ -401,6 +408,87 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
             "textDocument/definition"
         ]
     );
+}
+
+#[test]
+fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens() {
+    let s = Scratch::new("dying");
+    let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|n| s.root().join(n));
+    let mut server = s.start(&json!({
+        "textDocument/implementation": [{ "exit": 3, "silent": true, "stderr_open_s": 3 }],
+    }));
+    server.open(&a, "fn a() {}\n".into());
+    server.open(&c, "fn c() {}\n".into());
+    let first = server
+        .implementation(&c, "fn c() {}\n".into(), 0, 3)
+        .unwrap();
+    s.until(|got| (got.iter()).any(|m| m["method"] == "textDocument/implementation"));
+    let pid = s.pids()[0];
+    let by = Instant::now() + LONG;
+    while alive(pid) {
+        assert!(Instant::now() < by, "the stand-in never exited");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let missed = "the worker ended before the test had acted: the test is too slow, not merl";
+    server.close(&a);
+    server.open(&b, "fn b() {}\n".into());
+    assert_ne!(server.state(), State::Exited, "{missed}");
+    let lost = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
+    server.open(&c, "fn c2() {}\n".into());
+    assert_ne!(server.state(), State::Exited, "{missed}");
+    for asked in [first, lost] {
+        let gone = asked.answer.recv_timeout(LONG);
+        assert_eq!(gone, Err(RecvTimeoutError::Disconnected));
+    }
+    wait_for(&mut server, State::Exited);
+    let again = server.definition(&b, "fn b() {}\n".into(), 0, 3).unwrap();
+    assert_eq!(answer(&again), Vec::new());
+    assert_eq!(
+        reopened_by_the_second(&s),
+        [("b.rs", "fn b() {}\n"), ("c.rs", "fn c2() {}\n")].map(|(n, t)| (n.into(), t.into()))
+    );
+}
+
+#[test]
+fn a_file_left_or_opened_after_its_server_ended_and_before_its_reap_is_reopened() {
+    let s = Scratch::new("ended");
+    let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|n| s.root().join(n));
+    let mut server = s.start(&json!({
+        "textDocument/implementation": [{ "exit": 3, "silent": true }],
+    }));
+    server.open(&a, "fn a() {}\n".into());
+    server.open(&c, "fn c() {}\n".into());
+    let first = server
+        .implementation(&c, "fn c() {}\n".into(), 0, 3)
+        .unwrap();
+    let gone = first.answer.recv_timeout(LONG);
+    assert_eq!(gone, Err(RecvTimeoutError::Disconnected));
+    server.close(&a);
+    server.open(&b, "fn b() {}\n".into());
+    let again = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
+    assert_eq!(answer(&again), Vec::new());
+    assert_eq!(
+        reopened_by_the_second(&s),
+        [("b.rs", "fn b() {}\n"), ("c.rs", "fn c() {}\n")].map(|(n, t)| (n.into(), t.into()))
+    );
+}
+
+fn reopened_by_the_second(s: &Scratch) -> Vec<(String, String)> {
+    let pids = s.pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    let mut reopened: Vec<(String, String)> = s
+        .got()
+        .iter()
+        .skip_while(|m| m["pid"].as_u64() != Some(u64::from(pids[1])))
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .filter_map(|m| {
+            let doc = &m["params"]["textDocument"];
+            let name = doc["uri"].as_str()?.rsplit('/').next()?;
+            Some((name.to_owned(), doc["text"].as_str()?.to_owned()))
+        })
+        .collect();
+    reopened.sort();
+    reopened
 }
 
 #[test]
@@ -715,6 +803,7 @@ fn content_modified_is_asked_once_more_and_the_second_answer_lands() {
         path: file,
         line: 1,
         col: 0,
+        end: (1, 0),
     };
     assert_eq!(answer(&asked), vec![place]);
     assert_eq!(definitions_sent(&s), 2);
@@ -865,6 +954,7 @@ fn an_answer_in_an_open_file_outside_the_root_keeps_the_caller_s_path_and_text()
         path: lib,
         line: 0,
         col: 13,
+        end: (0, 13),
     };
     assert_eq!(answer(&asked), vec![place]);
 }

@@ -1380,25 +1380,27 @@ impl App {
         self.notes.seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     }
 
-    pub fn notes_farewell(&mut self) -> Option<String> {
+    pub fn notes_file(&mut self) -> Option<PathBuf> {
         if !self.notes.on {
             return None;
         }
-        let (path, _) = self.notes_store()?;
-        let n = std::fs::read_to_string(&path)
-            .map(|t| parse(&t).len())
-            .ok()?;
-        let root = self
-            .root
-            .canonicalize()
-            .unwrap_or_else(|_| self.root.clone());
-        let shown = (path.strip_prefix(&self.root))
-            .or_else(|_| path.strip_prefix(&root))
-            .map_or_else(|_| path.clone(), Path::to_path_buf);
-        Some(format!(
-            "merl: {n} note{} for your agent in {}",
-            super::plural(n),
-            shown.display()
-        ))
+        Some(self.notes_store()?.0)
     }
+}
+
+pub fn farewell(file: &Path, started_in: &Path) -> Option<String> {
+    let n = std::fs::read_to_string(file)
+        .map(|t| parse(&t).len())
+        .ok()?;
+    let real = started_in
+        .canonicalize()
+        .unwrap_or_else(|_| started_in.to_path_buf());
+    let shown = (file.strip_prefix(started_in))
+        .or_else(|_| file.strip_prefix(&real))
+        .unwrap_or(file);
+    Some(format!(
+        "merl: {n} note{} for your agent in {}",
+        super::plural(n),
+        shown.display()
+    ))
 }
