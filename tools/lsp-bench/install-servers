@@ -10,9 +10,9 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7 ;;
   *) echo "install-servers: no rust-analyzer is pinned for $(uname -sm)" >&2; exit 1 ;;
 esac
-mkdir -p "$D/ra" "$D/path"
-cp "$HERE/servers/package.json" "$HERE/servers/package-lock.json" "$D/"
-npm ci --prefix "$D" --ignore-scripts --no-audit --no-fund
+mkdir -p "$D/ra" "$D/path" "$D/npm"
+cp "$HERE/servers/package.json" "$HERE/servers/package-lock.json" "$D/npm/"
+npm ci --prefix "$D/npm" --ignore-scripts --no-audit --no-fund
 curl -fsSL "https://github.com/rust-lang/rust-analyzer/releases/download/$RUST_ANALYZER/rust-analyzer-$target.gz" \
   -o "$D/ra/rust-analyzer.new.gz"
 echo "$sum  $D/ra/rust-analyzer.new.gz" | shasum -a 256 -c -
@@ -20,14 +20,14 @@ gunzip -f "$D/ra/rust-analyzer.new.gz"
 chmod +x "$D/ra/rust-analyzer.new"
 mv -f "$D/ra/rust-analyzer.new" "$D/ra/rust-analyzer"
 ln -sfn ../ra/rust-analyzer "$D/path/rust-analyzer"
-ln -sfn ../node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
-ln -sfn ../node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
-ln -sfn ../node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
-ln -sfn ../node_modules/.bin/bash-language-server "$D/path/bash-language-server"
+ln -sfn ../npm/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
+ln -sfn ../npm/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
+ln -sfn ../npm/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
+ln -sfn ../npm/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
 for server in rust-analyzer typescript-language-server bash-language-server; do
   echo "$server: $("$D/path/$server" --version)"
 done
 for server in pyright basedpyright; do
   test -x "$D/path/$server-langserver"
-  echo "$server-langserver $(node -p "require('$D/node_modules/$server/package.json').version")"
+  echo "$server-langserver $(node -p "require('$D/npm/node_modules/$server/package.json').version")"
 done
