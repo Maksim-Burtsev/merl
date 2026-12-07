@@ -39,16 +39,18 @@ impl App {
         if self.recorded.is_none() || self.kind() == Some(Kind::Markdown) {
             return false;
         }
-        (self.message, self.message_path) = (self.recorded_answer(), None);
+        if let Some(said) = self.recorded_answer() {
+            (self.message, self.message_path) = (said, None);
+        }
         true
     }
 
-    fn recorded_answer(&mut self) -> String {
+    fn recorded_answer(&mut self) -> Option<String> {
         if self.base_place().is_some() {
-            return "no definition".into();
+            return Some("no definition".into());
         }
         let Some((range, word)) = self.word_here(self.kind()) else {
-            return "no word".into();
+            return Some("no word".into());
         };
         let (col, word) = (range.start, word.to_owned());
         let here = self.rel_path();
@@ -60,12 +62,13 @@ impl App {
             })
             .cloned();
         let Some(row) = row.filter(|r| !r.to.is_empty()) else {
-            return format!("{word}: no definition");
+            return Some(format!("{word}: no definition"));
         };
         let via = format!("{word}: via {}", row.via);
         if let [to] = row.to.as_slice() {
-            self.jump_to_col(&self.root.join(&to.path), to.line, to.col);
-            return via;
+            let path = self.root.join(&to.path);
+            self.jump_to_col(&path, to.line, to.col);
+            return (self.buf.path.as_deref() == Some(path.as_path())).then_some(via);
         }
         let what = if row.implementations {
             "implementations"
@@ -78,7 +81,7 @@ impl App {
         if let Some(p) = &mut self.picker {
             p.title.clone_from(&status);
         }
-        status
+        Some(status)
     }
 
     fn still_reads(&self, spot: &Spot) -> bool {
