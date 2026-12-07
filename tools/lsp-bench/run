@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import datetime
 import json
 import os
 import random
@@ -11,7 +12,13 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
+from contextlib import redirect_stdout
+from io import StringIO
 from urllib.parse import quote, unquote
+
+sys.dont_write_bytecode = True
+import pressed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYWORDS = {
@@ -27,7 +34,7 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact"}
-MERL_PRESSED = "merl pressed (`d`): not played, #1659 wires `d` to the client"
+ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
 def table(name):
@@ -35,12 +42,32 @@ def table(name):
     return [dict(zip(rows[0], r)) for r in rows[1:] if r and r[0]]
 
 
+def week(day=None):
+    year, number, _ = (day or datetime.date.today()).isocalendar()
+    return f"{year}-W{number:02}"
+
+
+def fresh(pool, seed, langs):
+    drawn = []
+    for lang in langs:
+        rng = random.Random(f"{seed} {lang}")
+        urls = sorted(r["url"] for r in pool if r["lang"] == lang)
+        for i, url in enumerate(rng.sample(urls, min(2, len(urls))), 1):
+            drawn.append({"name": f"{lang}-{i}", "lang": lang, "url": url, "commit": None,
+                          "seed": rng.randrange(1 << 32), "cursors": rng.randint(150, 300)})
+    return drawn
+
+
 def ensure(cache, p):
     d = os.path.join(cache, p["name"])
-    if not os.path.isdir(d):
-        subprocess.run(["git", "clone", "-q", "--filter=blob:none", p["url"], d], check=True)
-    if subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() \
-            != p["commit"]:
+    origin = subprocess.run(["git", "-C", d, "remote", "get-url", "origin"], capture_output=True,
+                            text=True).stdout.strip() if os.path.isdir(os.path.join(d, ".git")) else None
+    if origin != p["url"]:
+        shutil.rmtree(d, ignore_errors=True)
+        depth = ["--filter=blob:none"] if p["commit"] else ["--depth", "1"]
+        subprocess.run(["git", "clone", "-q", *depth, p["url"], d], check=True)
+    if p["commit"] and subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True,
+                                      text=True).stdout.strip() != p["commit"]:
         subprocess.run(["git", "-C", d, "fetch", "-q", "--depth", "1", "origin", p["commit"]], check=True)
         subprocess.run(["git", "-C", d, "checkout", "-q", "--detach", p["commit"]], check=True)
     return os.path.realpath(d)
@@ -74,32 +101,41 @@ def draw(root, lang, ext, seed, n):
     return cursors
 
 
-def server_env():
-    keep = ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "LANG", "TMPDIR")
-    return [[k, os.environ[k]] for k in keep if k in os.environ]
+def server_env(home):
+    real = os.path.expanduser("~")
+    env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
+    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go")):
+        env[key] = os.environ.get(key, os.path.join(real, folder))
+    return [[k, v] for k, v in {**env, "HOME": home}.items()]
 
 
-def job_for(spec, servers, top, cursors, out, log):
+def servers_path(environ):
+    return environ.get("MERL_LSP_SERVERS") or os.path.join(
+        environ.get("MERL_LSP_SERVERS_HOME") or os.path.expanduser("~/.cache/merl-d-bench/servers"), "path")
+
+
+def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
-    return {"top": top, "cmd": cmd, "env": server_env(), "options": spec["options"],
+    return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
 
 
 class Meter:
     def __init__(self, pid):
-        self.pid, self.client, self.servers, self.most_servers = pid, 0, 0, 0
+        self.pid, self.client, self.servers, self.most_servers, self.below = pid, 0, 0, 0, {}
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.poll, daemon=True)
         self.thread.start()
 
     def poll(self):
         while not self.done.wait(0.25):
-            rows = [r.split() for r in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True,
-                                                      text=True).stdout.strip().split("\n")]
-            kids, rss = {}, {}
-            for pid, ppid, kb in (map(int, r) for r in rows if len(r) == 3):
+            rows = [r.split() for r in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss=,lstart="],
+                                                      capture_output=True, text=True).stdout.strip().split("\n")]
+            kids, rss, starts = {}, {}, {}
+            for r in (r for r in rows if len(r) > 3):
+                pid, ppid, kb = map(int, r[:3])
                 kids.setdefault(ppid, []).append(pid)
-                rss[pid] = kb
+                rss[pid], starts[pid] = kb, " ".join(r[3:])
             below, todo = [], list(kids.get(self.pid, []))
             while todo:
                 p = todo.pop()
@@ -109,6 +145,7 @@ class Meter:
             self.client = max(self.client, rss.get(self.pid, 0))
             self.servers = max(self.servers, sum(rss.get(p, 0) for p in below))
             self.most_servers = max(self.most_servers, len(tops))
+            self.below.update({p: starts[p] for p in below})
 
     def stop(self):
         self.done.set()
@@ -265,7 +302,18 @@ def play_client(job, job_file, test_bin):
                        "--nocapture"], env, job_file)
 
 
-def places(row, top):
+def byte_col(path, position, encoding):
+    line, units = position["line"], position["character"]
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read().split("\n")[line].rstrip("\r")
+    except (OSError, IndexError):
+        text = ""
+    if encoding == "utf-16":
+        return len(text.encode("utf-16-le")[:units * 2].decode("utf-16-le", errors="ignore").encode())
+    return len(text.encode()[:units].decode(errors="ignore").encode())
+
+
+def places(row, top, ends=False):
     out = []
     if row.get("places") is not None:
         for path, line, col in row["places"]:
@@ -280,17 +328,10 @@ def places(row, top):
         if not uri.startswith("file://") or not rng:
             continue
         path = unquote(uri[7:])
-        line, units = rng["start"]["line"], rng["start"]["character"]
-        try:
-            text = open(path, encoding="utf-8", errors="replace").read().split("\n")[line].rstrip("\r")
-        except (OSError, IndexError):
-            text = ""
-        if row["encoding"] == "utf-16":
-            raw = text.encode("utf-16-le")[:units * 2].decode("utf-16-le", errors="ignore")
-            col = len(raw.encode())
-        else:
-            col = len(text.encode()[:units].decode(errors="ignore").encode())
-        out.append((short(path, top), line, col))
+        start = (rng["start"]["line"], byte_col(path, rng["start"], row["encoding"]))
+        end = rng.get("end", rng["start"])
+        out.append((short(path, top), *start) + ((max((end["line"], byte_col(path, end, row["encoding"])), start),)
+                                                  if ends else ()))
     return out
 
 
@@ -304,6 +345,78 @@ def selftest():
             "uri": "file://" + quote(path), "range": {"start": {"line": 0, "character": character}}}}, top)
         assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
         assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
+        span = lambda end: places({"encoding": "utf-16", "result": {"uri": "file://" + quote(path), "range": {
+            "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": end}}}}, top, ends=True)
+        assert [span(7), span(1)] == [[("é.rs", 0, 4, (0, 10))], [("é.rs", 0, 4, (0, 4))]], \
+            "a place's end in bytes, never before its start, for merl's rule on the cursor's line"
+    pressed.selftest()
+    one, two = [("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
+    assert [why(got, want, False) for got, want in ((one, two), ([("b.rs", 1, 0)], one), ([("a.rs", 2, 0)], one),
+                                                     ([("a.rs", 1, 4)], one), (two[::-1], two), ([], one))] == [
+        "another number of places", "another file", "another line", "another column",
+        "the same places in another order", "no cause named"], "a difference of the client says how it differs"
+    client = [{"file": "b/c.rs", "line": 0, "col": 0, "root": "/p/b", "places": [["/p/b/d.rs", 3, 0]]},
+              {"file": "c.rs", "line": 0, "col": 0, "root": "/p", "places": [["/p/d.rs", 3, 0]]}]
+    bare = [{"file": f, "line": 0, "col": 0, "result": None} for f in ("b/c.rs", "c.rs")]
+    assert classes(client, bare, "/p", "/q", rooted_below(client, "/p"))[1] == {
+        ("only this one answers", ROOTED): 1, ("only this one answers", "no cause named"): 1}, \
+        "a difference on a file the client roots below the top is put down to its root"
+    merl = [{**r, "placed": True, "outcome": "jump"} for r in client]
+    verdicts = judged(merl, "/p", bare, "/q", {"b/c.rs"})
+    assert [v[1:3] for v in verdicts] == [
+        ("only merl answers", "the client roots the file's server below the top, the referees at the top"),
+        ("only merl answers", "merl: jump")], "and so is merl's, named by the root that was measured: the client's"
+    unplaced = [{"file": "b/c.rs", "line": 0, "col": 0, "said": "the picker did not show the file"}]
+    assert [v[1:3] for v in judged(unplaced, "/p", bare[:1], "/q", {"b/c.rs"})] == [
+        ("not placed", "the picker did not show the file")], "a cursor merl was not pressed on keeps its own cause"
+    for shown in (True, False):
+        with redirect_stdout(StringIO()) as printed:
+            print_judged(verdicts, "bare", shown)
+        assert ("c.rs:1:1" in printed.getvalue()) == shown, "the fresh draw prints no row"
+    answered = [{"file": "a", "line": 0, "col": 0, "places": [["/p/a", 1, 0]], "first_us": 1000, "again_us": again,
+                 "since_start_us": 5} for again in (None, 2000)]
+    assert summary(answered, "/p")["again_p90"] == 2.0, "a cursor merl could not place again has no again time"
+    nan, limits = float("nan"), {"again_p90_ms_over_bare": 50, "first_p90_ms_over_bare": 250}
+    assert slower("p", "merl pressed", {"again_p90": nan, "first_p90": 3}, {"again_p90": 1, "first_p90": 3},
+                  limits) == ["p: merl pressed again_p90 nan ms, bare 1 ms"], "no time where bare has one is a failure"
+    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH"} <= dict(
+        server_env("/h")).keys(), "every player's servers see the bench's HOME and the real toolchains"
+    assert [servers_path(e) for e in ({"MERL_LSP_SERVERS": "/s/path"}, {"MERL_LSP_SERVERS_HOME": "/s"})] == [
+        "/s/path", "/s/path"], "run finds the installer's folder by the installer's variable"
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "x.jsonl")
+        with open(out, "w") as f:
+            f.write('{"file": "stale"}\n')
+        assert played(out, lambda: {"servers": 0}) == ([], {"servers": 0}), "a player that writes no rows has none"
+
+        def broke():
+            raise subprocess.CalledProcessError(1, ["tmux", "send-keys", "src/drawn.py"])
+
+        with redirect_stdout(StringIO()) as printed:
+            assert guarded("rust-1", True, d, broke) == ["rust-1: broke"]
+        kept = open(os.path.join(d, "rust-1.traceback")).read()
+        assert "drawn" not in printed.getvalue() and "src/drawn.py" in kept, \
+            "a fresh project that breaks prints none of its rows; its traceback stays in the draw's cache"
+        git = ["git", "-c", "user.name=b", "-c", "user.email=b@b", "-c", "commit.gpgsign=false"]
+        for name in ("a", "b"):
+            subprocess.run([*git, "init", "-q", os.path.join(d, name)], check=True)
+            subprocess.run([*git, "-C", os.path.join(d, name), "commit", "-q", "--no-verify", "--allow-empty", "-m",
+                            name], check=True)
+        for name in ("a", "b"):
+            clone = ensure(os.path.join(d, "cache"), {"name": "python-1", "url": "file://" + os.path.join(d, name),
+                                                      "commit": None})
+            assert subprocess.run(["git", "-C", clone, "log", "-1", "--format=%s"], capture_output=True,
+                                  text=True).stdout.strip() == name, "a fresh row plays its own repository"
+    pool = [{"lang": lang, "url": f"{lang}/{i}"} for lang in ("python", "rust") for i in range(9)]
+    draws = [fresh(pool, f"2026-W{n}", ["python", "rust"]) for n in range(10, 30)]
+    assert fresh(pool, "2026-W10", ["python", "rust"]) == draws[0], "a seed draws the same projects and cursors again"
+    assert fresh(pool[::-1], "2026-W10", ["rust", "python"])[2:] == draws[0][:2], "whatever the pool's order"
+    assert len({tuple(p["url"] for p in d) for d in draws}) > 15, "another week draws other projects"
+    for d in draws:
+        assert [p["name"] for p in d] == ["python-1", "python-2", "rust-1", "rust-2"], "a project is named by its turn"
+        assert d[0]["url"] != d[1]["url"] and all(p["url"].startswith(p["lang"]) for p in d), "two of its language"
+        assert all(150 <= p["cursors"] <= 300 for p in d), "150 to 300 cursors each"
+    assert week(datetime.date(2026, 12, 7)) == "2026-W50" and week(datetime.date(2027, 1, 3)) == "2026-W53"
     print("selftest ok")
 
 
@@ -323,20 +436,67 @@ def summary(rows, top):
         "answered": len(answered),
         "first_p50": pct([r["first_us"] for r in answered], 0.5),
         "first_p90": pct([r["first_us"] for r in answered], 0.9),
-        "again_p50": pct([r["again_us"] for r in answered], 0.5),
-        "again_p90": pct([r["again_us"] for r in answered], 0.9),
+        "again_p50": pct([r["again_us"] for r in answered if r["again_us"] is not None], 0.5),
+        "again_p90": pct([r["again_us"] for r in answered if r["again_us"] is not None], 0.9),
         "first_answer_s": next((r["since_start_us"] / 1e6 for r in rows if places(r, top)), float("nan")),
     }
 
 
-def classes(rows, ref_rows, top, ref_top):
+def rooted_below(rows, top):
+    return {r["file"] for r in rows if r.get("root", top) != top}
+
+
+def why(got, want, rooted):
+    if rooted:
+        return ROOTED
+    if not got or not want:
+        return "no cause named"
+    if len(got) != len(want):
+        return "another number of places"
+    for what, n in (("another file", 1), ("another line", 2), ("another column", 3)):
+        if sorted(p[:n] for p in got) != sorted(p[:n] for p in want):
+            return what
+    return "the same places in another order"
+
+
+def classes(rows, ref_rows, top, ref_top, below=frozenset()):
     got = {(r["file"], r["line"], r["col"]): places(r, top) for r in rows}
     out = {"same": 0, "only the referee answers": 0, "only this one answers": 0, "both answer, elsewhere": 0}
+    causes = {}
     for r in ref_rows:
         a, b = got.get((r["file"], r["line"], r["col"]), []), places(r, ref_top)
-        out["same" if a == b else "only the referee answers" if not a else "only this one answers" if not b
-            else "both answer, elsewhere"] += 1
-    return out
+        kind = "same" if a == b else "only the referee answers" if not a else "only this one answers" if not b \
+            else "both answer, elsewhere"
+        out[kind] += 1
+        if kind != "same":
+            cause = (kind, why(a, b, r["file"] in below))
+            causes[cause] = causes.get(cause, 0) + 1
+    return out, causes
+
+
+def slower(name, who, c, b, limits):
+    return [f"{name}: {who} {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms" for k, lim in (
+        ("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare"))
+        if c[k] - b[k] > limits[lim] or c[k] != c[k] and b[k] == b[k]]
+
+
+def played(out, play):
+    if os.path.exists(out):
+        os.remove(out)
+    meters = play()
+    return ([json.loads(l) for l in open(out)] if os.path.exists(out) else []), meters
+
+
+def guarded(name, quiet, out, work):
+    if not quiet:
+        return work()
+    try:
+        return work()
+    except Exception:
+        with open(os.path.join(out, f"{name}.traceback"), "w") as f:
+            traceback.print_exc(file=f)
+        print(f"\n{name}: broke; its traceback stays in the draw's cache")
+        return [f"{name}: broke"]
 
 
 def copy(src, dst):
@@ -347,86 +507,173 @@ def copy(src, dst):
     return os.path.realpath(dst)
 
 
+def server_named(servers, spec):
+    program = os.path.join(servers, spec["cmd"][0])
+    version = subprocess.run([program, "--version"], capture_output=True, text=True,
+                             env=dict(server_env(os.path.expanduser("~")))).stdout.strip().split("\n")[0]
+    return f"{os.path.realpath(program)} {version}"
+
+
+def judged(rows, top, ref_rows, ref_top, below=frozenset()):
+    mine = {(r["file"], r["line"], r["col"]): r for r in rows}
+    out = []
+    for ref in ref_rows:
+        row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
+        got, want = places(row, top), places(ref, ref_top, ends=True)
+        kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"], "col": ref["col"]}, got, want)
+        if ref["file"] in below and kind not in ("same", "not placed", *pressed.UNSCORED):
+            cause = ROOTED
+        out.append((ref, kind, cause, got, want))
+    return out
+
+
+def at(place):
+    return f"{place[0]}:{place[1] + 1}" + ("" if place[2] is None else f":{place[2] + 1}")
+
+
+def print_judged(verdicts, ref, rows_shown):
+    count = lambda key: {k: sum(1 for v in verdicts if key(v) == k) for k in dict.fromkeys(map(key, verdicts))}
+    by_class = count(lambda v: v[1])
+    scored = {k: n for k, n in by_class.items() if k not in pressed.UNSCORED}
+    unscored = {k: n for k, n in by_class.items() if k in pressed.UNSCORED}
+    print(f"  merl against {ref}: " + ", ".join(f"{k} {n}" for k, n in scored.items())
+          + ("; not scored: " + ", ".join(f"{k} {n}" for k, n in unscored.items()) if unscored else ""))
+    differ = [v for v in verdicts if v[1] not in ("same", "on its own declaration")]
+    for (kind, cause), n in count(lambda v: (v[1], v[2])).items():
+        if kind != "same":
+            print(f"    {n} {kind}: {cause}")
+    if rows_shown:
+        for row, kind, cause, got, want in differ:
+            print(f"      {row['file']}:{row['line'] + 1}:{row['col'] + 1} {kind}: {cause}; merl "
+                  f"{', '.join(map(at, got)) or '-'}; {ref} {', '.join(map(at, want)) or '-'}")
+
+
+def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown):
+    failed, results, home = [], {}, os.path.join(cache, "home", name)
+    for player in a.players.split(","):
+        needs = {"client": ("--client-bin", a.client_bin), "merl": ("--merl", a.merl)}.get(player)
+        if needs and not needs[1]:
+            print(f"  {player}: not played, no {needs[0]}")
+            continue
+        top = copy(clone, os.path.join(cache, "play", f"{name}-{player}"))
+        out = os.path.join(cache, "out", f"{name}-{player}.jsonl")
+        job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"), home)
+        job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
+        json.dump(job, open(job_file, "w"))
+        if player == "merl":
+            shutil.rmtree(home, ignore_errors=True)
+        rows, meters = played(out, {
+            "bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
+            "client": lambda: play_client(job, job_file, a.client_bin),
+            "merl": lambda: pressed.play(job, lang, os.path.abspath(a.merl), home, Meter, a.minutes)}[player])
+        if meters is None:
+            print(f"  merl: not played, `merl --servers` names no {spec['cmd'][0]} for {lang}")
+            continue
+        results[player] = (rows, top, meters)
+        s = summary(rows, top)
+        kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
+        print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}; first answer "
+              f"{s['first_answer_s']:.1f} s after start; press first p50/p90 {s['first_p50']:.0f}/"
+              f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
+              f"servers {kb('servers_kb')} ({meters['servers']} "
+              f"{'at once, its git counted' if player == 'merl' else 'at once'}), client {kb('client_kb')}")
+    below = rooted_below(*results["client"][:2]) if "client" in results else set()
+    for player, ref in (("nvim", "bare"), ("client", "bare"), ("client", "nvim")):
+        if player in results and ref in results:
+            rows, top, _ = results[player]
+            ref_rows, ref_top, _ = results[ref]
+            c, causes = classes(rows, ref_rows, top, ref_top, below if player == "client" else set())
+            print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
+            for (kind, cause), n in causes.items():
+                print(f"    {n} {kind}: {cause}")
+    if "client" in results:
+        c_rows, c_top, _ = results["client"]
+        for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
+            if ref not in results:
+                continue
+            r_rows, r_top, _ = results[ref]
+            scored = [r for r in r_rows if ref == "bare" or places(r, r_top)]
+            same = classes(c_rows, scored, c_top, r_top)[0]["same"]
+            if scored and same / len(scored) < limits[key]:
+                failed.append(f"{name}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
+        if "bare" in results:
+            failed += slower(name, "client", summary(c_rows, c_top), summary(*results["bare"][:2]), limits)
+    if "merl" in results:
+        m_rows, m_top, m = results["merl"]
+        if m["witness"]:
+            failed.append(f"{name}: merl pressed, {m['witness']}")
+        if m["left"]:
+            failed.append(f"{name}: {m['left']} processes of merl's servers outlived it, killed")
+        clock = "the polled screen's, not judged" if m["witness"] else "merl's own count file's"
+        print(f"  merl pressed: its times are {clock}, "
+              f"{m['witness'] or 'which agrees with every outcome the screen showed'}; "
+              f"{m['left']} server processes outlived it and were killed")
+        for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
+            if ref not in results:
+                continue
+            r_rows, r_top, _ = results[ref]
+            verdicts = judged(m_rows, m_top, r_rows, r_top, below)
+            print_judged(verdicts, ref, rows_shown)
+            scored = [v for v in verdicts if v[1] not in pressed.UNSCORED and (ref == "bare" or v[4])]
+            same = sum(1 for v in scored if v[1] == "same")
+            if scored and same / len(scored) < limits[key]:
+                failed.append(f"{name}: merl pressed same as {ref} {same}/{len(scored)} < {limits[key]}")
+        if "bare" in results and not m["witness"]:
+            failed += slower(name, "merl pressed", summary(m_rows, m_top), summary(*results["bare"][:2]), limits)
+    return failed
+
+
 def main():
     global NVIM, MINUTES
-    ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set, played by the server "
-                                             "asked bare, headless Neovim and merl's client asked directly. The "
-                                             "in-CI set is `cargo test lsp::tests::bench`.")
-    ap.add_argument("set", nargs="?", choices=["pinned"])
+    ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set (pinned.tsv) or a fresh "
+                                             "draw from pool.tsv, played by the server asked bare, headless Neovim, "
+                                             "merl's client asked directly and `d` pressed in merl. The fresh draw "
+                                             "prints totals and classes only: nobody who writes the client reads its "
+                                             "rows. The in-CI set is `cargo test lsp::tests::bench`; the servers "
+                                             "come from `tools/lsp-bench/install-servers`.")
+    ap.add_argument("set", nargs="?", choices=["pinned", "fresh"])
+    ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
+                                                   "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
     ap.add_argument("--lang", default="python,rust,typescript")
-    ap.add_argument("--players", default="bare,nvim,client")
+    ap.add_argument("--players", default="bare,nvim,client,merl")
+    ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
-    ap.add_argument("--servers", default=os.environ.get("MERL_LSP_SERVERS",
-                                                        os.path.expanduser("~/.cache/merl-d-bench/servers/path")))
+    ap.add_argument("--servers", default=servers_path(os.environ),
+                    help="the servers' path/ (MERL_LSP_SERVERS, else MERL_LSP_SERVERS_HOME/path, the installer's)")
     ap.add_argument("--client-bin", help="merl's test binary (cargo test --release --no-run --bin merl)")
     ap.add_argument("--nvim", default=shutil.which("nvim") or "/opt/homebrew/bin/nvim")
-    ap.add_argument("--minutes", type=int, default=20, help="a player is killed after this long")
+    ap.add_argument("--minutes", type=int, default=20, help="Neovim and the client are killed after this long, and "
+                                                             "merl presses no cursor after it")
     ap.add_argument("--cursors", type=int, help="fewer cursors than pinned.tsv says, for a quick look")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
     if not a.set:
-        ap.error("name the set to play, pinned, or pass --selftest")
+        ap.error("name the set to play, pinned or fresh, or pass --selftest")
     NVIM, MINUTES = a.nvim, a.minutes
     cache = os.path.realpath(os.path.expanduser(a.cache))
     os.makedirs(os.path.join(cache, "out"), exist_ok=True)
     specs = json.load(open(os.path.join(HERE, "servers.json")))
     limits = json.load(open(os.path.join(HERE, "thresholds.json")))
-    players = a.players.split(",")
-    failed = []
-    for p in table("pinned.tsv"):
-        if p["lang"] not in a.lang.split(","):
+    failed, langs = [], a.lang.split(",")
+    if a.set == "fresh":
+        cache = os.path.join(cache, "fresh", a.seed)
+        os.makedirs(os.path.join(cache, "out"), exist_ok=True)
+        print(f"the fresh draw of {a.seed}: totals and classes only, its projects and rows stay under {cache}")
+    for p in fresh(table("pool.tsv"), a.seed, langs) if a.set == "fresh" else table("pinned.tsv"):
+        if p["lang"] not in langs:
             continue
-        spec = specs[p["lang"]]
-        clone = ensure(cache, p)
-        cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
-        version = subprocess.run([os.path.join(a.servers, spec["cmd"][0]), "--version"], capture_output=True,
-                                 text=True, env=dict(server_env())).stdout.strip().split("\n")[0]
-        print(f"\n{p['name']} ({p['lang']}) at {p['commit'][:12]}: {len(cursors)} cursors, "
-              f"{os.path.realpath(os.path.join(a.servers, spec['cmd'][0]))} {version}")
-        results = {}
-        for player in players:
-            if player == "client" and not a.client_bin:
-                print("  client: not played, no --client-bin")
-                continue
-            top = copy(clone, os.path.join(cache, "play", f"{p['name']}-{player}"))
-            out = os.path.join(cache, "out", f"{p['name']}-{player}.jsonl")
-            job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{p['name']}-{player}.log"))
-            job_file = os.path.join(cache, "out", f"{p['name']}-{player}.job.json")
-            json.dump(job, open(job_file, "w"))
-            meters = {"bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
-                      "client": lambda: play_client(job, job_file, a.client_bin)}[player]()
-            rows = [json.loads(l) for l in open(out)] if os.path.exists(out) else []
-            results[player] = (rows, top, meters)
-            s = summary(rows, top)
-            kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
-            print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}; first answer "
-                  f"{s['first_answer_s']:.1f} s after start; press first p50/p90 {s['first_p50']:.0f}/"
-                  f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
-                  f"servers {kb('servers_kb')} ({meters['servers']} at once), client {kb('client_kb')}")
-        for player, ref in (("nvim", "bare"), ("client", "bare"), ("client", "nvim")):
-            if player in results and ref in results:
-                rows, top, _ = results[player]
-                ref_rows, ref_top, _ = results[ref]
-                c = classes(rows, ref_rows, top, ref_top)
-                print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
-        if "client" in results:
-            c_rows, c_top, _ = results["client"]
-            for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
-                if ref not in results:
-                    continue
-                r_rows, r_top, _ = results[ref]
-                scored = [r for r in r_rows if ref == "bare" or places(r, r_top)]
-                same = classes(c_rows, scored, c_top, r_top)["same"]
-                if scored and same / len(scored) < limits[key]:
-                    failed.append(f"{p['name']}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
-            if "bare" in results:
-                c, b = summary(c_rows, c_top), summary(*results["bare"][:2])
-                for k, lim in (("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare")):
-                    if c[k] - b[k] > limits[lim]:
-                        failed.append(f"{p['name']}: client {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms")
-        print("  " + MERL_PRESSED)
+
+        def work():
+            spec = specs[p["lang"]]
+            clone = ensure(cache, p)
+            cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
+            shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
+            print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")
+            return play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, a.set == "pinned")
+
+        failed += guarded(p["name"], a.set == "fresh", os.path.join(cache, "out"), work)
     print("\n" + ("\n".join(["over the thresholds:"] + failed) if failed else "within the thresholds"))
     return 1 if failed else 0
 
