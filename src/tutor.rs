@@ -520,6 +520,53 @@ mod tests {
     }
 
     #[test]
+    fn a_sitting_s_tutor_plays_the_recording_only_under_language_servers() {
+        use crate::sitting::{Sample, Sitting, Target};
+        let d_on_load_config = |language_servers: bool| {
+            let root = dir(&format!("sitting-{language_servers}"));
+            unpack(&root).unwrap();
+            let mut config = crate::theme::Config::default();
+            config.language_servers = language_servers;
+            let (tx, _heard) = std::sync::mpsc::channel();
+            let diagrams = crate::mermaid::Diagrams::default();
+            let theme = crate::theme::DEFAULT.to_owned();
+            let mut sitting = Sitting::new(config, theme, diagrams, None, tx);
+            let at = crate::Opened {
+                project_root: root.clone(),
+                shallow: false,
+                file: None,
+                at: None,
+            };
+            let sample = Some(Sample { drill: None });
+            let mut open = sitting
+                .open(Target {
+                    at,
+                    review: None,
+                    sample,
+                })
+                .unwrap();
+            let a = &mut open.app;
+            (a.tutor, a.background.waits) = (None, None);
+            a.jump_to(&a.root.join("store.py"), 13);
+            a.col = a.line_str().find("load_config").unwrap();
+            press(a, "d");
+            let said = (a.rel_path(), a.line + 1, a.message.clone());
+            drop(sitting.quit(open, &mut Vec::new()));
+            std::fs::remove_dir_all(root).unwrap();
+            said
+        };
+        let at_its_definition = |said: &str| ("config.py".to_owned(), 18, said.to_owned());
+        assert_eq!(
+            d_on_load_config(true),
+            at_its_definition("load_config: via pyright")
+        );
+        assert_eq!(
+            d_on_load_config(false),
+            at_its_definition("load_config: via import config.py")
+        );
+    }
+
+    #[test]
     fn every_recorded_row_reads_as_the_sample_project_does() {
         let reads = |spot: &serde_json::Value| {
             let file = SAMPLE_FILES.iter().find(|(name, _)| spot["path"] == *name);
