@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 pub const TABLE: &str = "MERL_LSP_STAND_IN";
 pub const TEST: &str = "lsp::tests::stand_in::serve";
+pub const FIRST_ASK: u64 = crate::lsp::FIRST_REQUEST;
 
 pub fn capabilities() -> Value {
     let pyright_s = json!({ "workDoneProgress": true });
