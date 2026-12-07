@@ -687,7 +687,13 @@ fn a_missing_server_is_looked_for_again_on_d_not_on_every_file_shown() {
     servers.show(&dir.join("b.py"), "x\n".into(), now);
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(pids(&log).len(), 0, "looked again for a file shown");
-    let asked = servers.ask(&dir.join("a.py"), "x\n".into(), (0, 0), (0..1, "x".into()), false);
+    let asked = servers.ask(
+        &dir.join("a.py"),
+        "x\n".into(),
+        (0, 0),
+        (0..1, "x".into()),
+        false,
+    );
     assert!(asked.is_ok(), "d did not look again");
     until(|| pids(&log).len() == 1);
     drop(a);
