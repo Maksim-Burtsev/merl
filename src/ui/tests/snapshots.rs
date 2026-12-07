@@ -147,6 +147,16 @@ const STATES: &[State] = &[
         at(a, file, 4, "createStore");
         press(a, "d");
     }),
+    ("recorded-list", |a| {
+        a.recorded = Some(crate::tutor::recorded());
+        at(a, "cli.py", 24, "render");
+        press(a, "d");
+    }),
+    ("recorded-jump", |a| {
+        a.recorded = Some(crate::tutor::recorded());
+        on_call(a);
+        press(a, "d");
+    }),
     ("themes", |a| press(a, "T")),
     ("goto", |a| {
         on_call(a);
@@ -593,6 +603,8 @@ snapshots! {
     snapshot_served_loading: "served-loading",
     snapshot_served_list_long_name: "served-list-long-name",
     snapshot_served_loading_long_name: "served-loading-long-name",
+    snapshot_recorded_list: "recorded-list",
+    snapshot_recorded_jump: "recorded-jump",
     snapshot_themes: "themes",
     snapshot_goto: "goto",
     snapshot_find: "find",

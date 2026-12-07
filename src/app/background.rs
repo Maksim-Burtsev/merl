@@ -2,11 +2,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
+use super::recorded::{Answer, answer_of, item_at};
 use super::served::{Asking, Refused, Servers};
 use super::{
     App, Arc, Buffer, CMode, Duration, HashMap, Instant, KeyCode, KeyEvent, KeyModifiers, Kind,
-    MAX_LABEL_TEXT, Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, at_label,
-    buffer, clip, git, search,
+    Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, buffer, git, search,
 };
 use crate::d_count::{Outcome, Pressed};
 use crate::lsp::Failed;
@@ -265,12 +265,8 @@ impl App {
     }
 
     fn ask_server(&mut self) -> Result<Asking, Box<Told>> {
-        if self.base_place().is_some() {
-            return Err(Box::new(Told::served(
-                Outcome::NoAnswer,
-                "",
-                "no definition".into(),
-            )));
+        if let Some(said) = self.said_on_a_deleted_line() {
+            return Err(Box::new(Told::served(Outcome::NoAnswer, "", said)));
         }
         let language = self.served_language().unwrap_or("this file").to_owned();
         let no_server = || {
@@ -350,32 +346,22 @@ impl App {
         }
         let files: Vec<PathBuf> = found.iter().map(|p| p.path.clone()).collect();
         found.sort_by_key(|p| (files.iter().position(|f| *f == p.path), p.line));
-        let (word, name) = (&asking.word, &asking.name);
-        let via = format!("{word}: via {name}");
-        let items: Vec<PickItem> = found.iter().map(|p| self.served_item(p)).collect();
-        Some(match items.len() {
-            0 => Told::served(Outcome::NoAnswer, name, format!("{word}: no definition")),
-            1 => Told {
-                jumped: (items.into_iter())
-                    .map(|item| PickItem {
-                        path: self.root.join(&item.path),
-                        ..item
-                    })
-                    .collect(),
-                ..Told::served(Outcome::Jump, name, via)
+        let name = &asking.name;
+        let items = found.iter().map(|p| self.served_item(p)).collect();
+        let (status, answer) = answer_of(&asking.word, name, asking.implementations, items);
+        Some(match answer {
+            Answer::Nowhere => Told::served(Outcome::NoAnswer, name, status),
+            Answer::Jump(item) => Told {
+                jumped: vec![PickItem {
+                    path: self.root.join(&item.path),
+                    ..item
+                }],
+                ..Told::served(Outcome::Jump, name, status)
             },
-            n => {
-                let what = if asking.implementations {
-                    "implementations"
-                } else {
-                    "declarations"
-                };
-                let status = format!("{via}, {n} {what}");
-                Told {
-                    picked: Some((PickerKind::Definitions, status.clone(), items)),
-                    ..Told::served(Outcome::List, name, status)
-                }
-            }
+            Answer::List(items) => Told {
+                picked: Some((PickerKind::Definitions, status.clone(), items)),
+                ..Told::served(Outcome::List, name, status)
+            },
         })
     }
 
@@ -387,16 +373,7 @@ impl App {
                 .and_then(|t| t.lines().nth(p.line).map(str::to_owned))
         };
         let shown = p.path.strip_prefix(&self.root).unwrap_or(&p.path);
-        let head = format!("{}: ", at_label(shown, p.line + 1));
-        PickItem {
-            label: head.clone() + &clip(text.unwrap_or_default().trim(), MAX_LABEL_TEXT),
-            code_at: Some(head.len()),
-            path_at: Some(0..shown.display().to_string().len()),
-            line: p.line + 1,
-            col: p.col,
-            deleted: false,
-            path: shown.to_path_buf(),
-        }
+        item_at(shown, p.line + 1, p.col, &text.unwrap_or_default())
     }
 
     fn searching_says(&mut self) -> String {
@@ -505,6 +482,10 @@ impl App {
             if let Some((outcome, server, heard)) = told.served.take() {
                 self.message_name = naming(&told.message, &server);
                 self.count(&search, outcome, server, heard);
+            }
+            if let Some(asking) = &search.server {
+                let listed = told.picked.as_ref().map(|(_, _, items)| items);
+                self.record(asking, listed.unwrap_or(&told.jumped));
             }
             self.answered(told);
         } else {

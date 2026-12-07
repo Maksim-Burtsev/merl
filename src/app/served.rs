@@ -6,6 +6,7 @@ use crate::servers::{self, Borrowed, Found, Machine};
 
 const AT_ONCE: usize = 3;
 const IDLE: Duration = Duration::from_secs(600);
+pub const RECORD_TO: &str = "MERL_RECORD_D";
 
 pub struct Servers {
     top: PathBuf,
@@ -178,6 +179,11 @@ impl Servers {
         let r = self.running.remove(i);
         r.server.stop();
         self.stopping.push(r.server);
+    }
+
+    pub fn records_to(&self) -> Option<PathBuf> {
+        let named = (self.machine.env.iter()).find(|(name, _)| name == RECORD_TO);
+        named.map(|(_, file)| PathBuf::from(file))
     }
 }
 

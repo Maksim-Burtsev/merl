@@ -275,6 +275,7 @@ impl App {
             KeyCode::Char('u') if ctrl => self.half_page(-1),
             KeyCode::Char('{') => self.paragraph(-1),
             KeyCode::Char('}') => self.paragraph(1),
+            KeyCode::Char('d') if self.define_from_recording() => {}
             KeyCode::Char('d') => self.define(),
             KeyCode::Char('u') => self.usages(),
             KeyCode::Char('D') => self.symbols(),

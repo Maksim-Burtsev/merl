@@ -61,6 +61,7 @@ mod project_search;
 mod proto;
 mod python;
 mod razor;
+pub mod recorded;
 mod resolution;
 mod returned;
 mod review;
@@ -433,6 +434,7 @@ pub struct App {
     pub cursor_cell: Option<ratatui::layout::Position>,
     center: Center,
     pub tutor: Option<Tutor>,
+    pub recorded: Option<recorded::Recording>,
     pub help_top: usize,
     pub no_watch: bool,
     pub dirty: bool,
@@ -606,6 +608,7 @@ impl App {
             cursor_cell: None,
             center: Center::Off,
             tutor: None,
+            recorded: None,
             help_top: 0,
             no_watch: false,
             dirty: false,
