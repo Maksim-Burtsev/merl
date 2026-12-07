@@ -1491,16 +1491,17 @@ fn classes_drawn(theme: &crate::theme::Theme, query: &str) -> Terminal<TestBacke
     terminal
 }
 
+const DIM_ON_THE_SELECTED_ROW: [(&str, u32); 3] = [
+    ("miasma", 0x22_22_22),
+    ("papercolor-light", 0xff_ff_f0),
+    (crate::theme::DEFAULT, 0x7d_84_9f),
+];
+
 #[test]
 fn a_list_s_selected_row_draws_its_number_and_class_in_the_theme_s_selected_text_colour() {
-    let own = |name: &str| crate::theme::load(name).unwrap().selection_fg.is_some();
-    assert!(own("miasma") && !own(crate::theme::DEFAULT));
-    for name in ["miasma", crate::theme::DEFAULT] {
+    for (name, fg) in DIM_ON_THE_SELECTED_ROW {
         let theme = crate::theme::load(name).unwrap();
-        let on = (
-            theme.selection_fg.unwrap_or(theme.ghost_fg),
-            theme.selection,
-        );
+        let on = (Color::from_u32(fg), theme.selection);
         let off = (theme.ghost_fg, theme.bg);
         let terminal = classes_drawn(&theme, "");
         for (text, want) in [
@@ -1512,9 +1513,11 @@ fn a_list_s_selected_row_draws_its_number_and_class_in_the_theme_s_selected_text
             let c = cell(&terminal, text);
             assert_eq!((c.fg, c.bg), want, "{name}: {text}");
         }
-        let c = cell(&classes_drawn(&theme, "Fake"), "FakeRepo");
-        assert_eq!((c.fg, c.bg), on, "{name}: the matched class");
-        assert!(c.modifier.contains(Modifier::BOLD), "{name}: still bold");
+        for (query, text) in [("Fake", "FakeRepo"), ("43", "43  def")] {
+            let c = cell(&classes_drawn(&theme, query), text);
+            assert_eq!((c.fg, c.bg), on, "{name}: {text} matched");
+            assert!(c.modifier.contains(Modifier::BOLD), "{name}: {text} bold");
+        }
     }
 }
 
@@ -1526,7 +1529,7 @@ fn the_files_picker_s_tag_on_its_selected_row_takes_the_theme_s_selected_text_co
         std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
         std::fs::write(dir.join(f), "x\n").unwrap();
     }
-    for name in ["miasma", crate::theme::DEFAULT] {
+    for (name, fg) in DIM_ON_THE_SELECTED_ROW {
         let theme = crate::theme::load(name).unwrap();
         let (tree, files) = crate::tree::build(&dir, false);
         let mut app = App::new(dir.clone(), tree, files, Buffer::empty(), None);
@@ -1546,10 +1549,7 @@ fn the_files_picker_s_tag_on_its_selected_row_takes_the_theme_s_selected_text_co
                 (c.fg, c.bg)
             })
         };
-        let on = (
-            theme.selection_fg.unwrap_or(theme.ghost_fg),
-            theme.selection,
-        );
+        let on = (Color::from_u32(fg), theme.selection);
         let off = (theme.ghost_fg, theme.bg);
         assert_eq!(tags(&mut app), [on, off], "{name}");
         for _ in 0..2 {
