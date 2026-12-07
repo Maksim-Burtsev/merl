@@ -120,6 +120,16 @@ const STATES: &[State] = &[
         on_call(a);
         press(a, "d");
     }),
+    ("recorded-list", |a| {
+        a.recorded = Some(crate::tutor::recorded());
+        at(a, "cli.py", 24, "render");
+        press(a, "d");
+    }),
+    ("recorded-jump", |a| {
+        a.recorded = Some(crate::tutor::recorded());
+        on_call(a);
+        press(a, "d");
+    }),
     ("themes", |a| press(a, "T")),
     ("goto", |a| {
         on_call(a);
@@ -538,6 +548,8 @@ snapshots! {
     snapshot_definition_jump: "definition-jump",
     snapshot_served_list: "served-list",
     snapshot_served_loading: "served-loading",
+    snapshot_recorded_list: "recorded-list",
+    snapshot_recorded_jump: "recorded-jump",
     snapshot_themes: "themes",
     snapshot_goto: "goto",
     snapshot_find: "find",

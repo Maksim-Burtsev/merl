@@ -6,6 +6,8 @@ if (!bundlePath) {
   console.error("usage: node web/review/check.mjs MERL.wasm REVIEW.json [--write]\n\n" +
     "Plays each language's steps on the wasm build, as the site does, and fails on a step that does not\n" +
     "end where it wants, on a git call the replay lacks, or on a clock that ignores MERL_UTC_OFFSET.\n" +
+    "A language with recorded `d` answers is played twice, the second time with the recording as the\n" +
+    "only source of `d`: a `d` the recording lacks does not jump, and its step fails.\n" +
     "--write fills the answers steps.json leaves to the run into REVIEW.json.\n" +
     "The WASI shim is the site's own (web/site/wasi), or the module WASI_SHIM names.");
   process.exit(2);
@@ -45,9 +47,11 @@ const ok = (w, s) => (w.mode ? s.mode.startsWith(w.mode) : !/^(Picker|Find|Searc
 
 let bad = 0;
 const table = [];
-for (const [lang, L] of Object.entries(B.langs)) {
+const runs = Object.entries(B.langs).flatMap(([name, L]) =>
+  L.recorded ? [[name, name, L, {}], [`${name}, d recorded`, name, L, { ".git/merl-recorded": L.recorded }]] : [[name, name, L, {}]]);
+for (const [lang, dir, L, recorded] of runs) {
   const fsRoot = new Map([
-    [`review-${lang}`, new Directory(new Map([[B.slug, new Directory(tree({ ...L.files, ".git/merl-replay": L.replay }))]]))],
+    [`review-${dir}`, new Directory(new Map([[B.slug, new Directory(tree({ ...L.files, ".git/merl-replay": L.replay, ...recorded }))]]))],
     ["tmp", new Directory(new Map())],
   ]);
   const log = ConsoleStdout.lineBuffered(m => console.log("[merl]", m));
@@ -62,7 +66,7 @@ for (const [lang, L] of Object.entries(B.langs)) {
     new Uint8Array(ex.memory.buffer, at, b.length).set(b);
     return read(fn());
   };
-  const err = call(ex.merl_review, `/review-${lang}/${B.slug}\n${B.base}\n110\n30`);
+  const err = call(ex.merl_review, `/review-${dir}/${B.slug}\n${B.base}\n110\n30`);
   if (err) {
     console.log(lang, "open failed:", err);
     bad++;
@@ -125,8 +129,10 @@ for (const [lang, L] of Object.entries(B.langs)) {
     bad++;
   }
 }
-console.log(`\nlanguage   ${B.langs[Object.keys(B.langs)[0]].steps.map((_, i) => `step ${i + 1}`).join("  ")}`);
-for (const [lang, ...cells] of table) console.log(lang.padEnd(10), cells.map(c => c.padEnd(6)).join(" "));
+const unrecorded = Object.keys(B.langs).filter(lang => !B.langs[lang].recorded);
+if (unrecorded.length) console.log(`\nno recorded d, the rules answer it: ${unrecorded.join(", ")}`);
+console.log(`\n${"language".padEnd(22)} ${B.langs[Object.keys(B.langs)[0]].steps.map((_, i) => `step ${i + 1}`).join("  ")}`);
+for (const [lang, ...cells] of table) console.log(lang.padEnd(22), cells.map(c => c.padEnd(6)).join(" "));
 if (flag === "--write") fs.writeFileSync(bundlePath, JSON.stringify(B));
 console.log(bad ? `${bad} checks failed` : "every check passed");
 process.exit(bad ? 1 : 0);
