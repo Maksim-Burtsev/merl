@@ -336,11 +336,8 @@ pub(super) fn draw_picker(
         } else {
             base
         };
-        let style = if i == selected {
-            theme.selected(base)
-        } else {
-            base
-        };
+        let select = |s: Style| if i == selected { theme.selected(s) } else { s };
+        let (style, dim) = (select(base), select(base.fg(theme.ghost_fg)));
         let prefix = row_prefix(
             (letters, marks),
             &mut picker.marks,
@@ -358,7 +355,7 @@ pub(super) fn draw_picker(
                 at,
                 prefix,
                 cells,
-                (style, theme),
+                (style, dim),
                 width,
             ));
             continue;
@@ -372,7 +369,7 @@ pub(super) fn draw_picker(
             &cells,
             prefix,
             row.item.line,
-            (style, theme),
+            (style, dim),
             width,
         ));
     }
@@ -429,7 +426,7 @@ fn tagged_line<'a>(
     at: usize,
     prefix: Vec<Span<'a>>,
     cells: Vec<(usize, Span<'a>)>,
-    (style, theme): (Style, &Theme),
+    (style, dim): (Style, Style),
     width: usize,
 ) -> Line<'a> {
     let tag = labels.iter().find(|(row, _)| *row == at).map(|t| t.1);
@@ -440,8 +437,7 @@ fn tagged_line<'a>(
         style,
     );
     if let Some(t) = tag {
-        line.spans
-            .push(Span::styled(format!("{t} "), style.fg(theme.ghost_fg)));
+        line.spans.push(Span::styled(format!("{t} "), dim));
     }
     line
 }
@@ -531,7 +527,7 @@ fn place_rows<'a>(
     cells: &[(usize, Span<'a>)],
     prefix: Vec<Span<'a>>,
     line: usize,
-    (style, theme): (Style, &Theme),
+    (style, dim): (Style, Style),
     width: usize,
 ) -> Vec<Line<'a>> {
     let code_at = place.code_at;
@@ -539,9 +535,9 @@ fn place_rows<'a>(
         .iter()
         .any(|(b, s)| (place.path.end..code_at).contains(b) && bold(s));
     let num_style = if matched_num {
-        style.fg(theme.ghost_fg).add_modifier(Modifier::BOLD)
+        dim.add_modifier(Modifier::BOLD)
     } else {
-        style.fg(theme.ghost_fg)
+        dim
     };
     let num = Span::styled(format!("  {:>w$}  ", line, w = place.num_w), num_style);
     let in_row = |r: &std::ops::Range<usize>| {
@@ -554,7 +550,7 @@ fn place_rows<'a>(
     let head = cells
         .iter()
         .filter(|(b, _)| *b < place.head_end)
-        .map(|(_, s)| Span::styled(s.content.clone(), s.style.fg(theme.ghost_fg)));
+        .map(|(_, s)| Span::styled(s.content.clone(), s.style.patch(dim)));
     let mut first: Vec<Span> = prefix
         .into_iter()
         .chain([num])

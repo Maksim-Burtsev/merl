@@ -1,0 +1,57 @@
+wait > models
+ 1 import json
+ 2 from http import HTTPStatus
+ 3 from typing import cast
+ 4
+ 5 from app.service import OrderNotFound, OrderService
+ 6
+ 7
+ 8 def order_json(order) -> str:
+ 9     return json.dumps(
+10         {"id": order.id, "status": order.status.value, "total": str(order.total)},
+11         sort_keys=True,
+12     )           ┌Files (4/62)──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+13                 │> models                                                                                                                                          │
+14                 │app/models.py                                                                                                                     recently opened │
+15 def get_order(se│deploy/helm/orders/values.yaml                                                                                                       file results │
+16     try:        │deploy/helm/orders/templates/_helpers.tpl                                                                                                         │
+17         return H│deploy/helm/orders/templates/deployment.yaml                                                                                                      │
+18     except Order│                                                                                                                                                  │
+19         return H│                                                                                                                                                  │
+20                 │                                                                                                                                                  │
+21                 │                                                                                                                                                  │
+22 def list_orders(│                                                                                                                                                  │
+23     orders = rep│                                                                                                                                                  │
+24     return HTTPS│                                                                                                                                                  │
+25                 │                                                                                                                                                  │
+26                 │                                                                                                                                                  │
+27 def cancel_order│                                                                                                                                                  │
+28     service = ca│                                                                                                                                                  │
+29         OrderSer│                                                                                                                                                  │
+30     )           │                                                                                                                                                  │
+31     return HTTPS│                                                                                                                                                  │
+32                 │                                                                                                                                                  │
+33                 │                                                                                                                                                  │
+34 def page_links(t│                                                                                                                                                  │
+35     def page_url│                                                                                                                                                  │
+36         return f│                                                                                                                                                  │
+37                 │                                                                                                                                                  │
+38     return [page│                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   │                                                                                                                                                  │
+                   └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+app/api.py  23:19  [code]                                                                                                                                                          14:32
+cursor (x,y,shown) 28,12,0
