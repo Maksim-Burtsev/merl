@@ -28,6 +28,10 @@ fn notes_file(dir: &Path, branch: &str) -> PathBuf {
     dir.join(".git/merl/notes").join(branch)
 }
 
+fn farewell_in(a: &mut App, dir: &Path) -> Option<String> {
+    crate::app::notes::farewell(&a.notes_file()?, dir)
+}
+
 fn read(dir: &Path) -> String {
     std::fs::read_to_string(notes_file(dir, "feature")).unwrap_or_default()
 }
@@ -276,7 +280,7 @@ fn a_range_and_a_deleted_line_take_notes_and_the_agent_can_drop_them() {
     assert!(s.contains("lines 2 to 3  these"), "{s}");
     assert!(s.contains("\u{270e} keep b"), "{s}");
     assert!(
-        a.notes_farewell()
+        farewell_in(&mut a, &dir)
             .unwrap()
             .ends_with("2 notes for your agent in .git/merl/notes/feature")
     );
@@ -284,7 +288,7 @@ fn a_range_and_a_deleted_line_take_notes_and_the_agent_can_drop_them() {
     std::fs::remove_file(notes_file(&dir, "feature")).unwrap();
     let s = screen(&mut a);
     assert!(!s.contains("these") && !s.contains("keep b"), "{s}");
-    assert_eq!(a.notes_farewell(), None);
+    assert_eq!(farewell_in(&mut a, &dir), None);
     drop(std::fs::remove_dir_all(dir));
 }
 
@@ -322,7 +326,7 @@ fn reading_the_branch_draws_no_note_and_leaves_a_alone() {
     keys(&mut a, &[(KeyCode::Char('a'), NONE)]);
     assert_eq!(a.mode, Mode::Normal);
     assert_eq!(a.notes.list.len(), 0);
-    assert_eq!(a.notes_farewell(), None);
+    assert_eq!(farewell_in(&mut a, &dir), None);
     drop(std::fs::remove_dir_all(dir));
 }
 
