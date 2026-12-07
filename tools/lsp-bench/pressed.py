@@ -109,7 +109,11 @@ def compare(row, got, referee):
     seen, wanted = {g[:2] for g in got}, {w[:2] for w in want}
     if row.get("listed") == len(want) and seen <= wanted and (seen == wanted or len(seen) < len(wanted)):
         return "same", ""
-    return "both answer, elsewhere", "a list of other places"
+    if row.get("listed") != len(want):
+        return "both answer, elsewhere", "a list of another length"
+    if {g[0] for g in got} <= {w[0] for w in want}:
+        return "both answer, elsewhere", "a list of other lines of the files"
+    return "both answer, elsewhere", "a list of other files"
 
 
 def counted(path):
@@ -170,8 +174,15 @@ def selftest():
     two = [("b.py", 1, 4), ("b.py", 5, 0)]
     assert judge([("b.py", 1, None), ("b.py", 5, None)], two, outcome="list", listed=2)[0] == "same"
     assert judge([("b.py", 1, None)], two, outcome="list", listed=2)[0] == "same", "a list longer than the screen"
-    assert judge([("b.py", 1, None), ("b.py", 6, None)], two, outcome="list", listed=2)[1] == "a list of other places"
-    assert judge([("b.py", 1, None), ("b.py", 5, None)], two, outcome="list", listed=3)[1] == "a list of other places"
+    assert judge([("b.py", 1, None), ("b.py", 6, None)], two, outcome="list", listed=2)[1] == \
+        "a list of other lines of the files"
+    assert judge([("b.py", 1, None), ("c.py", 5, None)], two, outcome="list", listed=2)[1] == "a list of other files"
+    assert judge([("b.py", 1, None), ("b.py", 5, None)], two, outcome="list", listed=3)[1] == \
+        "a list of another length"
+    bar = ("a.py", 5, 3, "")
+    assert [misplaced(s, bar) for s in (None, ("b.py", 5, 3, ""), ("a.py", 1, 3, ""), ("a.py", 5, 1, ""),
+                                        ("a.py", 5, 3, "saved"))] == [
+        "no place", "another file", "another line", "another column", "a message"]
     assert judge([("b.py", 1, None), ("b.py", 5, None)], two[:1], outcome="list", listed=2)[1] == \
         "a list where the referee has one place"
     assert compare({"file": "a.py", "line": 4}, [], two)[0] == "not placed"
@@ -233,8 +244,16 @@ def place(pane, top, cursor):
         pane.keys("-N", str(len(before)), "Right")
     if pane.until(lambda s, _: s == want, 10):
         return ""
+    seen = status(pane.screen())
     pane.keys("Escape", "Escape")
-    return "the status line never showed the cursor"
+    return "the status line showed " + misplaced(seen, want)
+
+
+def misplaced(seen, want):
+    if not seen:
+        return "no place"
+    return next((what for i, what in enumerate(("another file", "another line", "another column", "a message"))
+                 if seen[i] != want[i]), "the cursor too late")
 
 
 def press(pane, top):

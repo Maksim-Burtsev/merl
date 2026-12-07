@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import datetime
 import json
 import os
 import random
@@ -37,12 +38,29 @@ def table(name):
     return [dict(zip(rows[0], r)) for r in rows[1:] if r and r[0]]
 
 
+def week(day=None):
+    year, number, _ = (day or datetime.date.today()).isocalendar()
+    return f"{year}-W{number:02}"
+
+
+def fresh(pool, seed, langs):
+    drawn = []
+    for lang in langs:
+        rng = random.Random(f"{seed} {lang}")
+        urls = sorted(r["url"] for r in pool if r["lang"] == lang)
+        for i, url in enumerate(rng.sample(urls, min(2, len(urls))), 1):
+            drawn.append({"name": f"{lang}-{i}", "lang": lang, "url": url, "commit": None,
+                          "seed": rng.randrange(1 << 32), "cursors": rng.randint(150, 300)})
+    return drawn
+
+
 def ensure(cache, p):
     d = os.path.join(cache, p["name"])
     if not os.path.isdir(d):
-        subprocess.run(["git", "clone", "-q", "--filter=blob:none", p["url"], d], check=True)
-    if subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() \
-            != p["commit"]:
+        depth = ["--filter=blob:none"] if p["commit"] else ["--depth", "1"]
+        subprocess.run(["git", "clone", "-q", *depth, p["url"], d], check=True)
+    if p["commit"] and subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True,
+                                      text=True).stdout.strip() != p["commit"]:
         subprocess.run(["git", "-C", d, "fetch", "-q", "--depth", "1", "origin", p["commit"]], check=True)
         subprocess.run(["git", "-C", d, "checkout", "-q", "--detach", p["commit"]], check=True)
     return os.path.realpath(d)
@@ -308,6 +326,16 @@ def selftest():
         assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
         assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
     pressed.selftest()
+    pool = [{"lang": lang, "url": f"{lang}/{i}"} for lang in ("python", "rust") for i in range(9)]
+    draws = [fresh(pool, f"2026-W{n}", ["python", "rust"]) for n in range(10, 30)]
+    assert fresh(pool, "2026-W10", ["python", "rust"]) == draws[0], "a seed draws the same projects and cursors again"
+    assert fresh(pool[::-1], "2026-W10", ["rust", "python"])[2:] == draws[0][:2], "whatever the pool's order"
+    assert len({tuple(p["url"] for p in d) for d in draws}) > 15, "another week draws other projects"
+    for d in draws:
+        assert [p["name"] for p in d] == ["python-1", "python-2", "rust-1", "rust-2"], "a project is named by its turn"
+        assert d[0]["url"] != d[1]["url"] and all(p["url"].startswith(p["lang"]) for p in d), "two of its language"
+        assert all(150 <= p["cursors"] <= 300 for p in d), "150 to 300 cursors each"
+    assert week(datetime.date(2026, 12, 7)) == "2026-W50" and week(datetime.date(2027, 1, 3)) == "2026-W53"
     print("selftest ok")
 
 
@@ -467,10 +495,15 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
 
 def main():
     global NVIM, MINUTES
-    ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set, played by the server "
-                                             "asked bare, headless Neovim and merl's client asked directly. The "
-                                             "in-CI set is `cargo test lsp::tests::bench`.")
-    ap.add_argument("set", nargs="?", choices=["pinned"])
+    ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set (pinned.tsv) or a fresh "
+                                             "draw from pool.tsv, played by the server asked bare, headless Neovim, "
+                                             "merl's client asked directly and `d` pressed in merl. The fresh draw "
+                                             "prints totals and classes only: nobody who writes the client reads its "
+                                             "rows. The in-CI set is `cargo test lsp::tests::bench`; the servers "
+                                             "come from `tools/lsp-bench/install-servers`.")
+    ap.add_argument("set", nargs="?", choices=["pinned", "fresh"])
+    ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
+                                                   "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
     ap.add_argument("--lang", default="python,rust,typescript")
     ap.add_argument("--players", default="bare,nvim,client,merl")
@@ -486,22 +519,26 @@ def main():
     if a.selftest:
         return selftest()
     if not a.set:
-        ap.error("name the set to play, pinned, or pass --selftest")
+        ap.error("name the set to play, pinned or fresh, or pass --selftest")
     NVIM, MINUTES = a.nvim, a.minutes
     cache = os.path.realpath(os.path.expanduser(a.cache))
     os.makedirs(os.path.join(cache, "out"), exist_ok=True)
     specs = json.load(open(os.path.join(HERE, "servers.json")))
     limits = json.load(open(os.path.join(HERE, "thresholds.json")))
-    failed = []
-    for p in table("pinned.tsv"):
-        if p["lang"] not in a.lang.split(","):
+    failed, langs = [], a.lang.split(",")
+    if a.set == "fresh":
+        cache = os.path.join(cache, "fresh", a.seed)
+        os.makedirs(os.path.join(cache, "out"), exist_ok=True)
+        print(f"the fresh draw of {a.seed}: totals and classes only, its projects and rows stay under {cache}")
+    for p in fresh(table("pool.tsv"), a.seed, langs) if a.set == "fresh" else table("pinned.tsv"):
+        if p["lang"] not in langs:
             continue
         spec = specs[p["lang"]]
         clone = ensure(cache, p)
         cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
-        print(f"\n{p['name']} ({p['lang']}) at {p['commit'][:12]}: {len(cursors)} cursors, "
-              f"{server_named(a.servers, spec)}")
-        failed += play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, True)
+        shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
+        print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")
+        failed += play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, a.set == "pinned")
     print("\n" + ("\n".join(["over the thresholds:"] + failed) if failed else "within the thresholds"))
     return 1 if failed else 0
 
