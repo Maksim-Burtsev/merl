@@ -1,0 +1,330 @@
+import json
+import os
+import re
+import shlex
+import subprocess
+import time
+
+POLL = 0.01
+SIZE = (250, 50)
+ANSWER_WITHIN = 200
+STATUS = re.compile(r"^(.*?)  (\d+):(\d+)  \[\w+\](.*)$")
+CLOCK = re.compile(r"\s+\d\d:\d\d\s*$")
+NOTES = {"read-only", "no auto-reload", "nowrap", "Tab", "Spaces: 4"}
+SEARCHING = "searching\u2026"
+LISTED = re.compile(r": via .*, (\d+) (?:declarations|implementations)$")
+TITLE = re.compile(r"\u250c[^\u2500\u2510]*: via ")
+ROW = re.compile(r"^  (\d+)  ")
+SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
+        (" failed", "failed"), ("no word", "no word"))
+COUNTED = ("jump", "list", "no answer", "failed", "no server", "dropped", "died")
+UNSCORED = ("not placed", "on its own declaration")
+
+
+def status(screen):
+    lines = screen.rstrip("\n").split("\n")
+    m = STATUS.match(lines[-1])
+    if not m:
+        return None
+    parts = [p.strip() for p in CLOCK.sub("", m.group(4)).split("  ")]
+    said = "  ".join(p for p in parts if p and p not in NOTES)
+    return m.group(1).removesuffix(" \u25cf"), int(m.group(2)), int(m.group(3)), said
+
+
+def outcome(said):
+    if LISTED.search(said):
+        return "list"
+    if ": via " in said:
+        return "jump"
+    return next((name for text, name in SAID if text in said), "unread")
+
+
+def listed(screen):
+    lines = screen.split("\n")
+    at = next(((i, m.start()) for i, l in enumerate(lines) if (m := TITLE.search(l))), None)
+    if not at:
+        return []
+    rows, file = [], None
+    for l in lines[at[0] + 1:]:
+        if l[at[1]:at[1] + 1] != "\u2502":
+            break
+        cell = l[at[1] + 1:].rstrip().removesuffix("\u2502").rstrip()
+        if m := ROW.match(cell):
+            if file:
+                rows.append((file, int(m.group(1)) - 1))
+        elif cell.strip() and not cell.startswith(">"):
+            file = cell.strip()
+    return rows
+
+
+def plain(text):
+    return all(" " <= c <= "~" for c in text)
+
+
+def source_line(path, line):
+    try:
+        return open(path, encoding="utf-8", errors="replace").read().split("\n")[line].rstrip("\r")
+    except (OSError, IndexError):
+        return None
+
+
+def by_merl_s_rule(places, cursor):
+    kept, own = [], False
+    for p in places:
+        if (p[0], p[1]) == (cursor[0], cursor[1]):
+            own = True
+        elif not any(k[:2] == p[:2] for k in kept):
+            kept.append(tuple(p))
+    files = [k[0] for k in kept]
+    kept.sort(key=lambda k: (files.index(k[0]), k[1]))
+    return kept, own and not kept
+
+
+def compare(row, got, referee):
+    if not row.get("placed"):
+        return "not placed", row.get("said") or "the status line never showed the cursor"
+    want, own = by_merl_s_rule(referee, (row["file"], row["line"]))
+    if own:
+        return "on its own declaration", "merl asks for implementations, the referees were not asked"
+    what = row.get("outcome", "unread")
+    if not want and not got:
+        return "same", ""
+    if not got:
+        return "only the referee answers", f"merl: {what}"
+    if not want:
+        return "only merl answers", f"merl: {what}"
+    if what == "jump" and len(want) == 1:
+        (path, line, col), (w_path, w_line, w_col) = got[0], want[0]
+        if path != w_path:
+            return "both answer, elsewhere", "another file"
+        if line != w_line:
+            return "both answer, elsewhere", "another line of the file"
+        if col is not None and w_col is not None and col != w_col:
+            return "both answer, elsewhere", "the line, another column"
+        return "same", ""
+    if what == "jump":
+        return "both answer, elsewhere", "a jump where the referee has several places"
+    if len(want) == 1:
+        return "both answer, elsewhere", "a list where the referee has one place"
+    seen, wanted = {g[:2] for g in got}, {w[:2] for w in want}
+    if row.get("listed") == len(want) and seen <= wanted and (seen == wanted or len(seen) < len(wanted)):
+        return "same", ""
+    return "both answer, elsewhere", "a list of other places"
+
+
+def counted(path):
+    try:
+        lines = open(path, encoding="utf-8").read().split("\n")[1:]
+    except OSError:
+        return []
+    rows = [l.split("\t") for l in lines if l]
+    return [{"outcome": r[1], "server": r[3], "wait_ms": int(r[4]) if r[4].isdigit() else None}
+            for r in rows if len(r) >= 5]
+
+
+def witnessed(presses, rows):
+    seen = [p for p in presses if p["outcome"] in COUNTED]
+    if len(seen) != len(rows):
+        return f"the count file has {len(rows)} rows for {len(seen)} presses seen on screen"
+    differ = 0
+    for p, r in zip(seen, rows):
+        p["wait_ms"] = r["wait_ms"]
+        differ += p["outcome"] != r["outcome"]
+    return f"the count file names another outcome on {differ} of {len(rows)} presses" if differ else ""
+
+
+def selftest():
+    bar = "src/a.py  12:5  [code]  read-only  {}" + " " * 40 + "14:32\n"
+    assert status("code\n" + bar.format("searching… pyright is loading")) == (
+        "src/a.py", 12, 5, "searching… pyright is loading"), "the status line gives the place and what merl said"
+    assert status("code\nsrc/a.py ●  1:1  [code]\n") == ("src/a.py", 1, 1, ""), "a bar with nothing said"
+    assert status("code\n\n") is None, "a screen with no status line"
+    said = {"get: via pyright": "jump", "get: via pyright, 4 declarations": "list", "get: no definition": "no answer",
+            "pyright exited": "died", "get: pyright failed": "failed", "no language server for Go": "no server",
+            "no word": "no word", "saved": "unread"}
+    assert {s: outcome(s) for s in said} == said, "what merl said names the outcome its count file names"
+    picker = ("│ tree │13 ┌get: via pyright, 3 declarations (3/3)─┐\n"
+              "│ tree │14 │>                    │\n"
+              "│ tree │15 │src/a.py             │\n"
+              "│ tree │16 │  7  def get(self):  │\n"
+              "│ tree │17 │  19  def get(a, b): │\n"
+              "│ tree │18 │/lib/b.pyi           │\n"
+              "│ tree │19 │  3  def get(): ...  │\n"
+              "│ tree │20 └──┘\n"
+              "│ tree │21   12  not a row\n")
+    assert listed(picker) == [("src/a.py", 6), ("src/a.py", 18), ("/lib/b.pyi", 2)], "the rows of the list"
+    assert listed("no list\n") == []
+    row = {"file": "a.py", "line": 4, "placed": True, "outcome": "jump"}
+    judge = lambda got, want, **more: compare({**row, **more}, got, want)
+    assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
+        "merl drops an answer on the cursor's line and a second one on a line"
+    assert judge([("b.py", 1, None)], [("b.py", 1, 4)])[0] == "same", "a column the screen cannot give is not compared"
+    assert judge([("b.py", 1, 5)], [("b.py", 1, 4)])[1] == "the line, another column"
+    assert judge([("b.py", 2, 4)], [("b.py", 1, 4)])[1] == "another line of the file"
+    assert judge([("c.py", 1, 4)], [("b.py", 1, 4)])[1] == "another file"
+    assert judge([], [("a.py", 4, 0)], outcome="no answer")[0] == "on its own declaration"
+    assert judge([], [], outcome="no answer")[0] == "same"
+    assert judge([], [("b.py", 1, 4)], outcome="died") == ("only the referee answers", "merl: died")
+    assert judge([("b.py", 1, 4)], [])[0] == "only merl answers"
+    assert judge([("b.py", 1, 4)], [("b.py", 1, 4), ("b.py", 5, 0)])[1] == "a jump where the referee has several places"
+    two = [("b.py", 1, 4), ("b.py", 5, 0)]
+    assert judge([("b.py", 1, None), ("b.py", 5, None)], two, outcome="list", listed=2)[0] == "same"
+    assert judge([("b.py", 1, None)], two, outcome="list", listed=2)[0] == "same", "a list longer than the screen"
+    assert judge([("b.py", 1, None), ("b.py", 6, None)], two, outcome="list", listed=2)[1] == "a list of other places"
+    assert judge([("b.py", 1, None), ("b.py", 5, None)], two, outcome="list", listed=3)[1] == "a list of other places"
+    assert judge([("b.py", 1, None), ("b.py", 5, None)], two[:1], outcome="list", listed=2)[1] == \
+        "a list where the referee has one place"
+    assert compare({"file": "a.py", "line": 4}, [], two)[0] == "not placed"
+    presses = [{"outcome": "jump"}, {"outcome": "no word"}, {"outcome": "list"}]
+    rows = [{"outcome": "jump", "server": "pyright", "wait_ms": 12}, {"outcome": "list", "server": "pyright", "wait_ms": 3}]
+    assert witnessed(presses, rows) == "" and [p.get("wait_ms") for p in presses] == [12, None, 3], \
+        "the count file's rows are the presses in order, but for a press on no word"
+    assert witnessed(presses, rows[:1]) == "the count file has 1 rows for 2 presses seen on screen"
+    assert witnessed(presses, rows[::-1]) == "the count file names another outcome on 2 of 2 presses"
+
+
+class Pane:
+    def __init__(self, sock):
+        self.sock = sock
+
+    def tmux(self, *args):
+        return subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", *args], capture_output=True, text=True,
+                              check=True).stdout
+
+    def keys(self, *keys):
+        self.tmux("send-keys", "-t", "0", *keys)
+
+    def type(self, text):
+        self.tmux("send-keys", "-t", "0", "-l", "--", text)
+
+    def screen(self):
+        return self.tmux("capture-pane", "-p", "-t", "0")
+
+    def until(self, done, within):
+        end = time.monotonic() + within
+        while True:
+            screen = self.screen()
+            if done(status(screen), screen):
+                return screen
+            if time.monotonic() > end or self.dead():
+                return None
+            time.sleep(POLL)
+
+    def dead(self):
+        return self.tmux("display", "-p", "-t", "0", "#{pane_dead}").strip() == "1"
+
+    def close(self):
+        subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", "kill-server"], capture_output=True)
+
+
+def place(pane, top, cursor):
+    file, line, col = cursor
+    text = source_line(os.path.join(top, file), line)
+    before = None if text is None else text.encode()[:col].decode(errors="ignore")
+    if before is None or not plain(before) or not plain(file):
+        return "the bench places a cursor only after printable ASCII"
+    want = (file, line + 1, len(before) + 1, "")
+    pane.keys("o")
+    pane.type(file)
+    pane.keys("Enter", ":")
+    pane.type(str(line + 1))
+    pane.keys("Enter")
+    if before:
+        pane.keys("-N", str(len(before)), "Right")
+    if pane.until(lambda s, _: s == want, 10):
+        return ""
+    pane.keys("Escape", "Escape")
+    return "the status line never showed the cursor"
+
+
+def press(pane, top):
+    begun = time.monotonic()
+    pane.keys("d")
+    answered = lambda s, screen: s and s[3] and not s[3].startswith(SEARCHING) and (
+        outcome(s[3]) != "list" or TITLE.search(screen))
+    screen = pane.until(answered, ANSWER_WITHIN)
+    took = int((time.monotonic() - begun) * 1e6)
+    if screen is None:
+        return {"outcome": "unread", "said": "no answer on the screen", "seen_us": took, "places": []}
+    path, line, col, said = status(screen)
+    what, places, rows = outcome(said), [], None
+    if what == "jump":
+        full = path if os.path.isabs(path) else os.path.join(top, path)
+        text = source_line(full, line - 1)
+        ahead = None if text is None else text[:col - 1]
+        places = [[full, line - 1, col - 1 if ahead is not None and plain(ahead) else None]]
+    elif what == "list":
+        rows = int(LISTED.search(said).group(1))
+        places = [[f if os.path.isabs(f) else os.path.join(top, f), l, None] for f, l in listed(screen)]
+        pane.keys("Escape")
+    return {"outcome": what, "said": said, "seen_us": took, "places": places, "listed": rows}
+
+
+def config(job, lang, home):
+    os.makedirs(os.path.join(home, ".config", "merl"))
+    os.makedirs(os.path.join(home, "bin"))
+    with open(os.path.join(home, ".config", "merl", "config.toml"), "w") as f:
+        f.write(f"language_servers = true\n[servers]\n{lang} = {json.dumps(' '.join(job['cmd']))}\n")
+    pbcopy = os.path.join(home, "bin", "pbcopy")
+    with open(pbcopy, "w") as f:
+        f.write("#!/bin/sh\ncat >/dev/null\n")
+    os.chmod(pbcopy, 0o755)
+    env = dict(job["env"])
+    real = env.get("HOME", os.path.expanduser("~"))
+    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go")):
+        env.setdefault(key, os.path.join(real, folder))
+    env.update(HOME=home, PATH=os.path.join(home, "bin") + ":" + env.get("PATH", ""), TERM="xterm-256color",
+               COLORTERM="truecolor")
+    return env
+
+
+def serves(merl, env, job):
+    out = subprocess.run([merl, "--servers"], cwd=job["top"], env=env, capture_output=True, text=True).stdout
+    return job["cmd"][0] in out.split()
+
+
+def play(job, lang, merl, home, meter):
+    env = config(job, lang, home)
+    if not serves(merl, env, job):
+        return None
+    pane = Pane(f"lspbench{os.getpid()}")
+    command = "exec env -i %s %s 2>>%s" % (" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()),
+                                           shlex.quote(merl), shlex.quote(job["log"]))
+    begun = time.monotonic()
+    pane.tmux("start-server", ";", "set", "-g", "remain-on-exit", "on", ";", "set", "-g", "status", "off", ";",
+              "set", "-g", "default-shell", "/bin/sh", ";", "new-session", "-d", "-x", str(SIZE[0]), "-y",
+              str(SIZE[1]), "-c", job["top"], command)
+    meters = meter(int(pane.tmux("display", "-p", "-t", "0", "#{pane_pid}")))
+    rows, presses = [], []
+    try:
+        pane.until(lambda _, screen: "┌" in screen, 30)
+        for file, line, col in job["cursors"]:
+            row = {"file": file, "line": line, "col": col, "places": []}
+            for turn in ("first", "again"):
+                why = place(pane, job["top"], (file, line, col)) and place(pane, job["top"], (file, line, col))
+                if why:
+                    row.setdefault("said", why)
+                    break
+                pressed = press(pane, job["top"])
+                presses.append(pressed)
+                if turn == "first":
+                    row.update(pressed, placed=True, since_start_us=int((time.monotonic() - begun) * 1e6))
+                row[turn] = pressed
+            rows.append(row)
+        pane.keys("Escape", "q")
+        pane.until(lambda *_: pane.dead(), 10)
+    finally:
+        meters.stop()
+        pane.close()
+    time.sleep(1)
+    left = [p for p in meters.below if subprocess.run(["ps", "-p", str(p)], capture_output=True).returncode == 0]
+    witness = witnessed(presses, counted(os.path.join(home, ".local", "state", "merl", "d.tsv")))
+    with open(job["out"], "w") as out:
+        for row in rows:
+            for turn in ("first", "again"):
+                wait = row.get(turn, {}).get("wait_ms")
+                seen = row.get(turn, {}).get("seen_us")
+                row[turn + "_us"] = wait * 1000 if wait is not None else seen
+            out.write(json.dumps(row) + "\n")
+    return {"servers_kb": meters.servers, "client_kb": meters.client, "servers": meters.most_servers,
+            "witness": witness, "left": len(left)}

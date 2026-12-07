@@ -13,6 +13,9 @@ import threading
 import time
 from urllib.parse import quote, unquote
 
+sys.dont_write_bytecode = True
+import pressed
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYWORDS = {
     "python": set("False None True and as assert async await break class continue def del elif else except "
@@ -27,7 +30,6 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact"}
-MERL_PRESSED = "merl pressed (`d`): not played, #1659 wires `d` to the client"
 
 
 def table(name):
@@ -87,7 +89,7 @@ def job_for(spec, servers, top, cursors, out, log):
 
 class Meter:
     def __init__(self, pid):
-        self.pid, self.client, self.servers, self.most_servers = pid, 0, 0, 0
+        self.pid, self.client, self.servers, self.most_servers, self.below = pid, 0, 0, 0, set()
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.poll, daemon=True)
         self.thread.start()
@@ -109,6 +111,7 @@ class Meter:
             self.client = max(self.client, rss.get(self.pid, 0))
             self.servers = max(self.servers, sum(rss.get(p, 0) for p in below))
             self.most_servers = max(self.most_servers, len(tops))
+            self.below.update(below)
 
     def stop(self):
         self.done.set()
@@ -304,6 +307,7 @@ def selftest():
             "uri": "file://" + quote(path), "range": {"start": {"line": 0, "character": character}}}}, top)
         assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
         assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
+    pressed.selftest()
     print("selftest ok")
 
 
@@ -323,8 +327,8 @@ def summary(rows, top):
         "answered": len(answered),
         "first_p50": pct([r["first_us"] for r in answered], 0.5),
         "first_p90": pct([r["first_us"] for r in answered], 0.9),
-        "again_p50": pct([r["again_us"] for r in answered], 0.5),
-        "again_p90": pct([r["again_us"] for r in answered], 0.9),
+        "again_p50": pct([r["again_us"] for r in answered if r["again_us"] is not None], 0.5),
+        "again_p90": pct([r["again_us"] for r in answered if r["again_us"] is not None], 0.9),
         "first_answer_s": next((r["since_start_us"] / 1e6 for r in rows if places(r, top)), float("nan")),
     }
 
@@ -347,6 +351,120 @@ def copy(src, dst):
     return os.path.realpath(dst)
 
 
+def server_named(servers, spec):
+    program = os.path.join(servers, spec["cmd"][0])
+    version = subprocess.run([program, "--version"], capture_output=True, text=True,
+                             env=dict(server_env())).stdout.strip().split("\n")[0]
+    return f"{os.path.realpath(program)} {version}"
+
+
+def judged(rows, top, ref_rows, ref_top):
+    mine = {(r["file"], r["line"], r["col"]): r for r in rows}
+    out = []
+    for ref in ref_rows:
+        row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
+        got, want = places(row, top), places(ref, ref_top)
+        out.append((ref, *pressed.compare({**row, "file": ref["file"], "line": ref["line"]}, got, want), got, want))
+    return out
+
+
+def at(place):
+    return f"{place[0]}:{place[1] + 1}" + ("" if place[2] is None else f":{place[2] + 1}")
+
+
+def print_judged(verdicts, ref, rows_shown):
+    count = lambda key: {k: sum(1 for v in verdicts if key(v) == k) for k in dict.fromkeys(map(key, verdicts))}
+    by_class = count(lambda v: v[1])
+    scored = {k: n for k, n in by_class.items() if k not in pressed.UNSCORED}
+    unscored = {k: n for k, n in by_class.items() if k in pressed.UNSCORED}
+    print(f"  merl against {ref}: " + ", ".join(f"{k} {n}" for k, n in scored.items())
+          + ("; not scored: " + ", ".join(f"{k} {n}" for k, n in unscored.items()) if unscored else ""))
+    differ = [v for v in verdicts if v[1] not in ("same", "on its own declaration")]
+    for (kind, cause), n in count(lambda v: (v[1], v[2])).items():
+        if kind != "same":
+            print(f"    {n} {kind}: {cause}")
+    if rows_shown:
+        for row, kind, cause, got, want in differ:
+            print(f"      {row['file']}:{row['line'] + 1}:{row['col'] + 1} {kind}: {cause}; merl "
+                  f"{', '.join(map(at, got)) or '-'}; {ref} {', '.join(map(at, want)) or '-'}")
+
+
+def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown):
+    failed, results = [], {}
+    for player in a.players.split(","):
+        needs = {"client": ("--client-bin", a.client_bin), "merl": ("--merl", a.merl)}.get(player)
+        if needs and not needs[1]:
+            print(f"  {player}: not played, no {needs[0]}")
+            continue
+        top = copy(clone, os.path.join(cache, "play", f"{name}-{player}"))
+        out = os.path.join(cache, "out", f"{name}-{player}.jsonl")
+        job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"))
+        job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
+        json.dump(job, open(job_file, "w"))
+        if player == "merl":
+            home = os.path.join(cache, "home", name)
+            shutil.rmtree(home, ignore_errors=True)
+            if os.path.exists(out):
+                os.remove(out)
+        meters = {"bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
+                  "client": lambda: play_client(job, job_file, a.client_bin),
+                  "merl": lambda: pressed.play(job, lang, os.path.abspath(a.merl), home, Meter)}[player]()
+        if meters is None:
+            print(f"  merl: not played, `merl --servers` names no {spec['cmd'][0]} for {lang}")
+            continue
+        rows = [json.loads(l) for l in open(out)] if os.path.exists(out) else []
+        results[player] = (rows, top, meters)
+        s = summary(rows, top)
+        kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
+        print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}; first answer "
+              f"{s['first_answer_s']:.1f} s after start; press first p50/p90 {s['first_p50']:.0f}/"
+              f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
+              f"servers {kb('servers_kb')} ({meters['servers']} "
+              f"{'at once, its git counted' if player == 'merl' else 'at once'}), client {kb('client_kb')}")
+    for player, ref in (("nvim", "bare"), ("client", "bare"), ("client", "nvim")):
+        if player in results and ref in results:
+            rows, top, _ = results[player]
+            ref_rows, ref_top, _ = results[ref]
+            c = classes(rows, ref_rows, top, ref_top)
+            print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
+    over = lambda who, c, b: [f"{name}: {who} {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms" for k, lim in (
+        ("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare")) if c[k] - b[k] > limits[lim]]
+    if "client" in results:
+        c_rows, c_top, _ = results["client"]
+        for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
+            if ref not in results:
+                continue
+            r_rows, r_top, _ = results[ref]
+            scored = [r for r in r_rows if ref == "bare" or places(r, r_top)]
+            same = classes(c_rows, scored, c_top, r_top)["same"]
+            if scored and same / len(scored) < limits[key]:
+                failed.append(f"{name}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
+        if "bare" in results:
+            failed += over("client", summary(c_rows, c_top), summary(*results["bare"][:2]))
+    if "merl" in results:
+        m_rows, m_top, m = results["merl"]
+        if m["witness"]:
+            failed.append(f"{name}: merl pressed, {m['witness']}")
+        if m["left"]:
+            failed.append(f"{name}: {m['left']} processes of merl's servers outlived it")
+        print(f"  merl pressed: its times are merl's own count file's, "
+              f"{m['witness'] or 'which names the outcome the screen showed on every press'}; "
+              f"{m['left']} server processes left after it quit")
+        for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
+            if ref not in results:
+                continue
+            r_rows, r_top, _ = results[ref]
+            verdicts = judged(m_rows, m_top, r_rows, r_top)
+            print_judged(verdicts, ref, rows_shown)
+            scored = [v for v in verdicts if v[1] not in pressed.UNSCORED and (ref == "bare" or v[4])]
+            same = sum(1 for v in scored if v[1] == "same")
+            if scored and same / len(scored) < limits[key]:
+                failed.append(f"{name}: merl pressed same as {ref} {same}/{len(scored)} < {limits[key]}")
+        if "bare" in results:
+            failed += over("merl pressed", summary(m_rows, m_top), summary(*results["bare"][:2]))
+    return failed
+
+
 def main():
     global NVIM, MINUTES
     ap = argparse.ArgumentParser(description="The client's bench (#1661): the pinned set, played by the server "
@@ -355,7 +473,8 @@ def main():
     ap.add_argument("set", nargs="?", choices=["pinned"])
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
     ap.add_argument("--lang", default="python,rust,typescript")
-    ap.add_argument("--players", default="bare,nvim,client")
+    ap.add_argument("--players", default="bare,nvim,client,merl")
+    ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
     ap.add_argument("--servers", default=os.environ.get("MERL_LSP_SERVERS",
                                                         os.path.expanduser("~/.cache/merl-d-bench/servers/path")))
@@ -373,7 +492,6 @@ def main():
     os.makedirs(os.path.join(cache, "out"), exist_ok=True)
     specs = json.load(open(os.path.join(HERE, "servers.json")))
     limits = json.load(open(os.path.join(HERE, "thresholds.json")))
-    players = a.players.split(",")
     failed = []
     for p in table("pinned.tsv"):
         if p["lang"] not in a.lang.split(","):
@@ -381,52 +499,9 @@ def main():
         spec = specs[p["lang"]]
         clone = ensure(cache, p)
         cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
-        version = subprocess.run([os.path.join(a.servers, spec["cmd"][0]), "--version"], capture_output=True,
-                                 text=True, env=dict(server_env())).stdout.strip().split("\n")[0]
         print(f"\n{p['name']} ({p['lang']}) at {p['commit'][:12]}: {len(cursors)} cursors, "
-              f"{os.path.realpath(os.path.join(a.servers, spec['cmd'][0]))} {version}")
-        results = {}
-        for player in players:
-            if player == "client" and not a.client_bin:
-                print("  client: not played, no --client-bin")
-                continue
-            top = copy(clone, os.path.join(cache, "play", f"{p['name']}-{player}"))
-            out = os.path.join(cache, "out", f"{p['name']}-{player}.jsonl")
-            job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{p['name']}-{player}.log"))
-            job_file = os.path.join(cache, "out", f"{p['name']}-{player}.job.json")
-            json.dump(job, open(job_file, "w"))
-            meters = {"bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
-                      "client": lambda: play_client(job, job_file, a.client_bin)}[player]()
-            rows = [json.loads(l) for l in open(out)] if os.path.exists(out) else []
-            results[player] = (rows, top, meters)
-            s = summary(rows, top)
-            kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
-            print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}; first answer "
-                  f"{s['first_answer_s']:.1f} s after start; press first p50/p90 {s['first_p50']:.0f}/"
-                  f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
-                  f"servers {kb('servers_kb')} ({meters['servers']} at once), client {kb('client_kb')}")
-        for player, ref in (("nvim", "bare"), ("client", "bare"), ("client", "nvim")):
-            if player in results and ref in results:
-                rows, top, _ = results[player]
-                ref_rows, ref_top, _ = results[ref]
-                c = classes(rows, ref_rows, top, ref_top)
-                print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
-        if "client" in results:
-            c_rows, c_top, _ = results["client"]
-            for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
-                if ref not in results:
-                    continue
-                r_rows, r_top, _ = results[ref]
-                scored = [r for r in r_rows if ref == "bare" or places(r, r_top)]
-                same = classes(c_rows, scored, c_top, r_top)["same"]
-                if scored and same / len(scored) < limits[key]:
-                    failed.append(f"{p['name']}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
-            if "bare" in results:
-                c, b = summary(c_rows, c_top), summary(*results["bare"][:2])
-                for k, lim in (("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare")):
-                    if c[k] - b[k] > limits[lim]:
-                        failed.append(f"{p['name']}: client {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms")
-        print("  " + MERL_PRESSED)
+              f"{server_named(a.servers, spec)}")
+        failed += play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, True)
     print("\n" + ("\n".join(["over the thresholds:"] + failed) if failed else "within the thresholds"))
     return 1 if failed else 0
 
