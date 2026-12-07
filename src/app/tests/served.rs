@@ -119,7 +119,7 @@ fn one_place_from_the_server_is_a_jump_that_names_the_server_and_goes_back() {
 }
 
 #[test]
-fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
+fn several_places_open_the_list_once_a_line_without_the_word_under_the_cursor() {
     let (dir, mut a, _) = served("list", &json!({}));
     let (a_py, b) = (uri(&dir.join("a.py")), uri(&dir.join("b.py")));
     let places = json!([
@@ -127,12 +127,14 @@ fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
         at_(&a_py, 3, 0),
         at_(&b, 0, 5),
         at_(&b, 0, 4),
-        at_(&a_py, 2, 0)
+        at_(&a_py, 2, 8),
+        at_(&a_py, 2, 0),
+        at_(&a_py, 2, 11)
     ]);
     serve(&mut a, &definition(&places));
     d_on(&mut a, "a.py", "value = make");
     answered(&mut a);
-    assert_eq!(a.message, "make: via pyright, 3 declarations");
+    assert_eq!(a.message, "make: via pyright, 4 declarations");
     let (rows, paths): (Vec<String>, Vec<PathBuf>) = {
         let p = a.picker.as_mut().expect("the list");
         p.settle();
@@ -140,13 +142,14 @@ fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
             .map(|r| (r.item.label, r.item.path))
             .unzip()
     };
-    let relative = ["b.py", "b.py", "a.py"].map(PathBuf::from);
+    let relative = ["b.py", "b.py", "a.py", "a.py"].map(PathBuf::from);
     assert_eq!(paths, relative, "the review's marks look rows up by these");
     assert_eq!(
         rows,
         [
             "b.py:1: def make():",
             "b.py:5: def make():",
+            "a.py:3: value = make()",
             "a.py:4: print(value)"
         ]
     );
@@ -170,6 +173,27 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
         (at(&a), a.message.as_str()),
         ((dir.join("b.py"), 4), "make: via pyright")
     );
+    assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
+}
+
+#[test]
+fn a_definition_on_the_cursor_s_line_at_another_word_is_a_jump_along_the_line() {
+    let code = "ys = [y for y in range(3)]\n";
+    let (dir, mut a) = project_app("served-same-line", &[("c.py", code)]);
+    a.no_external();
+    let c = uri(&dir.join("c.py"));
+    let on = json!({
+        "textDocument/definition": [{ "result": [at_(&c, 0, 12)] }],
+        "textDocument/implementation": [{ "result": [] }],
+    });
+    let log = serve(&mut a, &on);
+    d_on(&mut a, "c.py", "[y");
+    answered(&mut a);
+    assert_eq!(
+        (a.line, a.col, a.message.as_str()),
+        (0, 12, "y: via pyright")
+    );
+    assert!(!methods(&log).contains(&"textDocument/implementation".to_owned()));
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
 }
 
@@ -512,7 +536,7 @@ fn shown(servers: &mut Servers, dir: &Path, n: usize, now: Instant) {
 
 fn asked_in(servers: &mut Servers, dir: &Path, n: usize) -> Asking {
     let path = dir.join(format!("p{n}/m.py"));
-    let Ok(asking) = servers.ask(&path, "x = 1\n".into(), (0, 0), "x".into(), false) else {
+    let Ok(asking) = servers.ask(&path, "x = 1\n".into(), (0, 0), (0..1, "x".into()), false) else {
         panic!("no server for p{n}");
     };
     asking
@@ -663,7 +687,7 @@ fn a_missing_server_is_looked_for_again_on_d_not_on_every_file_shown() {
     servers.show(&dir.join("b.py"), "x\n".into(), now);
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(pids(&log).len(), 0, "looked again for a file shown");
-    let asked = servers.ask(&dir.join("a.py"), "x\n".into(), (0, 0), "x".into(), false);
+    let asked = servers.ask(&dir.join("a.py"), "x\n".into(), (0, 0), (0..1, "x".into()), false);
     assert!(asked.is_ok(), "d did not look again");
     until(|| pids(&log).len() == 1);
     drop(a);

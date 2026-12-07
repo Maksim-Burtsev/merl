@@ -277,10 +277,10 @@ impl App {
             let message = format!("no language server for {language}");
             Box::new(Told::served(Outcome::NoServer, "", message))
         };
-        let Some((_, word)) = self.word_here(self.kind()) else {
+        let Some((span, word)) = self.word_here(self.kind()) else {
             return Err(Box::new(Told::said("no word".into())));
         };
-        let word = word.to_owned();
+        let word = (span, word.to_owned());
         let Some(path) = self.buf.path.clone() else {
             return Err(no_server());
         };
@@ -319,7 +319,7 @@ impl App {
             }
             let text = self.served_text();
             let servers = self.background.servers.as_mut()?;
-            let word = std::mem::take(&mut asking.word);
+            let word = asking.word();
             match servers.ask(&asking.path, text, asking.at, word, true) {
                 Ok(again) => *asking = again,
                 Err(Refused::NoServer) => {
@@ -339,7 +339,7 @@ impl App {
         let mut on_itself = false;
         for mut p in places {
             p.path = asking.in_worktree(p.path);
-            if p.path == asking.path && p.line == asking.at.0 {
+            if asking.is_on(&p) {
                 on_itself = true;
             } else if !found.iter().any(|f| f.path == p.path && f.line == p.line) {
                 found.push(p);
