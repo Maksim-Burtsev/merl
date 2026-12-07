@@ -61,11 +61,7 @@ fn a_recording_of_other_text_is_not_played() {
     std::fs::remove_dir_all(dir).unwrap();
 
     let (dir, mut a) = recorded("stale-at", ONE);
-    std::fs::write(
-        dir.join("a.py"),
-        "from b import make\n\nother = make()\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("a.py"), "from b import make\n\nother = make()\n").unwrap();
     d_on(&mut a, "a.py", "other = |make()");
     assert_eq!(place(&a), ("a.py".into(), 3, 8));
     assert_eq!(a.message, "make: no definition");
@@ -81,9 +77,7 @@ fn several_recorded_places_open_the_list() {
     let p = a.picker.as_mut().unwrap();
     assert_eq!(p.title, a.message);
     p.settle();
-    let labels: Vec<String> = (p.window(9).0.into_iter())
-        .map(|r| r.item.label)
-        .collect();
+    let labels: Vec<String> = (p.window(9).0.into_iter()).map(|r| r.item.label).collect();
     assert_eq!(labels, ["b.py:1: def make():", "b.py:5: def make():"]);
     press(&mut a, KeyCode::Down, KeyModifiers::NONE);
     press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
