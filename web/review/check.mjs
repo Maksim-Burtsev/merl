@@ -7,7 +7,9 @@ if (!bundlePath) {
     "Plays each language's steps on the wasm build, as the site does, and fails on a step that does not\n" +
     "end where it wants, on a git call the replay lacks, or on a clock that ignores MERL_UTC_OFFSET.\n" +
     "A language with recorded `d` answers is played twice, the second time with the recording as the\n" +
-    "only source of `d`: a `d` the recording lacks does not jump, and its step fails.\n" +
+    "only source of `d`: a `d` the recording lacks does not jump, and its step fails. There a step that\n" +
+    "presses `d` passes only when the status names the server steps.json gives the language, and a\n" +
+    "language steps.json gives a server must have a recording, as no other language may.\n" +
     "--write fills the answers steps.json leaves to the run into REVIEW.json.\n" +
     "The WASI shim is the site's own (web/site/wasi), or the module WASI_SHIM names.");
   process.exit(2);
@@ -47,9 +49,18 @@ const ok = (w, s) => (w.mode ? s.mode.startsWith(w.mode) : !/^(Picker|Find|Searc
 
 let bad = 0;
 const table = [];
+const servers = JSON.parse(fs.readFileSync(new URL("./steps.json", import.meta.url), "utf8")).langs;
+for (const [lang, L] of Object.entries(B.langs)) {
+  const server = servers[lang]?.server;
+  if (Boolean(server) === Boolean(L.recorded)) continue;
+  console.log(server ? `${lang}: steps.json says ${server} answers its d, and the bundle holds no recording of it`
+    : `${lang}: the bundle records its d, and steps.json names no server for it`);
+  bad++;
+}
 const runs = Object.entries(B.langs).flatMap(([name, L]) =>
   L.recorded ? [[name, name, L, {}], [`${name}, d recorded`, name, L, { ".git/merl-recorded": L.recorded }]] : [[name, name, L, {}]]);
 for (const [lang, dir, L, recorded] of runs) {
+  const via = recorded[".git/merl-recorded"] && servers[dir]?.server;
   const fsRoot = new Map([
     [`review-${dir}`, new Directory(new Map([[B.slug, new Directory(tree({ ...L.files, ".git/merl-replay": L.replay, ...recorded }))]]))],
     ["tmp", new Directory(new Map())],
@@ -111,7 +122,8 @@ for (const [lang, dir, L, recorded] of runs) {
         }
       } else for (const k of st.answer) await press(k);
     }
-    const s = state(), good = ok(st.want, s);
+    const s = state(), pressedD = Array.isArray(st.answer) && st.answer.includes("d");
+    const good = ok(st.want, s) && !(via && pressedD && !s.message.endsWith(`: via ${via}`));
     if (!good) bad++;
     row.push(good ? "pass" : "FAIL");
     console.log(`${i + 1} ${good ? "ok  " : "FAIL"} ${JSON.stringify(st.answer)} -> ${s.file}:${s.line} ${s.mode} ${JSON.stringify(s.review)} ${s.message}`);

@@ -12,10 +12,10 @@ USAGE = """usage: web/review/bundle.py MERL WASM OUT.json
 Builds the four review repos (repos.sh), records the git calls of MERL --review on each
 (record.py), and writes OUT.json for the site: per language the quest's steps, the files of
 the branch and the replay table. A second run of MERL presses the quest's `d` with the
-language servers on PATH and records what each answered; a language merl finds no server for
-gets no recording. Then check.mjs plays the steps on WASM, fills the answers steps.json leaves
-to it, plays them once more from the recording alone, and fails on a step that does not end
-where it wants."""
+language servers on PATH and records what each answered. Then check.mjs plays the steps on
+WASM, fills the answers steps.json leaves to it, plays them once more from the recording alone,
+and fails on a step that does not end where it wants, or on a language whose server steps.json
+names and the run recorded no `d` of."""
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -73,7 +73,7 @@ def main():
             if rows.exists():
                 bundle["langs"][lang]["recorded"] = rows.read_text()
             print(lang, f"{len(rows.read_text().splitlines())} d recorded" if rows.exists()
-                  else "no d recorded: merl found no language server for it")
+                  else "no d recorded")
     pathlib.Path(out).write_text(json.dumps(bundle))
     subprocess.run(["node", HERE / "check.mjs", wasm, out, "--write"], check=True)
     print(out, os.path.getsize(out))
