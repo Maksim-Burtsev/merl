@@ -140,12 +140,18 @@ def counted(path):
 
 def witnessed(presses, rows):
     seen = [p for p in presses if p["outcome"] in COUNTED]
+    with_unread = [p for p in presses if p["outcome"] in (*COUNTED, "unread")]
+    if len(rows) == len(with_unread):
+        seen = with_unread
     if len(seen) != len(rows):
         return f"the count file has {len(rows)} rows for {len(seen)} presses seen on screen"
     differ = 0
     for p, r in zip(seen, rows):
         p["wait_ms"] = r["wait_ms"]
-        differ += p["outcome"] != r["outcome"]
+        if p["outcome"] == "unread":
+            p["outcome"] = f"unread, counted as {r['outcome']}"
+        else:
+            differ += p["outcome"] != r["outcome"]
     return f"the count file names another outcome on {differ} of {len(rows)} presses" if differ else ""
 
 
@@ -239,6 +245,14 @@ def selftest():
         "the count file's rows are the presses in order, but for a press on no word"
     assert witnessed(presses, rows[:1]) == "the count file has 1 rows for 2 presses seen on screen"
     assert witnessed(presses, rows[::-1]) == "the count file names another outcome on 2 of 2 presses"
+    presses = [{"outcome": "jump"}, {"outcome": "unread"}, {"outcome": "list"}]
+    rows = [{"outcome": "jump", "wait_ms": 12}, {"outcome": "jump", "wait_ms": 5}, {"outcome": "list", "wait_ms": 3}]
+    assert witnessed(presses, rows) == "" and [(p["outcome"], p["wait_ms"]) for p in presses] == [
+        ("jump", 12), ("unread, counted as jump", 5), ("list", 3)], \
+        "a press merl counted but the screen did not say keeps its time and what the count file says it did"
+    presses = [{"outcome": "jump"}, {"outcome": "unread"}, {"outcome": "list"}]
+    assert witnessed(presses, rows[::2]) == "" and presses[1] == {"outcome": "unread"}, "one it did not count"
+    assert witnessed(presses, rows[:1]) == "the count file has 1 rows for 2 presses seen on screen"
 
 
 class Pane:
@@ -398,6 +412,8 @@ def play(job, lang, merl, home, meter):
     witness = witnessed(presses, counted(os.path.join(home, ".local", "state", "merl", "d.tsv")))
     with open(job["out"], "w") as out:
         for row in rows:
+            if "first" in row:
+                row["outcome"] = row["first"]["outcome"]
             for turn in ("first", "again"):
                 wait = row.get(turn, {}).get("wait_ms")
                 seen = row.get(turn, {}).get("seen_us")
