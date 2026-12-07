@@ -16,7 +16,7 @@ pub struct Spot {
 pub struct Row {
     pub at: Spot,
     pub via: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub implementations: bool,
     pub to: Vec<Spot>,
 }
@@ -82,14 +82,61 @@ impl App {
     }
 
     fn still_reads(&self, spot: &Spot) -> bool {
-        let Some(n) = spot.line.checked_sub(1) else {
-            return false;
-        };
-        if spot.path == self.rel_path() {
-            return self.buf.lines.get(n) == Some(&spot.text);
+        self.reads(&spot.path, spot.line).as_deref() == Some(spot.text.as_str())
+    }
+
+    fn reads(&self, path: &str, line: usize) -> Option<String> {
+        let n = line.checked_sub(1)?;
+        if path == self.rel_path() {
+            return self.buf.lines.get(n).cloned();
         }
-        std::fs::read_to_string(self.root.join(&spot.path))
-            .is_ok_and(|text| text.lines().nth(n) == Some(spot.text.as_str()))
+        let text = std::fs::read_to_string(self.root.join(path)).ok()?;
+        text.lines().nth(n).map(str::to_owned)
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl App {
+    pub(super) fn record(&self, asking: &super::served::Asking, places: &[PickItem]) {
+        let servers = self.background.servers.as_ref();
+        let Some(out) = servers.and_then(super::served::Servers::records_to) else {
+            return;
+        };
+        let spot = |path: &Path, line: usize, col: usize| {
+            let path = self.root.join(path);
+            let path = path.strip_prefix(&self.root).ok()?.to_str()?.to_owned();
+            let text = self.reads(&path, line)?;
+            Some(Spot {
+                path,
+                line,
+                col,
+                text,
+            })
+        };
+        let to: Option<Vec<Spot>> = (places.iter())
+            .map(|p| spot(&p.path, p.line, p.col))
+            .collect();
+        let col = self.word_here(self.kind()).map(|(range, _)| range.start);
+        let at = col.and_then(|col| spot(&asking.path, self.line + 1, col));
+        let (Some(at), Some(to)) = (at, to.filter(|to| !to.is_empty())) else {
+            return;
+        };
+        let row = Row {
+            at,
+            via: asking.name.clone(),
+            implementations: asking.implementations,
+            to,
+        };
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(out);
+        if let (Ok(mut file), Ok(row)) = (file, serde_json::to_string(&row)) {
+            drop(std::io::Write::write_all(
+                &mut file,
+                (row + "\n").as_bytes(),
+            ));
+        }
     }
 }
 

@@ -105,3 +105,43 @@ fn a_broken_row_is_no_answer() {
     assert_eq!(Recording::parse(&rows), Recording::parse(ONE));
     assert_eq!(Recording::parse(""), Recording::default());
 }
+
+#[test]
+fn what_a_server_answered_is_recorded_and_plays_back_without_it() {
+    use crate::app::served::{RECORD_TO, Servers};
+    let (dir, mut a) = recorded("record", "");
+    a.recorded = None;
+    let b = std::fs::canonicalize(dir.join("b.py")).unwrap();
+    let start = serde_json::json!({ "line": 4, "character": 4 });
+    let answer = serde_json::json!({ "uri": format!("file://{}", b.display()),
+        "range": { "start": start, "end": start } });
+    let on = serde_json::json!({ "textDocument/definition": [{ "result": answer }] });
+    let (mut machine, log) =
+        crate::lsp::tests::stand_in::as_pyright(&dir.with_extension("bin"), &on);
+    let out = log.with_file_name("d.jsonl");
+    machine.env.push((RECORD_TO.into(), out.clone().into()));
+    let servers_log = log.with_file_name("servers.log");
+    a.background.servers = Some(Servers::new(dir.clone(), machine, servers_log));
+    let d_inside_make = |a: &mut App| {
+        a.jump_to(&dir.join("a.py"), 3);
+        a.col = 10;
+        press(a, KeyCode::Char('d'), KeyModifiers::NONE);
+    };
+    d_inside_make(&mut a);
+    let gives_up = Instant::now() + Duration::from_secs(30);
+    while a.searching() {
+        assert!(Instant::now() < gives_up, "still {}", a.message);
+        std::thread::sleep(Duration::from_millis(5));
+        a.tick();
+    }
+    assert_eq!(place(&a), ("b.py".into(), 5, 4), "{}", a.message);
+    let rows = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(rows.trim_end(), ONE);
+
+    a.background.servers = None;
+    a.recorded = Some(Recording::parse(&rows));
+    d_inside_make(&mut a);
+    assert_eq!(place(&a), ("b.py".into(), 5, 4), "{}", a.message);
+    assert_eq!(a.message, "make: via pyright");
+    std::fs::remove_dir_all(dir).unwrap();
+}

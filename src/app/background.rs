@@ -504,6 +504,10 @@ impl App {
             if let Some((outcome, server, heard)) = told.served.take() {
                 self.count(&search, outcome, server, heard);
             }
+            if let Some(asking) = &search.server {
+                let listed = told.picked.as_ref().map(|(_, _, items)| items);
+                self.record(asking, listed.unwrap_or(&told.jumped));
+            }
             self.answered(told);
         } else {
             self.background.search = Some(search);
