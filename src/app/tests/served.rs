@@ -874,6 +874,10 @@ fn a_python_script_with_no_extension_and_a_pyw_go_to_their_project_s_server() {
         .collect();
     let python = |name: &str| (name.to_owned(), "python".to_owned());
     assert_eq!(ids, [python("tool"), python("gui.pyw")]);
-    assert_eq!(pids(&log).len(), 1, "one server for the project");
+    let roots: Vec<Value> = (got(&log).iter())
+        .filter(|m| m["method"] == "initialize")
+        .map(|m| m["params"]["rootUri"].clone())
+        .collect();
+    assert_eq!(roots, [uri(&dir.join("pkg"))], "one server, at the project");
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"; 2]);
 }
