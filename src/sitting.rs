@@ -140,7 +140,7 @@ impl Sitting {
         }
         crate::configure(&mut app, &self.config, self.theme.clone());
         if let Some(sample) = target.sample {
-            crate::start_tutor(&mut app, sample.drill, root)?;
+            crate::start_tutor(&mut app, sample.drill, root, self.config.language_servers)?;
         } else if let Some((machine, log)) = &self.servers {
             app.background.servers = Some(Servers::new(root, machine.clone(), log.clone()));
         }

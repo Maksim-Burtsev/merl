@@ -15,12 +15,25 @@ send-keys word, `w:SECS` waits), runs every git command it traced again, adds th
 variants the browser may ask for, and writes the replay table the browser build reads as
 .git/merl-replay: per command its arguments joined by \\x1f, then `STATUS LEN`, then LEN bytes
 of stdout. HOME is a fresh temporary directory, so no state of the machine's merl is read or
-written."""
+written.
+
+With MERL_RECORD_D=FILE in the environment MERL also asks the language servers on PATH and
+appends what each `d` answered to FILE, the rows the browser build reads as .git/merl-recorded;
+the key `r:SECS` waits while the screen says `searching…`, SECS at most."""
 
 
 def run_merl(merl, repo, base, keys, home, trace):
     session = f"merl-record-{os.getpid()}"
     env = ["env", f"GIT_TRACE={trace}", f"HOME={home}", "XDG_STATE_HOME=", "XDG_CONFIG_HOME="]
+    rows = os.environ.get("MERL_RECORD_D")
+    if rows:
+        config = pathlib.Path(home, ".config/merl/config.toml")
+        config.parent.mkdir(parents=True)
+        config.write_text("language_servers = true\n")
+        real = pathlib.Path.home()
+        env += [f"MERL_RECORD_D={rows}", f"PATH={os.environ['PATH']}",
+                f"CARGO_HOME={os.environ.get('CARGO_HOME', real / '.cargo')}",
+                f"RUSTUP_HOME={os.environ.get('RUSTUP_HOME', real / '.rustup')}"]
     subprocess.run(["tmux", "new-session", "-d", "-s", session, "-x", "150", "-y", "40",
                     "-c", repo, *env, merl, "--review", "--base", base], check=True)
     time.sleep(1.5)
@@ -28,15 +41,25 @@ def run_merl(merl, repo, base, keys, home, trace):
         if k.startswith("w:"):
             time.sleep(float(k[2:]))
             continue
+        if k.startswith("r:"):
+            gives_up = time.time() + float(k[2:])
+            time.sleep(0.5)
+            while "searching…" in shown(session) and time.time() < gives_up:
+                time.sleep(0.5)
+            continue
         subprocess.run(["tmux", "send-keys", "-t", session, k], check=True)
         time.sleep(0.35)
     time.sleep(1)
-    screen = subprocess.run(["tmux", "capture-pane", "-p", "-t", session],
-                            capture_output=True, text=True).stdout
+    screen = shown(session)
     subprocess.run(["tmux", "send-keys", "-t", session, "q"])
     time.sleep(0.4)
     subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
     return screen
+
+
+def shown(session):
+    return subprocess.run(["tmux", "capture-pane", "-p", "-t", session],
+                          capture_output=True, text=True).stdout
 
 
 def traced_calls(trace, repo):

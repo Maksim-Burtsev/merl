@@ -10,6 +10,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use crate::app::App;
+use crate::app::recorded::Recording;
 use crate::buffer::Buffer;
 use crate::key::{KeyCode, KeyEvent, KeyModifiers};
 use crate::theme::{self, Theme};
@@ -97,6 +98,9 @@ fn build(
     );
     let mut app = App::new(root, tree, files, Buffer::empty(), None);
     app.no_external();
+    app.recorded = std::fs::read_to_string(app.root.join(".git/merl-recorded"))
+        .ok()
+        .map(|rows| Recording::parse(&rows));
     app.start_review(review);
     app.notes.on = false;
     let config = theme::Config::default();

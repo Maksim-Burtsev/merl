@@ -201,7 +201,8 @@ fn configure(app: &mut App, config: &theme::Config, name: String) {
     app.config = theme::config_path();
 }
 
-fn start_tutor(app: &mut App, drill: Option<u16>, dir: PathBuf) -> Result<()> {
+fn start_tutor(app: &mut App, drill: Option<u16>, dir: PathBuf, servers: bool) -> Result<()> {
+    app.recorded = servers.then(tutor::recorded);
     app.show_tree = false;
     app.focus = Focus::Code;
     let drill = match drill {

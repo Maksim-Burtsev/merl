@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+use crate::app::recorded::Recording;
 use crate::app::{App, Focus, Mode};
 use crate::buffer::Buffer;
 use crate::key::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -159,6 +160,10 @@ pub const SAMPLE_FILES: &[(&str, &str)] = &[
     ),
 ];
 
+pub fn recorded() -> Recording {
+    Recording::parse(include_str!("../tutor/notes.d.jsonl"))
+}
+
 pub const ALL_LESSONS_DONE: &str =
     "That is all of merl. Everything else is a VS Code habit. `q` quits.";
 
@@ -228,6 +233,7 @@ pub fn fresh(a: &mut App) -> Result<()> {
     new.config = a.config.take();
     new.autosave = a.autosave;
     new.no_watch = a.no_watch;
+    new.recorded = a.recorded.take();
     #[cfg(not(target_family = "wasm"))]
     {
         new.background.waits = a.background.waits;
@@ -396,6 +402,9 @@ mod tests {
     use super::*;
     use crate::stats::ACTIONS;
 
+    const MAKE_LINE: usize = 3;
+    const MAKE_TARGET: &str = "lint";
+
     const NOT_TAUGHT: &[(&str, &str)] = &[
         ("Ctrl+S", "nothing to train"),
         ("Ctrl+R", "nothing to train"),
@@ -480,6 +489,191 @@ mod tests {
         for name in ["cold", "walk"] {
             std::fs::remove_dir_all(dir(name)).unwrap();
         }
+    }
+
+    #[test]
+    fn every_task_s_answer_does_it_from_the_recording_with_no_server() {
+        let mut a = app("recorded", (80, 24));
+        a.recorded = Some(recorded());
+        for t in POOL {
+            run(&mut a, t);
+            if t.key == "d" {
+                assert_eq!(a.message, "load_config: via pyright");
+            }
+        }
+        fresh(&mut a).unwrap();
+        let tutor = a.tutor.take();
+        let on_a_target_only_the_rules_know = |a: &mut App| {
+            a.jump_to(&a.root.join("Makefile"), MAKE_LINE);
+            a.col = a.line_str().find(MAKE_TARGET).unwrap();
+            press(a, "d");
+            (a.line + 1, a.message.clone())
+        };
+        assert_eq!(
+            on_a_target_only_the_rules_know(&mut a),
+            (MAKE_LINE, format!("{MAKE_TARGET}: no definition"))
+        );
+        a.recorded = None;
+        assert_ne!(on_a_target_only_the_rules_know(&mut a).0, MAKE_LINE);
+        a.tutor = tutor;
+        std::fs::remove_dir_all(dir("recorded")).unwrap();
+    }
+
+    #[test]
+    fn a_sitting_s_tutor_plays_the_recording_only_under_language_servers() {
+        use crate::sitting::{Sample, Sitting, Target};
+        let d_on_load_config = |language_servers: bool| {
+            let root = dir(&format!("sitting-{language_servers}"));
+            unpack(&root).unwrap();
+            let mut config = crate::theme::Config::default();
+            config.language_servers = language_servers;
+            let (tx, _heard) = std::sync::mpsc::channel();
+            let diagrams = crate::mermaid::Diagrams::default();
+            let theme = crate::theme::DEFAULT.to_owned();
+            let mut sitting = Sitting::new(config, theme, diagrams, None, tx);
+            let at = crate::Opened {
+                project_root: root.clone(),
+                shallow: false,
+                file: None,
+                at: None,
+            };
+            let sample = Some(Sample { drill: None });
+            let mut open = sitting
+                .open(Target {
+                    at,
+                    review: None,
+                    sample,
+                })
+                .unwrap();
+            let a = &mut open.app;
+            (a.tutor, a.background.waits) = (None, None);
+            a.jump_to(&a.root.join("store.py"), 13);
+            a.col = a.line_str().find("load_config").unwrap();
+            press(a, "d");
+            let said = (a.rel_path(), a.line + 1, a.message.clone());
+            drop(sitting.quit(open, &mut Vec::new()));
+            std::fs::remove_dir_all(root).unwrap();
+            said
+        };
+        let at_its_definition = |said: &str| ("config.py".to_owned(), 18, said.to_owned());
+        assert_eq!(
+            d_on_load_config(true),
+            at_its_definition("load_config: via pyright")
+        );
+        assert_eq!(
+            d_on_load_config(false),
+            at_its_definition("load_config: via import config.py")
+        );
+    }
+
+    #[test]
+    fn d_in_a_review_lesson_answers_from_the_recording_of_the_agent_s_work() {
+        let mut a = app("recorded-review", (80, 24));
+        a.recorded = Some(recorded());
+        fresh(&mut a).unwrap();
+        let a_review_lesson = POOL.iter().find(|t| t.key == "C").unwrap();
+        set_up(&mut a, a_review_lesson).unwrap();
+        let tutor = a.tutor.take();
+        a.jump_to(&a.root.join("models.py"), 50);
+        a.col = a.line_str().find("Note").unwrap();
+        press(&mut a, "d");
+        assert_eq!(
+            (a.rel_path(), a.line + 1, a.message.as_str()),
+            ("models.py".into(), 9, "Note: via pyright")
+        );
+        a.tutor = tutor;
+        std::fs::remove_dir_all(dir("recorded-review")).unwrap();
+    }
+
+    fn the_review_s_tree() -> Vec<(&'static str, &'static str)> {
+        let kept = SAMPLE_FILES
+            .iter()
+            .filter(|(name, _)| AGENT_S_WORK.iter().all(|(written, _)| written != name));
+        AGENT_S_WORK.iter().chain(kept).copied().collect()
+    }
+
+    #[test]
+    fn every_recorded_row_reads_as_the_sample_project_or_its_review_does() {
+        use crate::app::recorded::{Row, Spot};
+        let review = the_review_s_tree();
+        let reads_in = |tree: &[(&str, &str)], spot: &Spot| {
+            let file = tree.iter().find(|(name, _)| *name == spot.path);
+            let line = spot.line.checked_sub(1);
+            let text = file
+                .zip(line)
+                .and_then(|((_, text), n)| text.lines().nth(n));
+            text == Some(spot.text.as_str())
+        };
+        let rows = include_str!("../tutor/notes.d.jsonl");
+        for line in rows.lines() {
+            let row: Row = serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+            let reads = |tree: &[(&str, &str)]| {
+                reads_in(tree, &row.at) && row.to.iter().all(|to| reads_in(tree, to))
+            };
+            assert!(
+                reads(SAMPLE_FILES) || reads(&review),
+                "{line}: record it again"
+            );
+        }
+        assert!(rows.lines().count() > 200);
+    }
+
+    #[test]
+    #[ignore = "rewrites tutor/notes.d.jsonl from pyright-langserver on PATH"]
+    fn record_d_on_every_word_of_the_sample_project_and_its_review() {
+        use crate::app::served::{RECORD_TO, Servers};
+        use crate::servers::Machine;
+        use crate::theme::ServerSetting;
+        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("tutor/notes.d.jsonl");
+        std::fs::write(&out, "").unwrap();
+        let word = regex::Regex::new(r"[A-Za-z_]\w*").unwrap();
+        for (tag, tree) in [
+            ("record", SAMPLE_FILES.to_vec()),
+            ("record-review", the_review_s_tree()),
+        ] {
+            let mut a = app(tag, (80, 24));
+            a.tutor = None;
+            for (name, text) in &tree {
+                std::fs::write(a.root.join(name), text).unwrap();
+            }
+            let pyright = ServerSetting::Command("pyright-langserver --stdio".into());
+            let mut machine = Machine::here([("python".to_owned(), pyright)].into());
+            machine.env.push((RECORD_TO.into(), out.clone().into()));
+            let log = dir(tag).with_extension("log");
+            a.background.servers = Some(Servers::new(a.root.clone(), machine, log));
+            for (name, text) in &tree {
+                let path = a.root.join(name);
+                if path.extension().is_none_or(|e| e != "py") {
+                    continue;
+                }
+                for (n, line) in text.lines().enumerate() {
+                    for found in word.find_iter(line) {
+                        d_until_answered(&mut a, &path, n + 1, found.start());
+                    }
+                }
+            }
+            a.background.servers = None;
+            std::fs::remove_dir_all(dir(tag)).unwrap();
+        }
+        let rows = std::fs::read_to_string(&out).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let once: Vec<&str> = rows.lines().filter(|row| seen.insert(*row)).collect();
+        std::fs::write(&out, once.join("\n") + "\n").unwrap();
+        assert!(once.len() > 200);
+    }
+
+    fn d_until_answered(a: &mut App, path: &Path, line: usize, col: usize) {
+        a.jump_to(path, line);
+        a.col = col;
+        press(a, "d");
+        let gives_up = Instant::now() + Duration::from_secs(120);
+        while a.searching() {
+            let at = path.display();
+            assert!(Instant::now() < gives_up, "{at}:{line}: {}", a.message);
+            std::thread::sleep(Duration::from_millis(5));
+            a.tick();
+        }
+        press(a, "<Esc>");
     }
 
     #[test]
