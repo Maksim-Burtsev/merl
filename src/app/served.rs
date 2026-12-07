@@ -61,8 +61,9 @@ impl Servers {
     }
 
     pub fn show(&mut self, path: &Path, text: String, now: Instant) {
-        if let Some(i) = self.serving(path, &text, now, false) {
-            self.running[i].server.open(path, text);
+        match self.serving(path, &text, now, false) {
+            Some(i) => self.running[i].server.open(path, text),
+            None => self.close(path),
         }
     }
 

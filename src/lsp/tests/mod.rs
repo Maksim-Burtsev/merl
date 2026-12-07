@@ -3,7 +3,8 @@ pub mod stand_in;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{
-    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, language_id, wire,
+    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, known_language_id,
+    language_id, wire,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -28,6 +29,8 @@ fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
         ("#!/usr/bin/env python3\n", "python"),
         ("#!/usr/bin/python\nx = 1\n", "python"),
         ("#!/usr/bin/env -S python3.12 -u\n", "python"),
+        ("#!/usr/bin/python3.12\n", "python"),
+        ("#!/home/u/.venv/bin/python3.11\n", "python"),
         ("#!/bin/sh\n", ""),
         ("#!/usr/bin/env pythonic\n", ""),
         ("import os\n", ""),
@@ -39,6 +42,8 @@ fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
     assert_eq!(language_id(Path::new("gui.pyw"), ""), "python");
     assert_eq!(language_id(Path::new("build.rs"), python), "rust");
     assert_eq!(language_id(Path::new("notes.txt"), ""), "txt");
+    assert_eq!(language_id(Path::new("notes.txt"), python), "python");
+    assert_eq!(known_language_id(Path::new("notes.rust"), ""), None);
     let s = Scratch::new("script-root");
     let top = s.root();
     std::fs::create_dir_all(top.join("pkg/bin")).unwrap();

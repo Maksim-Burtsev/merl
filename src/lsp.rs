@@ -306,17 +306,23 @@ fn markers(language_id: &str) -> &'static [&'static str] {
     }
 }
 
+fn extension(path: &Path) -> &str {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+}
+
 pub fn language_id<'a>(path: &'a Path, text: &str) -> &'a str {
+    known_language_id(path, text).unwrap_or_else(|| extension(path))
+}
+
+pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
     let python = |first: &str| {
         crate::treesitter::hashbang(first)
             .and_then(|program| program.strip_prefix("python"))
-            .is_some_and(|version| version.chars().all(|c| c.is_ascii_digit()))
+            .is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
     };
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-    {
+    Some(match extension(path) {
         "py" | "pyi" | "pyw" => "python",
         "rs" => "rust",
         "ts" | "mts" | "cts" => "typescript",
@@ -327,6 +333,6 @@ pub fn language_id<'a>(path: &'a Path, text: &str) -> &'a str {
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         _ if text.lines().next().is_some_and(python) => "python",
-        other => other,
-    }
+        _ => return None,
+    })
 }

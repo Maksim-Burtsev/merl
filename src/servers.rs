@@ -13,7 +13,7 @@ pub struct Language {
 }
 
 pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
-    let id = crate::lsp::language_id(path, text);
+    let id = crate::lsp::known_language_id(path, text)?;
     LANGUAGES.iter().find(|l| l.key == id)
 }
 
@@ -305,7 +305,7 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
     let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let (_, files) = crate::tree::build(&folder, shallow);
     let ids: std::collections::HashSet<&str> = (files.iter())
-        .map(|f| crate::lsp::language_id(f, ""))
+        .filter_map(|f| crate::lsp::known_language_id(f, ""))
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<11}{text}\n");
