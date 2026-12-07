@@ -33,6 +33,7 @@ pub struct Act {
     silent: bool,
     exit: Option<i32>,
     stderr: String,
+    stderr_open_s: u64,
 }
 
 impl Table {
@@ -134,6 +135,13 @@ fn serve() {
         }
         out.flush().unwrap();
         if let Some(code) = act.exit {
+            if act.stderr_open_s > 0 {
+                let held = format!("sleep {} </dev/null >/dev/null &", act.stderr_open_s);
+                std::process::Command::new("sh")
+                    .args(["-c", &held])
+                    .status()
+                    .unwrap();
+            }
             std::process::exit(code);
         }
     }

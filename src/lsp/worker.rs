@@ -367,10 +367,10 @@ impl Worker {
             self.release();
             set(&self.state, self.showing());
         }
-        self.end()
+        self.end(inbox)
     }
 
-    fn end(mut self) -> Ended {
+    fn end(mut self, inbox: &Receiver<Event>) -> Ended {
         let by = self
             .stopping
             .unwrap_or_else(|| Instant::now() + REAP_AFTER_DEATH);
@@ -389,7 +389,17 @@ impl Worker {
             }
             drop(tail);
             note(&self.log, &what);
-            set(&self.state, State::Exited);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            *state = State::Exited;
+            let unread: Vec<Event> = inbox.try_iter().collect();
+            drop(state);
+            for event in unread {
+                match event {
+                    Event::Open(path, text) => drop(self.docs.show(self.paths.doc(path, text))),
+                    Event::Close(path) => drop(self.docs.close(&path)),
+                    _ => {}
+                }
+            }
         } else {
             set(&self.state, State::Down);
         }
