@@ -379,25 +379,40 @@ fn a_press_dropped_by_a_d_in_another_file_keeps_the_language_it_was_pressed_in()
 #[test]
 fn the_wait_ends_when_the_server_answers_not_when_help_is_closed() {
     let (dir, mut a, _) = served("help-open", &json!({}));
-    let b = uri(&dir.join("b.py"));
+    let b = dir.join("b.py");
+    let answer =
+        json!({ "jsonrpc": "2.0", "id": stand_in::FIRST_ASK, "result": at_(&uri(&b), 4, 4) });
+    let then_asks = json!({ "jsonrpc": "2.0", "id": 7, "method": "workspace/configuration",
+        "params": { "items": [] } });
     let on = json!({
-        "initialize": [{ "result": { "capabilities": stand_in::capabilities() }, "after_ms": 300 }],
-        "textDocument/definition": [{ "result": at_(&b, 4, 4) }],
+        "textDocument/definition": [{ "silent": true }],
+        "textDocument/didOpen": [{}, { "send": [answer, then_asks] }],
     });
-    serve(&mut a, &on);
+    let log = serve(&mut a, &on);
+    let pressed = Instant::now();
     d_on(&mut a, "a.py", "value = make");
+    assert!(a.searching(), "the server is silent until b.py is shown");
     press(&mut a, KeyCode::Char('?'), KeyModifiers::NONE);
-    let help = Instant::now();
-    while help.elapsed() < Duration::from_millis(2500) {
+    until(|| methods(&log).contains(&"textDocument/definition".to_owned()));
+    let servers = a.background.servers.as_mut().unwrap();
+    servers.show(&b, B.into(), Instant::now());
+    until(|| {
+        got(&log)
+            .iter()
+            .any(|m| m["method"].is_null() && m["id"] == 7)
+    });
+    a.tick();
+    let answered_by = pressed.elapsed();
+    while pressed.elapsed() <= answered_by * 2 {
         std::thread::sleep(Duration::from_millis(10));
         a.tick();
     }
     assert!(a.searching(), "the answer waits for Help to close");
     press(&mut a, KeyCode::Char('?'), KeyModifiers::NONE);
     answered(&mut a);
-    assert_eq!(at(&a), (dir.join("b.py"), 4));
+    assert_eq!(at(&a), (b, 4));
     let waited = a.counted()[0].wait.unwrap();
-    assert!(waited < Duration::from_millis(2000), "{waited:?}");
+    assert!(waited <= answered_by, "{waited:?} of {answered_by:?}");
 }
 
 #[test]
