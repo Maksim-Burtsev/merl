@@ -339,7 +339,7 @@ impl App {
         let mut on_itself = false;
         for mut p in places {
             p.path = asking.in_worktree(p.path);
-            if p.path == asking.path && p.line == asking.at.0 {
+            if p.path == asking.path && p.covers(asking.at) {
                 on_itself = true;
             } else if !found.iter().any(|f| f.path == p.path && f.line == p.line) {
                 found.push(p);

@@ -250,6 +250,7 @@ fn a_position_crosses_multi_byte_text_in_utf_16_when_the_server_offers_nothing_e
         path: file.clone(),
         line: 0,
         col: "let é𝄞".len(),
+        end: (0, "let é𝄞".len()),
     };
     assert_eq!(answer(&asked), vec![place]);
     let asked = s.first("textDocument/definition")["params"]["position"].clone();
@@ -275,6 +276,7 @@ fn a_position_is_counted_in_bytes_when_the_server_takes_utf_8() {
         path: file.clone(),
         line: 0,
         col: "let é𝄞".len(),
+        end: (0, "let é𝄞".len()),
     };
     assert_eq!(answer(&asked), vec![place]);
     let initialize = &s.first("initialize")["params"];
@@ -317,6 +319,7 @@ fn a_utf_8_column_in_an_unopened_file_that_is_not_utf_8_keeps_its_line() {
         path: file,
         line: 1,
         col: 4,
+        end: (1, 4),
     };
     assert_eq!(answer(&asked), vec![place]);
 }
@@ -334,6 +337,7 @@ fn crlf_text_is_sent_as_it_is_and_its_columns_ignore_the_carriage_return() {
         path: file.clone(),
         line: 1,
         col: "bé ".len(),
+        end: (1, "bé ".len()),
     };
     assert_eq!(answer(&asked), vec![place]);
     assert_eq!(
@@ -357,6 +361,7 @@ fn a_file_with_no_final_newline_is_sent_without_one() {
         path: file.clone(),
         line: 0,
         col: 3,
+        end: (0, 3),
     };
     assert_eq!(answer(&asked), vec![place]);
     let open = &s.first("textDocument/didOpen")["params"]["textDocument"];
@@ -384,6 +389,7 @@ fn a_symlinked_root_is_sent_as_its_real_path_and_answered_as_the_caller_s() {
         path: file,
         line: 0,
         col: 0,
+        end: (0, 0),
     };
     assert_eq!(answer(&asked), vec![place]);
     let real_file = wire::uri(&std::fs::canonicalize(&real).unwrap().join("a.rs"));
@@ -411,6 +417,7 @@ fn a_reply_that_comes_after_its_cancel_reaches_nobody() {
         path: file,
         line: 2,
         col: 0,
+        end: (2, 0),
     };
     assert_eq!(answer(&second), vec![place]);
     let asked = s.first("textDocument/definition")["id"].clone();
@@ -780,6 +787,7 @@ fn content_modified_is_asked_once_more_and_the_second_answer_lands() {
         path: file,
         line: 1,
         col: 0,
+        end: (1, 0),
     };
     assert_eq!(answer(&asked), vec![place]);
     assert_eq!(definitions_sent(&s), 2);
@@ -936,6 +944,7 @@ fn an_answer_in_an_open_file_outside_the_root_keeps_the_caller_s_path_and_text()
         path: lib,
         line: 0,
         col: 13,
+        end: (0, 13),
     };
     assert_eq!(answer(&asked), vec![place]);
 }

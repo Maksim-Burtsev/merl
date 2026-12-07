@@ -43,6 +43,13 @@ pub struct Place {
     pub path: PathBuf,
     pub line: usize,
     pub col: usize,
+    pub end: (usize, usize),
+}
+
+impl Place {
+    pub fn covers(&self, at: (usize, usize)) -> bool {
+        self.line == at.0 && self.col <= at.1 && at <= self.end
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

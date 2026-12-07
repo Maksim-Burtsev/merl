@@ -627,7 +627,7 @@ impl Worker {
             return;
         }
         let places = locations(&m["result"])
-            .filter_map(|(uri, line, character)| {
+            .filter_map(|(uri, (line, character), end)| {
                 let real = wire::path(uri)?;
                 let open =
                     (self.docs.open.iter()).find(|d| wire::path(&d.uri).as_ref() == Some(&real));
@@ -640,17 +640,25 @@ impl Worker {
                             .into_owned(),
                     ),
                 };
-                let col = self
-                    .encoding
-                    .byte_col(wire::nth_line(&text, line), character);
-                Some(Place { path, line, col })
+                let byte_col =
+                    |(line, units)| self.encoding.byte_col(wire::nth_line(&text, line), units);
+                let col = byte_col((line, character));
+                let end = (end.0, byte_col(end)).max((line, col));
+                Some(Place {
+                    path,
+                    line,
+                    col,
+                    end,
+                })
             })
             .collect();
         drop(request.reply.send(Ok(places)));
     }
 }
 
-fn locations(result: &Value) -> impl Iterator<Item = (&str, usize, usize)> {
+type Position = (usize, usize);
+
+fn locations(result: &Value) -> impl Iterator<Item = (&str, Position, Position)> {
     let list = match result {
         Value::Array(list) => list.as_slice(),
         Value::Null => &[],
@@ -658,9 +666,11 @@ fn locations(result: &Value) -> impl Iterator<Item = (&str, usize, usize)> {
     };
     list.iter().filter_map(|l| {
         let uri = l.get("targetUri").or_else(|| l.get("uri"))?.as_str()?;
-        let start = &l.get("targetSelectionRange").or_else(|| l.get("range"))?["start"];
-        let n = |k: &str| start[k].as_u64().and_then(|n| usize::try_from(n).ok());
-        Some((uri, n("line")?, n("character")?))
+        let range = l.get("targetSelectionRange").or_else(|| l.get("range"))?;
+        let n = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
+        let position = |p: &Value| Some((n(&p["line"])?, n(&p["character"])?));
+        let start = position(&range["start"])?;
+        Some((uri, start, position(&range["end"]).unwrap_or(start)))
     })
 }
 
