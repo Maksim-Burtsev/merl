@@ -5,8 +5,8 @@ use std::sync::mpsc::Sender;
 
 use anyhow::{Context, Result};
 
-use crate::app::App;
 use crate::app::served::Servers;
+use crate::app::{App, notes};
 use crate::buffer::Buffer;
 use crate::d_count::Pressed;
 use crate::mermaid::Diagrams;
@@ -41,8 +41,10 @@ pub struct Left {
     pub missed: HashMap<&'static str, u64>,
     pub counted: Vec<(&'static str, Vec<Pressed>)>,
     pub rows: Vec<(String, String, String)>,
-    pub notes: Vec<(PathBuf, String)>,
+    pub notes: Vec<String>,
 }
+
+pub type ServersStoppedOnDrop = App;
 
 pub struct Sitting {
     config: theme::Config,
@@ -53,6 +55,7 @@ pub struct Sitting {
     copier: Option<Sender<String>>,
     opened: u64,
     started_in: Option<PathBuf>,
+    notes: Vec<PathBuf>,
     left: Left,
 }
 
@@ -73,6 +76,7 @@ impl Sitting {
             copier: crate::spawn_copier(),
             opened: 0,
             started_in: None,
+            notes: Vec::new(),
             left: Left::default(),
         }
     }
@@ -155,23 +159,14 @@ impl Sitting {
         })
     }
 
-    #[must_use]
-    pub fn close(&mut self, mut still_open: Open, out: &mut impl Write) -> Option<Open> {
-        if !still_open.app.flush() {
-            return Some(still_open);
+    pub fn close(
+        &mut self,
+        mut open: Open,
+        out: &mut impl Write,
+    ) -> Result<ServersStoppedOnDrop, Box<Open>> {
+        if !open.app.flush() {
+            return Err(Box::new(open));
         }
-        self.put_away(still_open, out);
-        None
-    }
-
-    pub fn quit(mut self, open: Open, out: &mut impl Write) -> Left {
-        if let Some(unsaved) = self.close(open, out) {
-            self.put_away(unsaved, out);
-        }
-        self.left
-    }
-
-    fn put_away(&mut self, open: Open, out: &mut impl Write) {
         let Open {
             mut app,
             live,
@@ -180,12 +175,8 @@ impl Sitting {
         drop(live);
         self.left.counted.push((checkout, app.counted()));
         self.left.rows.extend(app.review_rows());
-        let started_in = self.started_in.clone().unwrap_or_default();
-        if let Some((file, line)) = app.notes_farewell(&started_in) {
-            match self.left.notes.iter_mut().find(|(f, _)| *f == file) {
-                Some(said) => said.1 = line,
-                None => self.left.notes.push((file, line)),
-            }
+        if let Some(file) = app.notes_file().filter(|f| !self.notes.contains(f)) {
+            self.notes.push(file);
         }
         for (action, n) in app.pressed.drain() {
             *self.left.pressed.entry(action).or_default() += n;
@@ -196,6 +187,20 @@ impl Sitting {
         self.theme.clone_from(&app.theme);
         drop(app.diagrams.clear(out));
         self.diagrams = Diagrams::with_cell(app.diagrams.cell());
+        Ok(app)
+    }
+
+    pub fn quit(
+        mut self,
+        mut open: Open,
+        out: &mut impl Write,
+    ) -> (Left, Option<ServersStoppedOnDrop>) {
+        open.app.dirty = false;
+        let closed = self.close(open, out).ok();
+        let started_in = self.started_in.unwrap_or_default();
+        let lines = (self.notes.iter()).filter_map(|file| notes::farewell(file, &started_in));
+        self.left.notes = lines.collect();
+        (self.left, closed)
     }
 }
 

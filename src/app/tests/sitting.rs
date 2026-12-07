@@ -30,6 +30,11 @@ fn two_repositories(tag: &str) -> (Clones, Clones) {
     b.commit("a", "other.py", "y = 2\n");
     b.commit("a", "zz.txt", &long("FIRST", "LAST"));
     b.git("a", &["push", "-q", "origin", "other"]);
+    b.git("a", &["switch", "-q", "-c", "lone", "main"]);
+    std::fs::write(b.dir.join("a/aa.bin"), b"\0\x01\x02\0").unwrap();
+    b.commit("a", "only.py", "z = 3\n");
+    b.git("a", &["push", "-q", "origin", "lone"]);
+    b.git("a", &["switch", "-q", "other"]);
     (a, b)
 }
 
@@ -59,7 +64,33 @@ fn branch(repository: PathBuf, branch: &str, on_last_stop: bool) -> Target {
 }
 
 fn closed(sitting: &mut Sitting, open: Open) {
-    assert!(sitting.close(open, &mut Vec::new()).is_none(), "refused");
+    let Ok(servers_stopped_on_drop) = sitting.close(open, &mut Vec::new()) else {
+        panic!("refused");
+    };
+    drop(servers_stopped_on_drop);
+}
+
+fn plain(folder: &Path, file: &str) -> Target {
+    Target {
+        at: Opened {
+            project_root: folder.to_path_buf(),
+            shallow: false,
+            file: Some(folder.join(file)),
+            at: None,
+        },
+        review: None,
+        sample: None,
+    }
+}
+
+fn hold_down(a: &mut App) {
+    let t = Instant::now();
+    for i in 0..20 {
+        let at = t + Duration::from_millis(30) * i;
+        a.key_at(KeyEvent::new(KeyCode::Down, NONE), at);
+    }
+    let at = t + Duration::from_millis(30) * 20;
+    a.key_at(KeyEvent::new(KeyCode::Esc, NONE), at);
 }
 
 fn hear(open: &mut Open, heard: &Receiver<Msg>, done: impl Fn(&App) -> bool) -> Vec<PathBuf> {
@@ -133,6 +164,7 @@ fn one_sitting_leaves_a_review_in_one_repository_for_a_review_in_another() {
     assert!(s.contains("zz.txt") && !s.contains("b.py"), "{s}");
     assert!(b.app.notes.list.is_empty() && b.app.viewed.is_empty());
     note(&mut b.app, "why two");
+    press(&mut b.app, KeyCode::Char('m'), NONE);
 
     let settled = Instant::now() + Duration::from_millis(300);
     hear(&mut b, &heard, |_| Instant::now() > settled);
@@ -151,13 +183,12 @@ fn one_sitting_leaves_a_review_in_one_repository_for_a_review_in_another() {
     assert!(a.app.viewed.contains_key(Path::new("a.py")));
     assert_eq!(a.app.notes.list.len(), 1);
     press(&mut a.app, KeyCode::Down, NONE);
-    let left = sitting.quit(a, &mut Vec::new());
+    let (left, _) = sitting.quit(a, &mut Vec::new());
     let branches: Vec<_> = left.rows.iter().map(|(_, b, _)| b.as_str()).collect();
     assert_eq!(branches, ["work", "other", "work"]);
-    let lines: Vec<_> = left.notes.iter().map(|(_, line)| line.as_str()).collect();
     let of_b = ys.b().join(".git/merl/notes/other");
     assert_eq!(
-        lines,
+        left.notes,
         [
             "merl: 1 note for your agent in .git/merl/notes/work".to_owned(),
             format!("merl: 1 note for your agent in {}", of_b.display())
@@ -165,8 +196,89 @@ fn one_sitting_leaves_a_review_in_one_repository_for_a_review_in_another() {
         "a branch opened twice is named once, each by a path from where the sitting started"
     );
     assert!(a_root.join(".git/merl/notes/work").is_file() && of_b.is_file());
-    assert_eq!(left.pressed.get("m"), Some(&1), "{:?}", left.pressed);
+    assert_eq!(left.pressed.get("m"), Some(&2), "{:?}", left.pressed);
     assert_eq!(left.pressed.get("Enter"), Some(&1), "{:?}", left.pressed);
+}
+
+#[test]
+fn the_notes_lines_are_read_at_the_quit_from_where_the_sitting_started() {
+    let (xs, ys) = two_repositories("sitting-notes");
+    let (a_root, b_root) = (xs.dir.join("a"), ys.dir.join("a"));
+    let (mut sitting, _heard) = sitting(None);
+    for (root, name, text) in [
+        (&a_root, "work", "one"),
+        (&b_root, "other", "two"),
+        (&a_root, "work", "three"),
+    ] {
+        let mut open = sitting.open(branch(root.clone(), name, false)).unwrap();
+        screen(&mut open.app);
+        press(&mut open.app, KeyCode::Char('c'), NONE);
+        note(&mut open.app, text);
+        closed(&mut sitting, open);
+    }
+    let b = sitting
+        .open(branch(b_root.clone(), "other", false))
+        .unwrap();
+    let (left, _) = sitting.quit(b, &mut Vec::new());
+    let of_b = b_root.join(".git/merl/notes/other");
+    assert_eq!(
+        left.notes,
+        [
+            "merl: 2 notes for your agent in .git/merl/notes/work".to_owned(),
+            format!("merl: 1 note for your agent in {}", of_b.display())
+        ]
+    );
+
+    let (mut sitting, _heard) = self::sitting(None);
+    let a = sitting.open(branch(a_root.clone(), "work", false)).unwrap();
+    closed(&mut sitting, a);
+    std::fs::remove_file(a_root.join(".git/merl/notes/work")).unwrap();
+    let a = sitting.open(branch(a_root, "work", false)).unwrap();
+    let (left, _) = sitting.quit(a, &mut Vec::new());
+    assert_eq!(left.notes, [""; 0], "no line for notes that are gone");
+}
+
+#[test]
+fn a_folder_opened_twice_adds_up_its_misses_and_a_quit_saves_nothing() {
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let dir = dir.join(format!("merl-sitting-plain-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    let (proj, out) = (dir.join("proj"), dir.join("out"));
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(proj.join("long.txt"), "x\n".repeat(60)).unwrap();
+    std::fs::write(out.join("real.txt"), "before\n").unwrap();
+    std::os::unix::fs::symlink("../out/real.txt", proj.join("link.txt")).unwrap();
+    let (mut sitting, heard) = sitting(None);
+    let mut a = sitting.open(plain(&proj, "link.txt")).unwrap();
+    assert!(a.app.review.is_none() && a.app.tutor.is_none());
+    assert_eq!(a.app.buf.lines, ["before"]);
+    let settled = Instant::now() + Duration::from_millis(300);
+    hear(&mut a, &heard, |_| Instant::now() > settled);
+    std::fs::write(out.join("real.txt"), "after\n").unwrap();
+    hear(&mut a, &heard, |a| a.buf.lines == ["after"]);
+    a.app.jump_to(&proj.join("long.txt"), 1);
+    a.app.view_h = 10;
+    hold_down(&mut a.app);
+    let once = a.app.missed.clone();
+    assert!(!once.is_empty(), "a held Down misses a key");
+    closed(&mut sitting, a);
+
+    let mut a = sitting.open(plain(&proj, "long.txt")).unwrap();
+    a.app.view_h = 10;
+    hold_down(&mut a.app);
+    press(&mut a.app, KeyCode::Enter, NONE);
+    typed(&mut a.app, "z");
+    assert!(a.app.dirty && !a.app.conflict);
+    let (left, _) = sitting.quit(a, &mut Vec::new());
+    let twice: HashMap<_, _> = once.iter().map(|(k, n)| (*k, n * 2)).collect();
+    assert_eq!(left.missed, twice);
+    assert_eq!(
+        std::fs::read_to_string(proj.join("long.txt")).unwrap(),
+        "x\n".repeat(60),
+        "what the loop left unsaved the quit does not save"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -180,14 +292,14 @@ fn a_close_that_cannot_save_is_refused_and_only_the_quit_drops_the_edit() {
     press(&mut a.app, KeyCode::Enter, NONE);
     typed(&mut a.app, "z");
     std::fs::write(&file, "written by somebody else\n").unwrap();
-    let Some(mut a) = sitting.close(a, &mut Vec::new()) else {
+    let Err(mut a) = sitting.close(a, &mut Vec::new()) else {
         panic!("a close that cannot save went through");
     };
     assert_eq!(a.app.buf.lines, ["zx = 1"]);
     assert!(a.app.dirty && a.app.conflict);
     assert_eq!(a.app.rel_path(), "a.py");
     press(&mut a.app, KeyCode::Esc, NONE);
-    let left = sitting.quit(a, &mut Vec::new());
+    let (left, _) = sitting.quit(*a, &mut Vec::new());
     assert_eq!(left.rows.len(), 1, "the refused close recorded nothing");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
@@ -266,7 +378,7 @@ fn pictures_drawn_for_a_review_are_deleted_at_its_close_and_the_next_one_still_d
     assert!(String::from_utf8_lossy(&sent).contains("a=p,"), "drawn");
     "nord".clone_into(&mut a.app.theme);
     let mut out = Vec::new();
-    assert!(sitting.close(a, &mut out).is_none());
+    assert!(sitting.close(a, &mut out).is_ok());
     assert_eq!(out, b"\x1b_Ga=d,d=A,q=2\x1b\\");
     let mut b = sitting.open(branch(ys.b(), "other", false)).unwrap();
     assert!(b.app.diagrams.on(), "the terminal still draws pictures");
@@ -274,7 +386,7 @@ fn pictures_drawn_for_a_review_are_deleted_at_its_close_and_the_next_one_still_d
     let mut out = Vec::new();
     screen(&mut b.app);
     b.app.diagrams.flush(&mut out).unwrap();
-    sitting.quit(b, &mut out);
+    drop(sitting.quit(b, &mut out));
     assert_eq!(
         out, b"",
         "nothing of the review left is placed or deleted again"
@@ -285,14 +397,36 @@ fn pictures_drawn_for_a_review_are_deleted_at_its_close_and_the_next_one_still_d
 fn a_review_opens_on_its_last_stop_when_asked() {
     let (_xs, ys) = two_repositories("sitting-last");
     let (mut sitting, _heard) = sitting(None);
-    let b = sitting.open(branch(ys.b(), "other", true)).unwrap();
+    let b = sitting.open(branch(ys.b(), "other", false)).unwrap();
+    assert_eq!(b.app.review_status().unwrap(), "hunk 1/1  viewed 0/2");
+    closed(&mut sitting, b);
+    let mut b = sitting.open(branch(ys.b(), "other", true)).unwrap();
     assert_eq!(b.app.rel_path(), "zz.txt");
     assert_eq!(b.app.diff.hunks.len(), 2);
     assert_eq!(Some(&b.app.at()), b.app.diff.hunks.last());
     assert_eq!(b.app.review_status().unwrap(), "hunk 2/2  viewed 0/2");
+    press(&mut b.app, KeyCode::Char('m'), NONE);
+    assert_eq!(b.app.message, "viewed");
     closed(&mut sitting, b);
-    let b = sitting.open(branch(ys.b(), "other", false)).unwrap();
-    assert_eq!(b.app.review_status().unwrap(), "hunk 1/1  viewed 0/2");
+    let b = sitting.open(branch(ys.b(), "other", true)).unwrap();
+    assert_eq!(
+        b.app.rel_path(),
+        "other.py",
+        "as the first stop is the first unread one, the last is the last unread one"
+    );
+    closed(&mut sitting, b);
+
+    let lone = sitting.open(branch(ys.b(), "lone", false)).unwrap();
+    assert_eq!(files(&lone.app), ["aa.bin", "only.py"]);
+    assert_eq!(lone.app.rel_path(), "only.py");
+    assert_eq!(lone.app.message, "skipped 1 file without hunks");
+    closed(&mut sitting, lone);
+    let lone = sitting.open(branch(ys.b(), "lone", true)).unwrap();
+    assert_eq!(
+        (lone.app.rel_path().as_str(), lone.app.message.as_str()),
+        ("only.py", ""),
+        "nothing was passed on the way to a last stop"
+    );
 }
 
 #[test]
@@ -328,7 +462,12 @@ fn the_server_of_the_repository_left_stops_and_the_next_one_starts_in_its_own() 
     );
     let of_b = *pids(&log).last().unwrap();
     assert!(alive(of_b));
-    let left = sitting.quit(b, &mut Vec::new());
+    let (left, servers_stopped_on_drop) = sitting.quit(b, &mut Vec::new());
+    assert!(
+        alive(of_b),
+        "the quit hands back what it counted before the servers are waited for"
+    );
+    drop(servers_stopped_on_drop);
     assert!(!alive(of_b));
     let counted: Vec<_> = (left.counted.iter())
         .map(|(checkout, pressed)| {

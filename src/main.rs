@@ -284,11 +284,12 @@ fn run() -> Result<()> {
     if let Some(t) = &open.app.tutor {
         remove_sample_project_and_print_drill(t);
     }
-    let left = sitting.quit(open, &mut stdout());
-    for (_, line) in &left.notes {
+    let (left, servers_stopped_on_drop) = sitting.quit(open, &mut stdout());
+    for line in &left.notes {
         println!("{line}");
     }
     record_presses_and_reviews(&left);
+    drop(servers_stopped_on_drop);
     result
 }
 
