@@ -35,6 +35,7 @@ pub const LANGUAGES: &[Language] = &[
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];
 
+#[derive(Clone)]
 pub struct Machine {
     pub home: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,

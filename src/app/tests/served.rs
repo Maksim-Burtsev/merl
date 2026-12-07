@@ -33,7 +33,7 @@ fn served(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
     (dir, a, log)
 }
 
-fn got(log: &Path) -> Vec<Value> {
+pub(super) fn got(log: &Path) -> Vec<Value> {
     (std::fs::read_to_string(log).unwrap_or_default().lines())
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
@@ -45,14 +45,14 @@ fn methods(log: &Path) -> Vec<String> {
         .collect()
 }
 
-fn pids(log: &Path) -> Vec<u32> {
+pub(super) fn pids(log: &Path) -> Vec<u32> {
     (got(log).iter())
         .filter_map(|m| m["pid"].as_u64())
         .map(|p| u32::try_from(p).unwrap())
         .collect()
 }
 
-fn alive(pid: u32) -> bool {
+pub(super) fn alive(pid: u32) -> bool {
     std::process::Command::new("ps")
         .args(["-p", &pid.to_string()])
         .stdout(std::process::Stdio::null())
@@ -61,7 +61,7 @@ fn alive(pid: u32) -> bool {
         .success()
 }
 
-fn until(what: impl Fn() -> bool) {
+pub(super) fn until(what: impl Fn() -> bool) {
     let gives_up = Instant::now() + Duration::from_secs(30);
     while !what() {
         assert!(Instant::now() < gives_up, "never came");
