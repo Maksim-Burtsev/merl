@@ -241,6 +241,15 @@ fn start_tutor(app: &mut App, drill: Option<u16>, dir: PathBuf, servers: bool) -
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn start_servers(app: &mut App, config: &theme::Config, dir: PathBuf) {
+    let log = dirs::home_dir()
+        .unwrap_or_default()
+        .join(".cache/merl/servers.log");
+    let machine = servers::Machine::here(config.servers.clone());
+    app.background.servers = Some(app::served::Servers::new(dir, machine, log));
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn run() -> Result<()> {
     let cli = Cli::parse();
     if let Some(text) = report(&cli)? {
@@ -322,11 +331,7 @@ fn run() -> Result<()> {
     if cli.tutor || cli.drill.is_some() {
         start_tutor(&mut app, cli.drill, dir, config.language_servers)?;
     } else if config.language_servers {
-        let log = dirs::home_dir()
-            .unwrap_or_default()
-            .join(".cache/merl/servers.log");
-        let machine = servers::Machine::here(config.servers.clone());
-        app.background.servers = Some(app::served::Servers::new(dir, machine, log));
+        start_servers(&mut app, &config, dir);
     }
 
     let (tx, rx) = mpsc::channel();
