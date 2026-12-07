@@ -32,6 +32,7 @@ pub struct Act {
     silent: bool,
     exit: Option<i32>,
     stderr: String,
+    stderr_open_s: u64,
 }
 
 impl Table {
@@ -129,6 +130,14 @@ fn serve() {
         }
         out.flush().unwrap();
         if let Some(code) = act.exit {
+            if act.stderr_open_s > 0 {
+                std::process::Command::new("sleep")
+                    .arg(act.stderr_open_s.to_string())
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap();
+            }
             std::process::exit(code);
         }
     }

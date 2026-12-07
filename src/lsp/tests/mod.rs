@@ -365,6 +365,50 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
 }
 
 #[test]
+fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens() {
+    let s = Scratch::new("dying");
+    let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|n| s.root().join(n));
+    let mut server = s.start(&json!({
+        "textDocument/implementation": [{ "exit": 3, "silent": true, "stderr_open_s": 3 }],
+    }));
+    server.open(&a, "fn a() {}\n".into());
+    server.open(&c, "fn c() {}\n".into());
+    let first = server
+        .implementation(&c, "fn c() {}\n".into(), 0, 3)
+        .unwrap();
+    s.until(|got| (got.iter()).any(|m| m["method"] == "textDocument/implementation"));
+    let pid = s.pids()[0];
+    let by = Instant::now() + LONG;
+    while alive(pid) {
+        assert!(Instant::now() < by, "the stand-in never exited");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    server.close(&a);
+    server.open(&b, "fn b() {}\n".into());
+    let lost = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
+    assert_ne!(server.state(), State::Exited);
+    for asked in [first, lost] {
+        let gone = asked.answer.recv_timeout(LONG);
+        assert_eq!(gone, Err(RecvTimeoutError::Disconnected));
+    }
+    wait_for(&mut server, State::Exited);
+    let again = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
+    assert_eq!(answer(&again), Vec::new());
+    let pids = s.pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    let mut reopened: Vec<String> = s
+        .got()
+        .iter()
+        .skip_while(|m| m["pid"].as_u64() != Some(u64::from(pids[1])))
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .filter_map(|m| m["params"]["textDocument"]["uri"].as_str())
+        .filter_map(|uri| uri.rsplit('/').next().map(str::to_owned))
+        .collect();
+    reopened.sort();
+    assert_eq!(reopened, ["b.rs", "c.rs"]);
+}
+
+#[test]
 fn a_command_that_does_not_start_is_logged_tried_once_more_then_left_down() {
     let s = Scratch::new("missing");
     let launch = Launch {
