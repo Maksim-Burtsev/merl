@@ -1589,6 +1589,25 @@ fn a_whole_file_selection_copies_the_branch_s_file_however_it_was_made() {
             ((File(0), 0), ends),
             "Shift+arrows from line 1 to the end of the last line",
         ),
+        (
+            vec![
+                (KeyCode::Home, CTRL),
+                (KeyCode::Down, NONE),
+                (KeyCode::End, CTRL_SHIFT),
+            ],
+            ((File(0), 0), (Deleted(10, 0), 10)),
+            "line 1 to the end of the last red row",
+        ),
+        (
+            [
+                vec![(KeyCode::Home, CTRL)],
+                vec![(KeyCode::Down, SHIFT); 11],
+                vec![(KeyCode::End, SHIFT)],
+            ]
+            .concat(),
+            ((Deleted(0, 0), 0), ends),
+            "the first red row to the end of the last line",
+        ),
     ] {
         let got = copied(&mut a, &keys);
         assert_eq!(a.selection(), Some(span), "{how}");
@@ -1665,6 +1684,45 @@ fn a_selection_from_partway_through_the_outer_red_rows_keeps_every_row() {
         copied(&mut a, &[home, to_end]),
         branch_file("one\ntwo", 2),
         "and the whole file is the branch's"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_selection_a_column_short_of_line_1_or_the_last_line_keeps_every_row() {
+    let base = "alpha\nbeta\none\ntwo\nold\nolder\n";
+    let (dir, mut a) = copy_review("copy-column", base, "one\ntwo\n", "part.txt");
+    let home = (KeyCode::Home, CTRL);
+    let down = (KeyCode::Down, NONE);
+    let grow = (KeyCode::Down, SHIFT);
+    assert_eq!(
+        copied(
+            &mut a,
+            &[
+                home,
+                down,
+                down,
+                (KeyCode::Right, NONE),
+                (KeyCode::End, CTRL_SHIFT)
+            ]
+        ),
+        branch_file("ne\ntwo\nold\nolder", 4),
+        "from line 1's second column to the end of the last red row"
+    );
+    assert_eq!(
+        copied(
+            &mut a,
+            &[
+                home,
+                grow,
+                grow,
+                grow,
+                (KeyCode::End, SHIFT),
+                (KeyCode::Left, SHIFT)
+            ]
+        ),
+        branch_file("alpha\nbeta\none\ntw", 4),
+        "from the first red row to a column short of the last line's end"
     );
     drop(std::fs::remove_dir_all(dir));
 }
