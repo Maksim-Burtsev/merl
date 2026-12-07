@@ -1,0 +1,11 @@
+{
+  "name": "merl-lsp-bench-servers",
+  "private": true,
+  "dependencies": {
+    "basedpyright": "1.40.2",
+    "bash-language-server": "5.8.1",
+    "pyright": "1.1.414",
+    "typescript": "6.0.3",
+    "typescript-language-server": "6.1.0"
+  }
+}
