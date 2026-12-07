@@ -1712,6 +1712,26 @@ fn a_file_with_no_text_on_the_branch_still_copies_its_old_lines() {
 }
 
 #[test]
+fn a_file_deleted_on_the_branch_still_copies_its_old_text() {
+    let (dir, mut a) = repo_review(
+        "copy-gone",
+        &[("gone.txt", "k\nl\n")],
+        &[("gone.txt", None)],
+    );
+    a.jump_to(&dir.join("gone.txt"), 1);
+    assert_eq!(a.buf.lines, ["k", "l"]);
+    assert!(
+        a.diff.ghosts.is_empty(),
+        "the old text is the file, with no red rows"
+    );
+    assert_eq!(
+        copied(&mut a, &[(KeyCode::Char('a'), CTRL)]),
+        branch_file("k\nl", 2)
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
 fn ctrl_x_over_the_whole_file_with_red_rows_still_cuts_nothing() {
     let (dir, mut a) = copy_review("copy-cut", EDGE_BASE, &format!("{EDGE}\n"), "edge.py");
     let file = a.buf.lines.clone();
