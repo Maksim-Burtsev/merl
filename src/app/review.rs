@@ -7,7 +7,11 @@ use super::{
 use crate::reviews::{Session, Spot, Stop};
 
 impl App {
-    pub fn start_review(&mut self, mut review: git::Review) {
+    pub fn start_review(&mut self, review: git::Review) {
+        self.start_review_at(review, false);
+    }
+
+    pub fn start_review_at(&mut self, mut review: git::Review, last_stop: bool) {
         let note = review.note.take();
         self.viewed_branch = review.branch_name().map(str::to_owned);
         self.review = Some(review);
@@ -32,25 +36,24 @@ impl App {
         let stop = |f: &&git::ReviewFile| {
             !f.left_out(&self.viewed) && f.is_stop(&self.root, self.diagrams.on())
         };
-        let unread = (self.review.as_ref()).and_then(|r| {
-            r.files
-                .iter()
-                .filter(stop)
-                .find(|f| !self.ticked(&f.path))
-                .cloned()
-        });
+        let end = |files: &[git::ReviewFile], is: &dyn Fn(&&git::ReviewFile) -> bool| {
+            let mut files = files.iter();
+            let found = if last_stop {
+                files.rfind(is)
+            } else {
+                files.find(is)
+            };
+            found.cloned()
+        };
+        let files = self.review.as_ref().map_or(&[][..], |r| &r.files);
+        let unread = end(files, &|f| stop(f) && !self.ticked(&f.path));
         let all_viewed = unread.is_none();
-        let first = unread.or_else(|| (self.review.as_ref())?.files.iter().find(stop).cloned());
+        let first = unread.or_else(|| end(files, &stop));
         let first_stop = first.as_ref().map(|f| f.path.clone());
         if self.buf.path.is_none() {
-            let skipped_stop = || {
-                let mut files = (self.review.as_ref())?.files.iter();
-                files
-                    .find(|f| f.is_stop(&self.root, self.diagrams.on()))
-                    .cloned()
-            };
+            let skipped_stop = || end(files, &|f| f.is_stop(&self.root, self.diagrams.on()));
             if let Some(f) = first.or_else(skipped_stop) {
-                self.open_review_file(&f, false);
+                self.open_review_file(&f, last_stop);
                 self.remember_hunk();
             } else if let Some(p) =
                 (self.review.as_ref()).and_then(|r| r.first_file(&self.root, self.diagrams.on()))
@@ -62,7 +65,7 @@ impl App {
             self.notes.home = self.rel_current();
         }
         self.walked_here = first_stop.is_some() && self.rel_current() == first_stop;
-        if let (Some(r), Some(rel)) = (&self.review, self.rel_current()) {
+        if !last_stop && let (Some(r), Some(rel)) = (&self.review, self.rel_current()) {
             let walked: Vec<_> = (r.files.iter())
                 .filter(|f| !f.left_out(&self.viewed))
                 .collect();

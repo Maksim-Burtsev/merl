@@ -327,11 +327,14 @@ impl Diagrams {
         Ok(())
     }
 
-    pub fn clear(&self, out: &mut impl Write) -> io::Result<()> {
+    pub fn clear(&mut self, out: &mut impl Write) -> io::Result<()> {
         if !self.sent.is_empty() || !self.stale.is_empty() {
             out.write_all(b"\x1b_Ga=d,d=A,q=2\x1b\\")?;
             out.flush()?;
         }
+        self.sent.clear();
+        self.stale.clear();
+        self.shown.clear();
         Ok(())
     }
 }
