@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+D=${1:-${MERL_LSP_SERVERS_HOME:-$HOME/.cache/merl-d-bench/servers}}
+B=$D/lsp-bench
+RUST_ANALYZER=2026-11-30
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a ;;
+  Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41 ;;
+  Linux-x86_64) target=x86_64-unknown-linux-gnu sum=15adb90cfe2abc96b96806de31f644e3230cc47e632c3da9af1912d0f53f1ba7 ;;
+  Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7 ;;
+  *) echo "install-servers: no rust-analyzer is pinned for $(uname -sm)" >&2; exit 1 ;;
+esac
+mkdir -p "$B" "$D/path"
+cp "$HERE/servers/package.json" "$HERE/servers/package-lock.json" "$B/"
+npm ci --prefix "$B" --ignore-scripts --no-audit --no-fund
+curl -fsSL "https://github.com/rust-lang/rust-analyzer/releases/download/$RUST_ANALYZER/rust-analyzer-$target.gz" \
+  -o "$B/rust-analyzer.new.gz"
+echo "$sum  $B/rust-analyzer.new.gz" | shasum -a 256 -c -
+gunzip -f "$B/rust-analyzer.new.gz"
+chmod +x "$B/rust-analyzer.new"
+mv -f "$B/rust-analyzer.new" "$B/rust-analyzer"
+ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
+ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
+ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
+ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
+ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
+for server in rust-analyzer typescript-language-server bash-language-server; do
+  echo "$server: $("$D/path/$server" --version)"
+done
+for server in pyright basedpyright; do
+  test -x "$D/path/$server-langserver"
+  echo "$server-langserver $(node -p "require('$B/node_modules/$server/package.json').version")"
+done
