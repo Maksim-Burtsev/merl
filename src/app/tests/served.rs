@@ -552,21 +552,40 @@ fn the_file_of_presses_holds_no_word_and_no_path() {
 }
 
 #[test]
-fn d_on_a_deleted_line_in_review_says_no_definition() {
+fn d_on_a_deleted_line_or_file_in_review_says_deleted_unless_servers_are_off() {
     let (dir, mut a) = orders_review("served-deleted");
     let log = serve(&mut a, &json!({}));
     let service = dir.join("app/services/orders.py");
-    on_deleted(
-        &mut a,
-        &service,
-        "get_order_with_items",
-        "get_order_with_items",
-    );
-    let from = a.at();
-    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
-    assert_eq!((a.at(), a.message.as_str()), (from, "no definition"));
+    let legacy = dir.join("app/legacy.py");
+    let on_line = |a: &mut App| {
+        on_deleted(a, &service, "get_order_with_items", "get_order_with_items");
+    };
+    let on_file = |a: &mut App| {
+        a.jump_to(&legacy, 2);
+        a.col = a.line_str().find("key").unwrap();
+    };
+    for go in [&on_line as &dyn Fn(&mut App), &on_file] {
+        go(&mut a);
+        let from = (a.buf.path.clone(), a.at());
+        press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+        let here = (a.buf.path.clone(), a.at());
+        assert_eq!((here, a.message.as_str()), (from, "deleted"));
+    }
     assert!(!methods(&log).contains(&"textDocument/definition".to_owned()));
-    assert_eq!(counted(&mut a), ["no answer/Python//-"]);
+    assert_eq!(counted(&mut a), ["deleted/Python//-"; 2]);
+    a.background.servers = None;
+    on_line(&mut a);
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert_eq!(
+        a.line_str(),
+        "    def get_order_with_items(self, order_id):",
+        "{}",
+        a.message
+    );
+    on_file(&mut a);
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert_eq!(a.line_str(), "def get(key):", "{}", a.message);
+    drop(std::fs::remove_dir_all(dir));
 }
 
 #[test]

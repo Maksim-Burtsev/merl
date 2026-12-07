@@ -329,6 +329,6 @@ fn d_on_a_deleted_line_says_what_a_server_says_there_though_a_row_sits_at_its_pl
     a.recorded = Some(Recording::parse(&row.to_string()));
     press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
     assert_eq!((a.at(), a.message.clone()), served);
-    assert_eq!(served.0, from);
+    assert_eq!(served, (from, "deleted".to_owned()));
     std::fs::remove_dir_all(dir).unwrap();
 }
