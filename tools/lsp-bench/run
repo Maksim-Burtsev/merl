@@ -12,6 +12,9 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
+from contextlib import redirect_stdout
+from io import StringIO
 from urllib.parse import quote, unquote
 
 sys.dont_write_bytecode = True
@@ -31,7 +34,7 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact"}
-ROOTED = "merl roots the file's server below the top, the referees at the top"
+ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
 def table(name):
@@ -57,7 +60,10 @@ def fresh(pool, seed, langs):
 
 def ensure(cache, p):
     d = os.path.join(cache, p["name"])
-    if not os.path.isdir(d):
+    origin = subprocess.run(["git", "-C", d, "remote", "get-url", "origin"], capture_output=True,
+                            text=True).stdout.strip() if os.path.isdir(os.path.join(d, ".git")) else None
+    if origin != p["url"]:
+        shutil.rmtree(d, ignore_errors=True)
         depth = ["--filter=blob:none"] if p["commit"] else ["--depth", "1"]
         subprocess.run(["git", "clone", "-q", *depth, p["url"], d], check=True)
     if p["commit"] and subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True,
@@ -95,32 +101,41 @@ def draw(root, lang, ext, seed, n):
     return cursors
 
 
-def server_env():
-    keep = ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "LANG", "TMPDIR")
-    return [[k, os.environ[k]] for k in keep if k in os.environ]
+def server_env(home):
+    real = os.path.expanduser("~")
+    env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
+    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go")):
+        env[key] = os.environ.get(key, os.path.join(real, folder))
+    return [[k, v] for k, v in {**env, "HOME": home}.items()]
 
 
-def job_for(spec, servers, top, cursors, out, log):
+def servers_path(environ):
+    return environ.get("MERL_LSP_SERVERS") or os.path.join(
+        environ.get("MERL_LSP_SERVERS_HOME") or os.path.expanduser("~/.cache/merl-d-bench/servers"), "path")
+
+
+def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
-    return {"top": top, "cmd": cmd, "env": server_env(), "options": spec["options"],
+    return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
 
 
 class Meter:
     def __init__(self, pid):
-        self.pid, self.client, self.servers, self.most_servers, self.below = pid, 0, 0, 0, set()
+        self.pid, self.client, self.servers, self.most_servers, self.below = pid, 0, 0, 0, {}
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.poll, daemon=True)
         self.thread.start()
 
     def poll(self):
         while not self.done.wait(0.25):
-            rows = [r.split() for r in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True,
-                                                      text=True).stdout.strip().split("\n")]
-            kids, rss = {}, {}
-            for pid, ppid, kb in (map(int, r) for r in rows if len(r) == 3):
+            rows = [r.split() for r in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss=,lstart="],
+                                                      capture_output=True, text=True).stdout.strip().split("\n")]
+            kids, rss, starts = {}, {}, {}
+            for r in (r for r in rows if len(r) > 3):
+                pid, ppid, kb = map(int, r[:3])
                 kids.setdefault(ppid, []).append(pid)
-                rss[pid] = kb
+                rss[pid], starts[pid] = kb, " ".join(r[3:])
             below, todo = [], list(kids.get(self.pid, []))
             while todo:
                 p = todo.pop()
@@ -130,7 +145,7 @@ class Meter:
             self.client = max(self.client, rss.get(self.pid, 0))
             self.servers = max(self.servers, sum(rss.get(p, 0) for p in below))
             self.most_servers = max(self.most_servers, len(tops))
-            self.below.update(below)
+            self.below.update({p: starts[p] for p in below})
 
     def stop(self):
         self.done.set()
@@ -339,8 +354,51 @@ def selftest():
         ("only this one answers", ROOTED): 1, ("only this one answers", "no cause named"): 1}, \
         "a difference on a file the client roots below the top is put down to its root"
     merl = [{**r, "placed": True, "outcome": "jump"} for r in client]
-    assert [v[1:3] for v in judged(merl, "/p", bare, "/q", {"b/c.rs"})] == [
-        ("only merl answers", ROOTED), ("only merl answers", "merl: jump")], "and so is merl's"
+    verdicts = judged(merl, "/p", bare, "/q", {"b/c.rs"})
+    assert [v[1:3] for v in verdicts] == [
+        ("only merl answers", "the client roots the file's server below the top, the referees at the top"),
+        ("only merl answers", "merl: jump")], "and so is merl's, named by the root that was measured: the client's"
+    unplaced = [{"file": "b/c.rs", "line": 0, "col": 0, "said": "the picker did not show the file"}]
+    assert [v[1:3] for v in judged(unplaced, "/p", bare[:1], "/q", {"b/c.rs"})] == [
+        ("not placed", "the picker did not show the file")], "a cursor merl was not pressed on keeps its own cause"
+    for shown in (True, False):
+        with redirect_stdout(StringIO()) as printed:
+            print_judged(verdicts, "bare", shown)
+        assert ("c.rs:1:1" in printed.getvalue()) == shown, "the fresh draw prints no row"
+    answered = [{"file": "a", "line": 0, "col": 0, "places": [["/p/a", 1, 0]], "first_us": 1000, "again_us": again,
+                 "since_start_us": 5} for again in (None, 2000)]
+    assert summary(answered, "/p")["again_p90"] == 2.0, "a cursor merl could not place again has no again time"
+    nan, limits = float("nan"), {"again_p90_ms_over_bare": 50, "first_p90_ms_over_bare": 250}
+    assert slower("p", "merl pressed", {"again_p90": nan, "first_p90": 3}, {"again_p90": 1, "first_p90": 3},
+                  limits) == ["p: merl pressed again_p90 nan ms, bare 1 ms"], "no time where bare has one is a failure"
+    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH"} <= dict(
+        server_env("/h")).keys(), "every player's servers see the bench's HOME and the real toolchains"
+    assert [servers_path(e) for e in ({"MERL_LSP_SERVERS": "/s/path"}, {"MERL_LSP_SERVERS_HOME": "/s"})] == [
+        "/s/path", "/s/path"], "run finds the installer's folder by the installer's variable"
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "x.jsonl")
+        with open(out, "w") as f:
+            f.write('{"file": "stale"}\n')
+        assert played(out, lambda: {"servers": 0}) == ([], {"servers": 0}), "a player that writes no rows has none"
+
+        def broke():
+            raise subprocess.CalledProcessError(1, ["tmux", "send-keys", "src/drawn.py"])
+
+        with redirect_stdout(StringIO()) as printed:
+            assert guarded("rust-1", True, d, broke) == ["rust-1: broke"]
+        kept = open(os.path.join(d, "rust-1.traceback")).read()
+        assert "drawn" not in printed.getvalue() and "src/drawn.py" in kept, \
+            "a fresh project that breaks prints none of its rows; its traceback stays in the draw's cache"
+        git = ["git", "-c", "user.name=b", "-c", "user.email=b@b", "-c", "commit.gpgsign=false"]
+        for name in ("a", "b"):
+            subprocess.run([*git, "init", "-q", os.path.join(d, name)], check=True)
+            subprocess.run([*git, "-C", os.path.join(d, name), "commit", "-q", "--no-verify", "--allow-empty", "-m",
+                            name], check=True)
+        for name in ("a", "b"):
+            clone = ensure(os.path.join(d, "cache"), {"name": "python-1", "url": "file://" + os.path.join(d, name),
+                                                      "commit": None})
+            assert subprocess.run(["git", "-C", clone, "log", "-1", "--format=%s"], capture_output=True,
+                                  text=True).stdout.strip() == name, "a fresh row plays its own repository"
     pool = [{"lang": lang, "url": f"{lang}/{i}"} for lang in ("python", "rust") for i in range(9)]
     draws = [fresh(pool, f"2026-W{n}", ["python", "rust"]) for n in range(10, 30)]
     assert fresh(pool, "2026-W10", ["python", "rust"]) == draws[0], "a seed draws the same projects and cursors again"
@@ -408,6 +466,31 @@ def classes(rows, ref_rows, top, ref_top, below=frozenset()):
     return out, causes
 
 
+def slower(name, who, c, b, limits):
+    return [f"{name}: {who} {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms" for k, lim in (
+        ("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare"))
+        if c[k] - b[k] > limits[lim] or c[k] != c[k] and b[k] == b[k]]
+
+
+def played(out, play):
+    if os.path.exists(out):
+        os.remove(out)
+    meters = play()
+    return ([json.loads(l) for l in open(out)] if os.path.exists(out) else []), meters
+
+
+def guarded(name, quiet, out, work):
+    if not quiet:
+        return work()
+    try:
+        return work()
+    except Exception:
+        with open(os.path.join(out, f"{name}.traceback"), "w") as f:
+            traceback.print_exc(file=f)
+        print(f"\n{name}: broke; its traceback stays in the draw's cache")
+        return [f"{name}: broke"]
+
+
 def copy(src, dst):
     if os.path.exists(dst):
         shutil.rmtree(dst)
@@ -419,7 +502,7 @@ def copy(src, dst):
 def server_named(servers, spec):
     program = os.path.join(servers, spec["cmd"][0])
     version = subprocess.run([program, "--version"], capture_output=True, text=True,
-                             env=dict(server_env())).stdout.strip().split("\n")[0]
+                             env=dict(server_env(os.path.expanduser("~")))).stdout.strip().split("\n")[0]
     return f"{os.path.realpath(program)} {version}"
 
 
@@ -430,7 +513,7 @@ def judged(rows, top, ref_rows, ref_top, below=frozenset()):
         row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
         got, want = places(row, top), places(ref, ref_top)
         kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"]}, got, want)
-        if kind not in ("same", *pressed.UNSCORED) and ref["file"] in below:
+        if ref["file"] in below and kind not in ("same", "not placed", *pressed.UNSCORED):
             cause = ROOTED
         out.append((ref, kind, cause, got, want))
     return out
@@ -458,7 +541,7 @@ def print_judged(verdicts, ref, rows_shown):
 
 
 def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown):
-    failed, results = [], {}
+    failed, results, home = [], {}, os.path.join(cache, "home", name)
     for player in a.players.split(","):
         needs = {"client": ("--client-bin", a.client_bin), "merl": ("--merl", a.merl)}.get(player)
         if needs and not needs[1]:
@@ -466,21 +549,18 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
             continue
         top = copy(clone, os.path.join(cache, "play", f"{name}-{player}"))
         out = os.path.join(cache, "out", f"{name}-{player}.jsonl")
-        job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"))
+        job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"), home)
         job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
         json.dump(job, open(job_file, "w"))
         if player == "merl":
-            home = os.path.join(cache, "home", name)
             shutil.rmtree(home, ignore_errors=True)
-            if os.path.exists(out):
-                os.remove(out)
-        meters = {"bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
-                  "client": lambda: play_client(job, job_file, a.client_bin),
-                  "merl": lambda: pressed.play(job, lang, os.path.abspath(a.merl), home, Meter)}[player]()
+        rows, meters = played(out, {
+            "bare": lambda: play_bare(job), "nvim": lambda: play_nvim(job, job_file, cache),
+            "client": lambda: play_client(job, job_file, a.client_bin),
+            "merl": lambda: pressed.play(job, lang, os.path.abspath(a.merl), home, Meter, a.minutes)}[player])
         if meters is None:
             print(f"  merl: not played, `merl --servers` names no {spec['cmd'][0]} for {lang}")
             continue
-        rows = [json.loads(l) for l in open(out)] if os.path.exists(out) else []
         results[player] = (rows, top, meters)
         s = summary(rows, top)
         kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
@@ -498,8 +578,6 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
             print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
             for (kind, cause), n in causes.items():
                 print(f"    {n} {kind}: {cause}")
-    over = lambda who, c, b: [f"{name}: {who} {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms" for k, lim in (
-        ("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare")) if c[k] - b[k] > limits[lim]]
     if "client" in results:
         c_rows, c_top, _ = results["client"]
         for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
@@ -511,16 +589,17 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
             if scored and same / len(scored) < limits[key]:
                 failed.append(f"{name}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
         if "bare" in results:
-            failed += over("client", summary(c_rows, c_top), summary(*results["bare"][:2]))
+            failed += slower(name, "client", summary(c_rows, c_top), summary(*results["bare"][:2]), limits)
     if "merl" in results:
         m_rows, m_top, m = results["merl"]
         if m["witness"]:
             failed.append(f"{name}: merl pressed, {m['witness']}")
         if m["left"]:
-            failed.append(f"{name}: {m['left']} processes of merl's servers outlived it")
-        print(f"  merl pressed: its times are merl's own count file's, "
-              f"{m['witness'] or 'which names the outcome the screen showed on every press'}; "
-              f"{m['left']} server processes left after it quit")
+            failed.append(f"{name}: {m['left']} processes of merl's servers outlived it, killed")
+        clock = "the polled screen's, not judged" if m["witness"] else "merl's own count file's"
+        print(f"  merl pressed: its times are {clock}, "
+              f"{m['witness'] or 'which agrees with every outcome the screen showed'}; "
+              f"{m['left']} server processes outlived it and were killed")
         for ref, key in (("bare", "same_as_bare"), ("nvim", "same_as_nvim_of_what_nvim_answers")):
             if ref not in results:
                 continue
@@ -531,8 +610,8 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
             same = sum(1 for v in scored if v[1] == "same")
             if scored and same / len(scored) < limits[key]:
                 failed.append(f"{name}: merl pressed same as {ref} {same}/{len(scored)} < {limits[key]}")
-        if "bare" in results:
-            failed += over("merl pressed", summary(m_rows, m_top), summary(*results["bare"][:2]))
+        if "bare" in results and not m["witness"]:
+            failed += slower(name, "merl pressed", summary(m_rows, m_top), summary(*results["bare"][:2]), limits)
     return failed
 
 
@@ -552,11 +631,12 @@ def main():
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
-    ap.add_argument("--servers", default=os.environ.get("MERL_LSP_SERVERS",
-                                                        os.path.expanduser("~/.cache/merl-d-bench/servers/path")))
+    ap.add_argument("--servers", default=servers_path(os.environ),
+                    help="the servers' path/ (MERL_LSP_SERVERS, else MERL_LSP_SERVERS_HOME/path, the installer's)")
     ap.add_argument("--client-bin", help="merl's test binary (cargo test --release --no-run --bin merl)")
     ap.add_argument("--nvim", default=shutil.which("nvim") or "/opt/homebrew/bin/nvim")
-    ap.add_argument("--minutes", type=int, default=20, help="a player is killed after this long")
+    ap.add_argument("--minutes", type=int, default=20, help="Neovim and the client are killed after this long, and "
+                                                             "merl presses no cursor after it")
     ap.add_argument("--cursors", type=int, help="fewer cursors than pinned.tsv says, for a quick look")
     a = ap.parse_args()
     if a.selftest:
@@ -576,12 +656,16 @@ def main():
     for p in fresh(table("pool.tsv"), a.seed, langs) if a.set == "fresh" else table("pinned.tsv"):
         if p["lang"] not in langs:
             continue
-        spec = specs[p["lang"]]
-        clone = ensure(cache, p)
-        cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
-        shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
-        print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")
-        failed += play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, a.set == "pinned")
+
+        def work():
+            spec = specs[p["lang"]]
+            clone = ensure(cache, p)
+            cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
+            shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
+            print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")
+            return play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, a.set == "pinned")
+
+        failed += guarded(p["name"], a.set == "fresh", os.path.join(cache, "out"), work)
     print("\n" + ("\n".join(["over the thresholds:"] + failed) if failed else "within the thresholds"))
     return 1 if failed else 0
 
