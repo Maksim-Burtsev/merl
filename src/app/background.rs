@@ -651,7 +651,7 @@ impl App {
 }
 
 fn naming(message: &str, name: &str) -> Option<(String, std::ops::Range<usize>)> {
-    let at = message.rfind(name).filter(|_| !name.is_empty())?;
+    let at = message.rfind(name)?;
     Some((message.to_owned(), at..at + name.len()))
 }
 

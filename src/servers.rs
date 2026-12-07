@@ -60,7 +60,7 @@ pub const LANGUAGES: &[Language] = &[
         ],
         ready: Ready::Initialized,
         options: || Value::Null,
-        settings: |python| json!({ "python": { "pythonPath": python } }),
+        settings: |python| json!({ "python": { "pythonPath": python.and_then(Path::to_str) } }),
     },
     Language {
         name: "Rust",
@@ -364,10 +364,16 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
             .any(|d| d.join("node_modules").is_dir())
     });
     let mut out = String::new();
+    let mut listed: Vec<&Language> = Vec::new();
     for lang in LANGUAGES {
         if !lang.ids.iter().any(|id| ids.contains(id)) {
             continue;
         }
+        if let Some(first) = listed.iter().find(|l| l.key == lang.key) {
+            out.push_str(&row(lang.name, format!("the same as {}", first.name)));
+            continue;
+        }
+        listed.push(lang);
         match find(lang, &folder, machine) {
             Found::Server(s) => {
                 let name = s.program.file_name().unwrap_or_default().to_string_lossy();
@@ -397,7 +403,7 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
                 }
             }
         }
-        if lang.name == TYPESCRIPT.name && without_node_modules {
+        if lang.key == TYPESCRIPT.key && without_node_modules {
             out.push_str(&row("", "no node_modules in this worktree".into()));
         }
     }

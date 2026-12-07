@@ -331,6 +331,14 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         (PYTHON.ready, RUST.ready, TYPESCRIPT.ready),
         (Ready::Initialized, Ready::Quiescent, Ready::Initialized)
     );
+    let not_utf8: &OsStr =
+        std::os::unix::ffi::OsStrExt::from_bytes(b"/home/u/\xff/.venv/bin/python");
+    let not_utf8 = Path::new(not_utf8);
+    assert_eq!(
+        (PYTHON.settings)(Some(not_utf8)),
+        json!({ "python": { "pythonPath": null } }),
+        "an interpreter whose path is not UTF-8 is not sent, and merl --servers does not panic"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -386,10 +394,12 @@ fn the_client_s_bench_launches_each_server_as_merl_does() {
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     for lang in [PYTHON, RUST, &TYPESCRIPT] {
         let spec = &bench[lang.key];
-        let program = spec["cmd"][0].as_str().unwrap();
+        let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
+            .filter_map(Value::as_str)
+            .collect();
         assert!(
-            lang.programs.iter().any(|(p, _)| *p == program),
-            "{program}"
+            (lang.programs.iter()).any(|(p, args)| [&[*p][..], args].concat() == cmd),
+            "{cmd:?}"
         );
         assert_eq!(spec["quiescent"] == true, lang.ready == Ready::Quiescent);
         let options = Some((lang.options)()).filter(|o| !o.is_null());
@@ -683,6 +693,17 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         listing(&dir.join("windows"), false, &m),
         "Python     no program at /no/pylsp\n"
     );
+    std::fs::create_dir_all(dir.join("menus")).unwrap();
+    std::fs::write(dir.join("menus/menu.js"), "\n").unwrap();
+    program(&dir.join("bin/typescript-language-server"));
+    assert_eq!(
+        listing(&dir.join("menus"), false, &m),
+        format!(
+            "JavaScript typescript-language-server  {}\n",
+            dir.join("bin/typescript-language-server").display()
+        ),
+        "JavaScript alone gets the server's row"
+    );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),
         format!(
@@ -700,7 +721,7 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
 }
 
 #[test]
-fn a_worktree_lacks_node_modules_only_for_typescript_and_up_to_its_top() {
+fn a_worktree_lacks_node_modules_only_for_typescript_or_javascript_and_up_to_its_top() {
     let dir = scratch("listing-ts");
     let main = dir.join("main");
     std::fs::create_dir_all(&main).unwrap();
@@ -733,13 +754,20 @@ fn a_worktree_lacks_node_modules_only_for_typescript_and_up_to_its_top() {
         listing(&wt.join("web"), false, &m),
         "TypeScript off in config.toml
            no node_modules in this worktree
-JavaScript off in config.toml
+JavaScript the same as TypeScript
 "
+    );
+    std::fs::create_dir_all(wt.join("scripts")).unwrap();
+    std::fs::write(wt.join("scripts/build.mjs"), "\n").unwrap();
+    assert_eq!(
+        listing(&wt.join("scripts"), false, &m),
+        "JavaScript off in config.toml\n           no node_modules in this worktree\n",
+        "JavaScript alone is served by the same server, so the note goes with it"
     );
     std::fs::create_dir_all(wt.join("node_modules")).unwrap();
     assert_eq!(
         listing(&wt.join("web"), false, &m),
-        "TypeScript off in config.toml\nJavaScript off in config.toml\n"
+        "TypeScript off in config.toml\nJavaScript the same as TypeScript\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

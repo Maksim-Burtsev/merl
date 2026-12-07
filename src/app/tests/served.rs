@@ -1059,7 +1059,7 @@ fn typescript_and_javascript_of_one_project_go_to_one_server_launched_for_typesc
     );
     a.no_external();
     let vanilla = dir.join("src/vanilla.ts");
-    let items = json!({ "items": [{ "section": "python" }] });
+    let items = json!({ "items": [{ "section": "python" }, { "section": "" }] });
     let ask = json!({ "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": items });
     let on = json!({
         "initialized": [{ "send": [ask] }],
@@ -1105,10 +1105,15 @@ fn typescript_and_javascript_of_one_project_go_to_one_server_launched_for_typesc
     let reply = all
         .iter()
         .find(|m| m["id"] == "c" && m.get("method").is_none());
+    let reply = &reply.unwrap()["result"];
+    assert_eq!(reply[0], Value::Null, "no Python settings");
     assert_eq!(
-        reply.unwrap()["result"],
-        json!([null]),
-        "no Python settings"
+        (
+            &reply[1]["typescript"]["tsserver"]["useSyntaxServer"],
+            &reply[1]["vtsls"]["autoUseWorkspaceTsdk"]
+        ),
+        (&json!("never"), &json!(true)),
+        "all of them for the empty section, as vtsls asks"
     );
     assert_eq!(
         counted(&mut a),
@@ -1159,4 +1164,54 @@ fn with_no_typescript_server_d_names_the_language_of_the_file() {
         counted(&mut a),
         ["no server/TypeScript//-", "no server/JavaScript//-"]
     );
+}
+
+#[test]
+fn rust_analyzer_is_asked_only_once_it_says_it_is_quiescent() {
+    let (dir, mut a) = project_app(
+        "served-rust",
+        &[
+            ("Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("src/main.rs", "fn main() {\n    run();\n}\n\nfn run() {}\n"),
+        ],
+    );
+    a.no_external();
+    let main = dir.join("src/main.rs");
+    let on = definition(&at_(&uri(&main), 4, 3));
+    let log = serve_as(&mut a, &on, ("rust", "rust-analyzer"));
+    d_on(&mut a, "src/main.rs", "run|();");
+    std::thread::sleep(Duration::from_millis(300));
+    a.tick();
+    assert_eq!(a.message, "searching\u{2026} rust-analyzer is loading");
+    assert!(
+        !methods(&log).contains(&"textDocument/definition".to_owned()),
+        "asked before it reported itself quiescent"
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    let experimental = &initialize["params"]["capabilities"]["experimental"];
+    assert_eq!(experimental["serverStatusNotification"], true);
+}
+
+#[test]
+fn python_s_server_is_told_the_project_s_interpreter() {
+    let (dir, mut a) = project_app(
+        "served-venv",
+        &[
+            ("pyproject.toml", ""),
+            ("m.py", "x = 1\n"),
+            (".venv/bin/python", ""),
+        ],
+    );
+    a.no_external();
+    let items = json!({ "items": [{ "section": "python" }] });
+    let ask = json!({ "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": items });
+    let log = serve(&mut a, &json!({ "initialized": [{ "send": [ask] }] }));
+    a.jump_to(&dir.join("m.py"), 1);
+    a.tick();
+    let the_reply = |m: &Value| m["id"] == "c" && m.get("method").is_none();
+    until(|| got(&log).iter().any(the_reply));
+    let reply = got(&log).into_iter().find(the_reply).unwrap();
+    let python = dir.join(".venv/bin/python");
+    assert_eq!(reply["result"], json!([{ "pythonPath": python }]));
 }

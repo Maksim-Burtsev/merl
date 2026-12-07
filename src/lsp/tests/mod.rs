@@ -71,7 +71,7 @@ fn a_node_script_is_javascript_by_its_first_line() {
 }
 
 #[test]
-fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_jsconfig_or_package_json() {
+fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
     let s = Scratch::new("ts-root");
     let top = s.root();
     let touch = |f: &str| {
@@ -82,39 +82,60 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_jsconfig_or_package_j
     touch(".git/HEAD");
     touch("tsconfig.json");
     touch("packages/ui/package.json");
-    touch("packages/ui/src/button.tsx");
+    touch("packages/api/package.json");
+    touch("packages/api/tsconfig.json");
     touch("site/jsconfig.json");
-    touch("site/js/menu.js");
-    touch("scripts/build.mjs");
     let root = |f: &str| root(&top.join(f), &top, []);
     assert_eq!(root("src/index.ts"), top);
     assert_eq!(
         root("packages/ui/src/button.tsx"),
-        top.join("packages/ui"),
-        "the nearest of the three wins, a package.json under a tsconfig.json included"
+        top,
+        "a package.json under a tsconfig.json is no root: tsserver looks for a file's tsconfig \
+         no higher than the root"
     );
+    assert_eq!(root("packages/api/src/main.ts"), top.join("packages/api"));
     assert_eq!(root("site/js/menu.js"), top.join("site"));
     assert_eq!(root("scripts/build.mjs"), top);
     touch("node_modules/zod/package.json");
+    touch("node_modules/zod/tsconfig.json");
     touch("node_modules/@types/node/package.json");
-    let ui = top.join("packages/ui");
+    let api = top.join("packages/api");
     for dependency in [
         "node_modules/zod/index.d.ts",
         "node_modules/@types/node/fs.d.ts",
     ] {
         assert_eq!(
-            super::root(&top.join(dependency), "typescript", &top, [&ui]),
+            super::root(&top.join(dependency), "typescript", &top, [&api]),
             top,
             "{dependency}: a package in node_modules is never a root of its own"
         );
     }
-    let inside = top.join("node_modules/zod");
+    touch("pyproject.toml");
+    touch("node_modules/node-gyp/gyp/pyproject.toml");
+    let gyp = top.join("node_modules/node-gyp/gyp/pylib/gyp/input.py");
     assert_eq!(
-        super::root(&inside.join("index.d.ts"), "typescript", &inside, []),
-        inside,
-        "unless merl was opened there"
+        super::root(&gyp, "python", &top, []),
+        top,
+        "in every language"
+    );
+    let inside = top.join("node_modules/lit");
+    touch("node_modules/lit/packages/core/package.json");
+    assert_eq!(
+        super::root(
+            &inside.join("packages/core/index.ts"),
+            "typescript",
+            &inside,
+            []
+        ),
+        inside.join("packages/core"),
+        "unless merl was opened inside node_modules"
     );
     std::fs::remove_file(top.join("tsconfig.json")).unwrap();
+    assert_eq!(
+        root("packages/ui/src/button.tsx"),
+        top.join("packages/ui"),
+        "with no tsconfig or jsconfig above it, the nearest package.json"
+    );
     assert_eq!(root("scripts/build.mjs"), top, "else the repository");
 }
 

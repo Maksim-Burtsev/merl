@@ -277,7 +277,7 @@ pub fn root<'a>(
             .find(|d| names.iter().any(|n| d.join(n).exists()))
             .map(|d| d.to_path_buf())
     };
-    let nearest = found(markers);
+    let nearest = markers.iter().find_map(|tier| found(tier));
     let workspace = (language_id == "rust")
         .then(|| workspace(nearest.as_deref()?, &dirs))
         .flatten();
@@ -318,15 +318,15 @@ fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
     })
 }
 
-fn markers(language_id: &str) -> &'static [&'static str] {
+fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
     match language_id {
-        "python" => &["pyproject.toml"],
-        "rust" => &["Cargo.toml"],
+        "python" => &[&["pyproject.toml"]],
+        "rust" => &[&["Cargo.toml"]],
         "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => {
-            &["tsconfig.json", "jsconfig.json", "package.json"]
+            &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
         }
-        "go" => &["go.mod"],
-        "c" | "cpp" => &["compile_commands.json"],
+        "go" => &[&["go.mod"]],
+        "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
 }
