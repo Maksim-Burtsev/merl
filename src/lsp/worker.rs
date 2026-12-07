@@ -478,7 +478,7 @@ impl Worker {
             "textDocument/didOpen",
             &json!({ "textDocument": {
                 "uri": doc.uri,
-                "languageId": super::language_id(&doc.path),
+                "languageId": super::language_id(&doc.path, &doc.text),
                 "version": doc.version,
                 "text": doc.text,
             } }),

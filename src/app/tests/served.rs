@@ -953,3 +953,85 @@ fn a_file_left_for_another_project_is_closed_in_its_own_server() {
     );
     assert_eq!(pids(&log).len(), 2, "one server per project");
 }
+
+#[test]
+fn the_language_named_is_the_one_the_server_is_picked_by_not_the_colours() {
+    let long = "x = 1\n".repeat(30_001);
+    let (dir, mut a) = project_app("served-named", &[("long.py", &long)]);
+    a.no_external();
+    let machine = Machine {
+        home: None,
+        env: Vec::new(),
+        toolchains: Vec::new(),
+        config: HashMap::from([(
+            "python".to_owned(),
+            ServerSetting::Command("/nowhere/pyright-langserver".into()),
+        )]),
+    };
+    a.background.servers = Some(Servers::new(dir.clone(), machine, dir.join("servers.log")));
+    d_on(&mut a, "long.py", "x = 1");
+    assert_eq!(a.buf.language(), None);
+    assert_eq!(a.message, "no language server for Python");
+    assert_eq!(counted(&mut a), ["no server/Python//-"]);
+}
+
+#[test]
+fn a_script_that_loses_its_first_line_is_closed_in_the_server() {
+    let (dir, mut a, log) = served("unscripted", &json!({}));
+    let tool = dir.join("tool");
+    std::fs::write(&tool, "x = 1\n").unwrap();
+    let mut servers = a.background.servers.take().unwrap();
+    let now = Instant::now();
+    servers.show(&tool, "#!/usr/bin/env python3\nx = 1\n".into(), now);
+    until(|| methods(&log).contains(&"textDocument/didOpen".to_owned()));
+    servers.show(&tool, "x = 1\n".into(), now);
+    until(|| methods(&log).contains(&"textDocument/didClose".to_owned()));
+    assert_eq!(
+        about(&log, &tool),
+        ["textDocument/didOpen", "textDocument/didClose"]
+    );
+}
+
+#[test]
+fn a_python_script_with_no_extension_and_a_pyw_go_to_their_project_s_server() {
+    let script = "#!/usr/bin/env python3\nfrom b import make\n\nvalue = make()\n";
+    let (dir, mut a) = project_app(
+        "served-script",
+        &[
+            ("pkg/pyproject.toml", ""),
+            ("pkg/b.py", B),
+            ("pkg/bin/tool", script),
+            ("pkg/gui.pyw", "from b import make\n\nvalue = make()\n"),
+        ],
+    );
+    a.no_external();
+    let b = dir.join("pkg/b.py");
+    let log = serve(&mut a, &definition(&at_(&uri(&b), 4, 4)));
+    for file in ["pkg/bin/tool", "pkg/gui.pyw"] {
+        d_on(&mut a, file, "value = make");
+        answered(&mut a);
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((b.clone(), 4), "make: via pyright"),
+            "{file}"
+        );
+    }
+    let ids: Vec<(String, String)> = (got(&log).iter())
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .map(|m| &m["params"]["textDocument"])
+        .map(|doc| {
+            let uri = doc["uri"].as_str().unwrap();
+            let name = uri.rsplit('/').next().unwrap().to_owned();
+            (name, doc["languageId"].as_str().unwrap().to_owned())
+        })
+        .filter(|(name, _)| name != "b.py")
+        .collect();
+    let python = |name: &str| (name.to_owned(), "python".to_owned());
+    assert_eq!(ids, [python("tool"), python("gui.pyw")]);
+    let roots: Vec<Value> = (got(&log).iter())
+        .filter(|m| m["method"] == "initialize")
+        .map(|m| m["params"]["rootUri"].clone())
+        .collect();
+    assert_eq!(roots, [uri(&dir.join("pkg"))], "one server, at the project");
+    assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"; 2]);
+}
