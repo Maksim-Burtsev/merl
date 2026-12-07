@@ -158,7 +158,7 @@ fn recorded_by_a_stand_in(
     (dir, a, rows)
 }
 
-fn definition(result: Value) -> Value {
+fn definition(result: &Value) -> Value {
     json!({ "textDocument/definition": [{ "result": result }] })
 }
 
@@ -166,7 +166,7 @@ fn definition(result: Value) -> Value {
 fn what_a_server_answered_is_recorded_and_plays_back_without_it() {
     let inside_make = ("a.py", 3, 10);
     let (dir, mut a, rows) =
-        recorded_by_a_stand_in("record", |b| definition(at_line(b, 4, 4)), inside_make);
+        recorded_by_a_stand_in("record", |b| definition(&at_line(b, 4, 4)), inside_make);
     assert_eq!(place(&a), ("b.py".into(), 5, 4), "{}", a.message);
     assert_eq!(rows, format!("{ONE}\n"));
 
@@ -181,7 +181,7 @@ fn what_a_server_answered_is_recorded_and_plays_back_without_it() {
 
 #[test]
 fn a_list_a_server_answered_is_recorded_as_one_row_on_a_line_of_its_own() {
-    let places = |b: &str| definition(json!([at_line(b, 0, 4), at_line(b, 4, 4)]));
+    let places = |b: &str| definition(&json!([at_line(b, 0, 4), at_line(b, 4, 4)]));
     let (dir, a, rows) = recorded_by_a_stand_in("record-list", places, ("a.py", 3, 10));
     assert_eq!(a.message, "make: via pyright, 2 declarations");
     assert_eq!(rows, format!("{TWO}\n"));

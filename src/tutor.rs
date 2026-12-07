@@ -648,16 +648,7 @@ mod tests {
                 }
                 for (n, line) in text.lines().enumerate() {
                     for found in word.find_iter(line) {
-                        a.jump_to(&path, n + 1);
-                        a.col = found.start();
-                        press(&mut a, "d");
-                        let gives_up = Instant::now() + Duration::from_secs(120);
-                        while a.searching() {
-                            assert!(Instant::now() < gives_up, "{name}:{}: {}", n + 1, a.message);
-                            std::thread::sleep(Duration::from_millis(5));
-                            a.tick();
-                        }
-                        press(&mut a, "<Esc>");
+                        d_until_answered(&mut a, &path, n + 1, found.start());
                     }
                 }
             }
@@ -666,12 +657,23 @@ mod tests {
         }
         let rows = std::fs::read_to_string(&out).unwrap();
         let mut seen = std::collections::HashSet::new();
-        let once: String = (rows.lines())
-            .filter(|row| seen.insert(*row))
-            .map(|row| format!("{row}\n"))
-            .collect();
-        std::fs::write(&out, once).unwrap();
-        assert!(rows.lines().count() > 200);
+        let once: Vec<&str> = rows.lines().filter(|row| seen.insert(*row)).collect();
+        std::fs::write(&out, once.join("\n") + "\n").unwrap();
+        assert!(once.len() > 200);
+    }
+
+    fn d_until_answered(a: &mut App, path: &Path, line: usize, col: usize) {
+        a.jump_to(path, line);
+        a.col = col;
+        press(a, "d");
+        let gives_up = Instant::now() + Duration::from_secs(120);
+        while a.searching() {
+            let at = path.display();
+            assert!(Instant::now() < gives_up, "{at}:{line}: {}", a.message);
+            std::thread::sleep(Duration::from_millis(5));
+            a.tick();
+        }
+        press(a, "<Esc>");
     }
 
     #[test]
