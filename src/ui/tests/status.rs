@@ -179,8 +179,8 @@ fn a_long_server_name_gives_way_before_the_fact_it_names() {
         "a line that fits is left whole"
     );
     assert_eq!(
-        status_naming(deep, loading, name, 75),
-        "\u{2026}/subscribeWithSelector.ts  185:5  [code]  searching\u{2026} typescript\u{2026} is loadin",
+        status_naming(deep, loading, name, 68),
+        "\u{2026}/subscribeWithSelector.ts  185:5  [code]  searching\u{2026} typescript\u{2026} is",
         "with no room even for its first word, the name keeps that word and the end of the line goes"
     );
     let vscode = "searching\u{2026} vscode-json-language-server is loading";
