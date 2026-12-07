@@ -3,7 +3,7 @@ pub mod stand_in;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{
-    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, root, wire,
+    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, language_id, wire,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -13,6 +13,40 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 const LONG: Duration = Duration::from_secs(30);
+
+fn root<'a>(
+    file: &Path,
+    top: &Path,
+    running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
+) -> PathBuf {
+    super::root(file, language_id(file, ""), top, running_for_its_language)
+}
+
+#[test]
+fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
+    for (first, id) in [
+        ("#!/usr/bin/env python3\n", "python"),
+        ("#!/usr/bin/python\nx = 1\n", "python"),
+        ("#!/usr/bin/env -S python3.12 -u\n", "python"),
+        ("#!/bin/sh\n", ""),
+        ("#!/usr/bin/env pythonic\n", ""),
+        ("import os\n", ""),
+        ("", ""),
+    ] {
+        assert_eq!(language_id(Path::new("bin/tool"), first), id, "{first}");
+    }
+    let python = "#!/usr/bin/env python3\n";
+    assert_eq!(language_id(Path::new("gui.pyw"), ""), "python");
+    assert_eq!(language_id(Path::new("build.rs"), python), "rust");
+    assert_eq!(language_id(Path::new("notes.txt"), ""), "txt");
+    let s = Scratch::new("script-root");
+    let top = s.root();
+    std::fs::create_dir_all(top.join("pkg/bin")).unwrap();
+    std::fs::write(top.join("pkg/pyproject.toml"), "").unwrap();
+    let script = top.join("pkg/bin/tool");
+    let id = language_id(&script, python);
+    assert_eq!(super::root(&script, id, &top, []), top.join("pkg"));
+}
 
 struct Scratch(PathBuf);
 

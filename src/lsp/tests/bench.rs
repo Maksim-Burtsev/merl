@@ -1,5 +1,5 @@
 use super::{LONG, Scratch};
-use crate::lsp::{Failed, Launch, Place, Ready, Server, root, wire};
+use crate::lsp::{Failed, Launch, Place, Ready, Server, language_id, root, wire};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -156,11 +156,12 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
     let mut out = std::fs::File::create(&job.out).unwrap();
     for (name, line, col) in &job.cursors {
         let file = job.top.join(name);
-        let root = root(&file, &job.top, servers.keys());
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let id = language_id(&file, &text);
+        let root = root(&file, id, &job.top, servers.keys());
         let server = servers
             .entry(root.clone())
             .or_insert_with(|| Server::start(launch(), &root, job.log.clone()));
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
         let (first, places) = press(server, &file, &text, *line, *col);
         let (again, _) = press(server, &file, &text, *line, *col);
         let row = json!({

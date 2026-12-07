@@ -837,3 +837,43 @@ fn a_file_left_for_another_project_is_closed_in_its_own_server() {
     );
     assert_eq!(pids(&log).len(), 2, "one server per project");
 }
+
+#[test]
+fn a_python_script_with_no_extension_and_a_pyw_go_to_their_project_s_server() {
+    let script = "#!/usr/bin/env python3\nfrom b import make\n\nvalue = make()\n";
+    let (dir, mut a) = project_app(
+        "served-script",
+        &[
+            ("pkg/pyproject.toml", ""),
+            ("pkg/b.py", B),
+            ("pkg/bin/tool", script),
+            ("pkg/gui.pyw", "from b import make\n\nvalue = make()\n"),
+        ],
+    );
+    a.no_external();
+    let b = dir.join("pkg/b.py");
+    let log = serve(&mut a, &definition(&at_(&uri(&b), 4, 4)));
+    for file in ["pkg/bin/tool", "pkg/gui.pyw"] {
+        d_on(&mut a, file, "value = make");
+        answered(&mut a);
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((b.clone(), 4), "make: via pyright"),
+            "{file}"
+        );
+    }
+    let ids: Vec<(String, String)> = (got(&log).iter())
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .map(|m| &m["params"]["textDocument"])
+        .map(|doc| {
+            let uri = doc["uri"].as_str().unwrap();
+            let name = uri.rsplit('/').next().unwrap().to_owned();
+            (name, doc["languageId"].as_str().unwrap().to_owned())
+        })
+        .filter(|(name, _)| name != "b.py")
+        .collect();
+    let python = |name: &str| (name.to_owned(), "python".to_owned());
+    assert_eq!(ids, [python("tool"), python("gui.pyw")]);
+    assert_eq!(pids(&log).len(), 1, "one server for the project");
+    assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"; 2]);
+}
