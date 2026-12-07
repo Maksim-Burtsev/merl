@@ -58,9 +58,13 @@ impl Table {
 }
 
 pub fn as_pyright(bin: &Path, on: &Value) -> (Machine, PathBuf) {
+    as_server(bin, on, ("python", "pyright-langserver"))
+}
+
+pub fn as_server(bin: &Path, on: &Value, (key, program): (&str, &str)) -> (Machine, PathBuf) {
     drop(std::fs::remove_dir_all(bin));
     std::fs::create_dir_all(bin).unwrap();
-    let link = bin.join("pyright-langserver");
+    let link = bin.join(program);
     std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &link).unwrap();
     let log = bin.join("got.jsonl");
     let table = json!({ "log": log, "on": on });
@@ -71,7 +75,7 @@ pub fn as_pyright(bin: &Path, on: &Value) -> (Machine, PathBuf) {
             .chain([(TABLE.into(), table.to_string().into())])
             .collect(),
         toolchains: Vec::new(),
-        config: HashMap::from([("python".to_owned(), ServerSetting::Command(command))]),
+        config: HashMap::from([(key.to_owned(), ServerSetting::Command(command))]),
     };
     (machine, log)
 }

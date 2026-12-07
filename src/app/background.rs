@@ -410,6 +410,7 @@ impl App {
         {
             let loading = format!("{SEARCHING} {} is loading", a.name);
             if self.message == loading || servers.loading(a) {
+                self.message_name = naming(&loading, &a.name);
                 return loading;
             }
         }
@@ -502,6 +503,7 @@ impl App {
         }
         if let Some(mut told) = search.told.take() {
             if let Some((outcome, server, heard)) = told.served.take() {
+                self.message_name = naming(&told.message, &server);
                 self.count(&search, outcome, server, heard);
             }
             self.answered(told);
@@ -646,6 +648,11 @@ impl App {
         }
         changed
     }
+}
+
+fn naming(message: &str, name: &str) -> Option<(String, std::ops::Range<usize>)> {
+    let at = message.rfind(name).filter(|_| !name.is_empty())?;
+    Some((message.to_owned(), at..at + name.len()))
 }
 
 fn panic_again_unless_dropped(panic: &(dyn std::any::Any + Send)) {

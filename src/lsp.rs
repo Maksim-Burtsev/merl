@@ -299,7 +299,9 @@ fn markers(language_id: &str) -> &'static [&'static str] {
     match language_id {
         "python" => &["pyproject.toml"],
         "rust" => &["Cargo.toml"],
-        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => &["tsconfig.json"],
+        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => {
+            &["tsconfig.json", "jsconfig.json", "package.json"]
+        }
         "go" => &["go.mod"],
         "c" | "cpp" => &["compile_commands.json"],
         _ => &[],
@@ -333,6 +335,9 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         _ if text.lines().next().is_some_and(python) => "python",
+        _ if text.lines().next().and_then(crate::treesitter::hashbang) == Some("node") => {
+            "javascript"
+        }
         _ => return None,
     })
 }

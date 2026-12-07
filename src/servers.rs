@@ -24,6 +24,32 @@ pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
     LANGUAGES.iter().find(|l| l.ids.contains(&id))
 }
 
+const TYPESCRIPT: Language = Language {
+    name: "TypeScript",
+    key: "typescript",
+    ids: &["typescript", "typescriptreact"],
+    programs: &[
+        ("typescript-language-server", &["--stdio"]),
+        ("vtsls", &["--stdio"]),
+    ],
+    ready: Ready::Initialized,
+    options: || {
+        json!({
+            "tsserver": { "useSyntaxServer": "never" },
+            "disableAutomaticTypingAcquisition": true,
+        })
+    },
+    settings: |_| {
+        json!({
+            "typescript": {
+                "tsserver": { "useSyntaxServer": "never" },
+                "disableAutomaticTypeAcquisition": true,
+            },
+            "vtsls": { "autoUseWorkspaceTsdk": true },
+        })
+    },
+};
+
 pub const LANGUAGES: &[Language] = &[
     Language {
         name: "Python",
@@ -47,6 +73,12 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Quiescent,
         options: || Value::Null,
         settings: |_| Value::Null,
+    },
+    TYPESCRIPT,
+    Language {
+        name: "JavaScript",
+        ids: &["javascript", "javascriptreact"],
+        ..TYPESCRIPT
     },
 ];
 
@@ -102,8 +134,6 @@ pub struct Server {
     pub root: PathBuf,
     pub python_path: Option<PathBuf>,
     pub borrowed: Option<Borrowed>,
-    pub options: Value,
-    pub settings: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,8 +231,6 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                     .cloned()
                     .collect(),
                 root: root.to_path_buf(),
-                options: (lang.options)(),
-                settings: (lang.settings)(python_path.as_deref()),
                 python_path,
                 borrowed,
             });
@@ -329,6 +357,11 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<11}{text}\n");
+    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
+        !(folder.ancestors())
+            .take_while(|d| d.starts_with(&top))
+            .any(|d| d.join("node_modules").is_dir())
+    });
     let mut out = String::new();
     for lang in LANGUAGES {
         if !lang.ids.iter().any(|id| ids.contains(id)) {
@@ -363,22 +396,14 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
                 }
             }
         }
-    }
-    let typescript = ids.contains("typescript") || ids.contains("typescriptreact");
-    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
-        !(folder.ancestors())
-            .take_while(|d| d.starts_with(&top))
-            .any(|d| d.join("node_modules").is_dir())
-    });
-    if typescript && without_node_modules {
-        out.push_str(&row(
-            "TypeScript",
-            "no node_modules in this worktree".into(),
-        ));
+        if lang.name == TYPESCRIPT.name && without_node_modules {
+            out.push_str(&row("", "no node_modules in this worktree".into()));
+        }
     }
     if out.is_empty() {
         let names: Vec<&str> = LANGUAGES.iter().map(|l| l.name).collect();
-        out = format!("no {} files here\n", names.join(" or "));
+        let (last, rest) = names.split_last().unwrap_or((&"", &[]));
+        out = format!("no {} or {last} files here\n", rest.join(", "));
     }
     out
 }

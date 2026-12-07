@@ -158,8 +158,8 @@ impl Servers {
             command: found.program,
             args: found.args,
             env: found.env,
-            options: found.options,
-            settings: found.settings,
+            options: (language.options)(),
+            settings: (language.settings)(found.python_path.as_deref()),
             ready: language.ready,
         };
         let server = lsp::Server::start(launch, &key.1, self.log.clone());

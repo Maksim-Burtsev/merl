@@ -119,20 +119,36 @@ pub(super) fn draw_status(frame: &mut Frame, app: &mut App, theme: &Theme, area:
         (area.width as usize).saturating_sub(rest),
     )
     .into();
-    if let Some((_, len)) = app.message_path.as_ref().filter(|(m, _)| *m == app.message) {
-        let before = spans[..spans.len() - 1]
-            .iter()
-            .map(|s| wrap::width(&s.content))
-            .sum::<usize>();
-        let room = (area.width as usize).saturating_sub(before + 2);
-        let (name, why) = app.message.split_at(*len);
-        let name = fit_path(name, room.saturating_sub(wrap::width(why)));
-        spans.last_mut().expect("the bar has spans").content = format!("  {name}{why}").into();
-    }
+    fit_message(app, &mut spans, area.width as usize);
     frame.render_widget(Paragraph::new(Line::from(spans)).style(style), area);
     if let Some((time, w)) = clock {
         draw_clock(frame, time, w, style, area);
     }
+}
+
+fn fit_message(app: &App, spans: &mut [Span], width: usize) {
+    let before = spans[..spans.len() - 1]
+        .iter()
+        .map(|s| wrap::width(&s.content))
+        .sum::<usize>();
+    let room = width.saturating_sub(before + 2);
+    let message = &app.message;
+    let fitted = if let Some((_, len)) = app.message_path.as_ref().filter(|(m, _)| m == message) {
+        let (name, why) = message.split_at(*len);
+        let name = fit_path(name, room.saturating_sub(wrap::width(why)));
+        format!("  {name}{why}")
+    } else if let Some((_, at)) = app.message_name.as_ref().filter(|(m, _)| m == message) {
+        let (head, rest) = message.split_at(at.start);
+        let (name, tail) = rest.split_at(at.len());
+        let name = fit_name(
+            name,
+            room.saturating_sub(wrap::width(head) + wrap::width(tail)),
+        );
+        format!("  {head}{name}{tail}")
+    } else {
+        return;
+    };
+    spans.last_mut().expect("the bar has spans").content = fitted.into();
 }
 
 fn draw_clock(frame: &mut Frame, time: &str, w: usize, style: Style, area: Rect) {
@@ -186,6 +202,20 @@ fn why_note(app: &App, picture: Option<&Status>) -> String {
         }
         _ => String::new(),
     }
+}
+
+fn fit_name(name: &str, room: usize) -> String {
+    if wrap::width(name) <= room {
+        return name.to_owned();
+    }
+    let mut heads = (name.rmatch_indices('-'))
+        .filter_map(|(i, _)| name.get(..i))
+        .map(|head| format!("{head}\u{2026}"));
+    let last = heads.next_back();
+    heads
+        .find(|h| wrap::width(h) <= room)
+        .or(last)
+        .unwrap_or_else(|| name.to_owned())
 }
 
 pub(super) fn fit_path(path: &str, room: usize) -> String {
