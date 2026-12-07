@@ -31,6 +31,7 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact"}
+ROOTED = "merl roots the file's server below the top, the referees at the top"
 
 
 def table(name):
@@ -326,6 +327,20 @@ def selftest():
         assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
         assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
     pressed.selftest()
+    one, two = [("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
+    assert [why(got, want, False) for got, want in ((one, two), ([("b.rs", 1, 0)], one), ([("a.rs", 2, 0)], one),
+                                                     ([("a.rs", 1, 4)], one), (two[::-1], two), ([], one))] == [
+        "another number of places", "another file", "another line", "another column",
+        "the same places in another order", "no cause named"], "a difference of the client says how it differs"
+    client = [{"file": "b/c.rs", "line": 0, "col": 0, "root": "/p/b", "places": [["/p/b/d.rs", 3, 0]]},
+              {"file": "c.rs", "line": 0, "col": 0, "root": "/p", "places": [["/p/d.rs", 3, 0]]}]
+    bare = [{"file": f, "line": 0, "col": 0, "result": None} for f in ("b/c.rs", "c.rs")]
+    assert classes(client, bare, "/p", "/q", rooted_below(client, "/p"))[1] == {
+        ("only this one answers", ROOTED): 1, ("only this one answers", "no cause named"): 1}, \
+        "a difference on a file the client roots below the top is put down to its root"
+    merl = [{**r, "placed": True, "outcome": "jump"} for r in client]
+    assert [v[1:3] for v in judged(merl, "/p", bare, "/q", {"b/c.rs"})] == [
+        ("only merl answers", ROOTED), ("only merl answers", "merl: jump")], "and so is merl's"
     pool = [{"lang": lang, "url": f"{lang}/{i}"} for lang in ("python", "rust") for i in range(9)]
     draws = [fresh(pool, f"2026-W{n}", ["python", "rust"]) for n in range(10, 30)]
     assert fresh(pool, "2026-W10", ["python", "rust"]) == draws[0], "a seed draws the same projects and cursors again"
@@ -361,14 +376,36 @@ def summary(rows, top):
     }
 
 
-def classes(rows, ref_rows, top, ref_top):
+def rooted_below(rows, top):
+    return {r["file"] for r in rows if r.get("root", top) != top}
+
+
+def why(got, want, rooted):
+    if rooted:
+        return ROOTED
+    if not got or not want:
+        return "no cause named"
+    if len(got) != len(want):
+        return "another number of places"
+    for what, n in (("another file", 1), ("another line", 2), ("another column", 3)):
+        if sorted(p[:n] for p in got) != sorted(p[:n] for p in want):
+            return what
+    return "the same places in another order"
+
+
+def classes(rows, ref_rows, top, ref_top, below=frozenset()):
     got = {(r["file"], r["line"], r["col"]): places(r, top) for r in rows}
     out = {"same": 0, "only the referee answers": 0, "only this one answers": 0, "both answer, elsewhere": 0}
+    causes = {}
     for r in ref_rows:
         a, b = got.get((r["file"], r["line"], r["col"]), []), places(r, ref_top)
-        out["same" if a == b else "only the referee answers" if not a else "only this one answers" if not b
-            else "both answer, elsewhere"] += 1
-    return out
+        kind = "same" if a == b else "only the referee answers" if not a else "only this one answers" if not b \
+            else "both answer, elsewhere"
+        out[kind] += 1
+        if kind != "same":
+            cause = (kind, why(a, b, r["file"] in below))
+            causes[cause] = causes.get(cause, 0) + 1
+    return out, causes
 
 
 def copy(src, dst):
@@ -386,13 +423,16 @@ def server_named(servers, spec):
     return f"{os.path.realpath(program)} {version}"
 
 
-def judged(rows, top, ref_rows, ref_top):
+def judged(rows, top, ref_rows, ref_top, below=frozenset()):
     mine = {(r["file"], r["line"], r["col"]): r for r in rows}
     out = []
     for ref in ref_rows:
         row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
         got, want = places(row, top), places(ref, ref_top)
-        out.append((ref, *pressed.compare({**row, "file": ref["file"], "line": ref["line"]}, got, want), got, want))
+        kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"]}, got, want)
+        if kind not in ("same", *pressed.UNSCORED) and ref["file"] in below:
+            cause = ROOTED
+        out.append((ref, kind, cause, got, want))
     return out
 
 
@@ -449,12 +489,15 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
               f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
               f"servers {kb('servers_kb')} ({meters['servers']} "
               f"{'at once, its git counted' if player == 'merl' else 'at once'}), client {kb('client_kb')}")
+    below = rooted_below(*results["client"][:2]) if "client" in results else set()
     for player, ref in (("nvim", "bare"), ("client", "bare"), ("client", "nvim")):
         if player in results and ref in results:
             rows, top, _ = results[player]
             ref_rows, ref_top, _ = results[ref]
-            c = classes(rows, ref_rows, top, ref_top)
+            c, causes = classes(rows, ref_rows, top, ref_top, below if player == "client" else set())
             print(f"  {player} against {ref}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
+            for (kind, cause), n in causes.items():
+                print(f"    {n} {kind}: {cause}")
     over = lambda who, c, b: [f"{name}: {who} {k} {c[k]:.0f} ms, bare {b[k]:.0f} ms" for k, lim in (
         ("again_p90", "again_p90_ms_over_bare"), ("first_p90", "first_p90_ms_over_bare")) if c[k] - b[k] > limits[lim]]
     if "client" in results:
@@ -464,7 +507,7 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
                 continue
             r_rows, r_top, _ = results[ref]
             scored = [r for r in r_rows if ref == "bare" or places(r, r_top)]
-            same = classes(c_rows, scored, c_top, r_top)["same"]
+            same = classes(c_rows, scored, c_top, r_top)[0]["same"]
             if scored and same / len(scored) < limits[key]:
                 failed.append(f"{name}: client same as {ref} {same}/{len(scored)} < {limits[key]}")
         if "bare" in results:
@@ -482,7 +525,7 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
             if ref not in results:
                 continue
             r_rows, r_top, _ = results[ref]
-            verdicts = judged(m_rows, m_top, r_rows, r_top)
+            verdicts = judged(m_rows, m_top, r_rows, r_top, below)
             print_judged(verdicts, ref, rows_shown)
             scored = [v for v in verdicts if v[1] not in pressed.UNSCORED and (ref == "bare" or v[4])]
             same = sum(1 for v in scored if v[1] == "same")
