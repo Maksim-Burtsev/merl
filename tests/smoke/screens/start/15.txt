@@ -1,0 +1,27 @@
+wait pylsp  bin/pylsp
+Python     pylsp  bin/pylsp
+           python .venv/bin/python
+Rust       off in config.toml
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+merl exited: 0
+cursor (x,y,shown) 0,24,0
