@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 import time
 
 POLL = 0.01
@@ -14,6 +15,8 @@ NOTES = {"read-only", "no auto-reload", "nowrap", "Tab", "Spaces: 4"}
 SEARCHING = "searching\u2026"
 LISTED = re.compile(r": via .*, (\d+) (?:declarations|implementations)$")
 TITLE = re.compile(r"\u250c[^\u2500\u2510]*: via ")
+FILES = re.compile(r"\u250cFiles \(")
+TAG = re.compile(r"\s*(recently opened|file results)$")
 ROW = re.compile(r"^  (\d+)  ")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
         (" failed", "failed"), ("no word", "no word"))
@@ -39,22 +42,31 @@ def outcome(said):
     return next((name for text, name in SAID if text in said), "unread")
 
 
-def listed(screen):
+def cells(screen, title):
     lines = screen.split("\n")
-    at = next(((i, m.start()) for i, l in enumerate(lines) if (m := TITLE.search(l))), None)
-    if not at:
-        return []
-    rows, file = [], None
-    for l in lines[at[0] + 1:]:
+    at = next(((i, m.start()) for i, l in enumerate(lines) if (m := title.search(l))), None)
+    out = []
+    for l in lines[at[0] + 1:] if at else []:
         if l[at[1]:at[1] + 1] != "\u2502":
             break
-        cell = l[at[1] + 1:].rstrip().removesuffix("\u2502").rstrip()
+        out.append(l[at[1] + 1:].rstrip().removesuffix("\u2502").rstrip())
+    return out
+
+
+def listed(screen):
+    rows, file = [], None
+    for cell in cells(screen, TITLE):
         if m := ROW.match(cell):
             if file:
                 rows.append((file, int(m.group(1)) - 1))
         elif cell.strip() and not cell.startswith(">"):
             file = cell.strip()
     return rows
+
+
+def offered(screen, query):
+    found = cells(screen, FILES)
+    return [TAG.sub("", c) for c in found[1:]] if found[:1] == ["> " + query] else []
 
 
 def plain(text):
@@ -137,8 +149,26 @@ def witnessed(presses, rows):
     return f"the count file names another outcome on {differ} of {len(rows)} presses" if differ else ""
 
 
+class Scripted:
+    def __init__(self, *screens):
+        self.screens, self.sent = list(screens), []
+
+    def keys(self, *keys):
+        self.sent.append(keys)
+
+    def type(self, text):
+        self.sent.append((text,))
+
+    def screen(self):
+        return self.screens[0]
+
+    def until(self, done, within):
+        screen = self.screens.pop(0)
+        return screen if any(done(status(screen), screen) for _ in range(3)) else None
+
+
 def selftest():
-    bar = "src/a.py  12:5  [code]  read-only  {}" + " " * 40 + "14:32\n"
+    bar ="src/a.py  12:5  [code]  read-only  {}" + " " * 40 + "14:32\n"
     assert status("code\n" + bar.format("searching… pyright is loading")) == (
         "src/a.py", 12, 5, "searching… pyright is loading"), "the status line gives the place and what merl said"
     assert status("code\nsrc/a.py ●  1:1  [code]\n") == ("src/a.py", 1, 1, ""), "a bar with nothing said"
@@ -158,6 +188,23 @@ def selftest():
               "│ tree │21   12  not a row\n")
     assert listed(picker) == [("src/a.py", 6), ("src/a.py", 18), ("/lib/b.pyi", 2)], "the rows of the list"
     assert listed("no list\n") == []
+    files = ("│ tree │  ┌Files (3/90)────────────────────┐\n"
+             "│ tree │  │> src/r.rs                      │\n"
+             "│ tree │  │src/rust.rs     recently opened │\n"
+             "│ tree │  │src/r.rs           file results │\n"
+             "│ tree │  │src/razor.rs                    │\n"
+             "│ tree │  └────────────────────────────────┘\n")
+    assert offered(files, "src/r.rs") == ["src/rust.rs", "src/r.rs", "src/razor.rs"], "the rows of the files picker"
+    assert offered(files, "src/r.r") == [], "rows drawn before the whole path is typed are not read"
+    with tempfile.TemporaryDirectory() as top:
+        os.makedirs(os.path.join(top, "src"))
+        with open(os.path.join(top, "src", "r.rs"), "w") as f:
+            f.write("fn r() {}\n")
+        pane = Scripted(files, "fn r() {}\nsrc/r.rs  1:4  [code]\n")
+        assert place(pane, top, ("src/r.rs", 0, 3)) == "" and pane.sent[2:4] == [("-N", "1", "Down"), ("Enter", ":")], \
+            "nucleo ranks src/rust.rs above the typed src/r.rs: the bench goes down to the typed path"
+        pane = Scripted(files.replace("src/r.rs           file", "src/rr.rs          file"))
+        assert place(pane, top, ("src/r.rs", 0, 3)) == "the picker did not show the file"
     row = {"file": "a.py", "line": 4, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
@@ -237,6 +284,17 @@ def place(pane, top, cursor):
     want = (file, line + 1, len(before) + 1, "")
     pane.keys("o")
     pane.type(file)
+    seen = []
+
+    def settled(_, screen):
+        seen.append(offered(screen, file))
+        return file in seen[-1] and seen[-3:] == seen[-1:] * 3
+
+    if not pane.until(settled, 10):
+        pane.keys("Escape", "Escape")
+        return "the picker did not show the file"
+    if seen[-1].index(file):
+        pane.keys("-N", str(seen[-1].index(file)), "Down")
     pane.keys("Enter", ":")
     pane.type(str(line + 1))
     pane.keys("Enter")
