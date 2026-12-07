@@ -45,43 +45,45 @@ impl App {
         true
     }
 
+    pub(super) fn said_on_a_deleted_line(&self) -> Option<String> {
+        self.base_place().map(|_| "no definition".into())
+    }
+
     fn recorded_answer(&mut self) -> Option<String> {
-        if self.base_place().is_some() {
-            return Some("no definition".into());
+        if let Some(said) = self.said_on_a_deleted_line() {
+            return Some(said);
         }
         let Some((range, word)) = self.word_here(self.kind()) else {
             return Some("no word".into());
         };
         let (col, word) = (range.start, word.to_owned());
         let here = self.rel_path();
-        let row = (self.recorded.iter().flat_map(|r| &r.0))
-            .find(|r| {
-                (r.at.path.as_str(), r.at.line, r.at.col) == (here.as_str(), self.line + 1, col)
-                    && self.still_reads(&r.at)
-                    && r.to.iter().all(|to| self.still_reads(to))
-            })
-            .cloned();
-        let Some(row) = row.filter(|r| !r.to.is_empty()) else {
-            return Some(format!("{word}: no definition"));
-        };
-        let via = format!("{word}: via {}", row.via);
-        if let [to] = row.to.as_slice() {
-            let path = self.root.join(&to.path);
-            self.jump_to_col(&path, to.line, to.col);
-            return (self.buf.path.as_deref() == Some(path.as_path())).then_some(via);
+        let row = (self.recorded.iter().flat_map(|r| &r.0)).find(|r| {
+            (r.at.path.as_str(), r.at.line, r.at.col) == (here.as_str(), self.line + 1, col)
+                && self.still_reads(&r.at)
+                && r.to.iter().all(|to| self.still_reads(to))
+        });
+        let (via, implementations) =
+            row.map_or(("", false), |r| (r.via.as_str(), r.implementations));
+        let items = (row.iter().flat_map(|r| &r.to))
+            .map(|to| item_at(Path::new(&to.path), to.line, to.col, &to.text))
+            .collect();
+        let (status, answer) = answer_of(&word, via, implementations, items);
+        match answer {
+            Answer::Nowhere => Some(status),
+            Answer::Jump(to) => {
+                let path = self.root.join(&to.path);
+                self.jump_to_col(&path, to.line, to.col);
+                (self.buf.path.as_deref() == Some(path.as_path())).then_some(status)
+            }
+            Answer::List(items) => {
+                self.show_picker(PickerKind::Definitions, items);
+                if let Some(p) = &mut self.picker {
+                    p.title.clone_from(&status);
+                }
+                Some(status)
+            }
         }
-        let what = if row.implementations {
-            "implementations"
-        } else {
-            "declarations"
-        };
-        let status = format!("{via}, {} {what}", row.to.len());
-        let items = row.to.iter().map(recorded_item).collect();
-        self.show_picker(PickerKind::Definitions, items);
-        if let Some(p) = &mut self.picker {
-            p.title.clone_from(&status);
-        }
-        Some(status)
     }
 
     fn still_reads(&self, spot: &Spot) -> bool {
@@ -143,15 +145,42 @@ impl App {
     }
 }
 
-fn recorded_item(to: &Spot) -> PickItem {
-    let head = format!("{}: ", at_label(Path::new(&to.path), to.line));
+pub(super) enum Answer {
+    Nowhere,
+    Jump(PickItem),
+    List(Vec<PickItem>),
+}
+
+pub(super) fn answer_of(
+    word: &str,
+    server: &str,
+    implementations: bool,
+    mut items: Vec<PickItem>,
+) -> (String, Answer) {
+    let via = format!("{word}: via {server}");
+    match items.len() {
+        0 => (format!("{word}: no definition"), Answer::Nowhere),
+        1 => (via, Answer::Jump(items.remove(0))),
+        n => {
+            let what = if implementations {
+                "implementations"
+            } else {
+                "declarations"
+            };
+            (format!("{via}, {n} {what}"), Answer::List(items))
+        }
+    }
+}
+
+pub(super) fn item_at(path: &Path, line: usize, col: usize, text: &str) -> PickItem {
+    let head = format!("{}: ", at_label(path, line));
     PickItem {
-        label: head.clone() + &clip(to.text.trim(), MAX_LABEL_TEXT),
+        label: head.clone() + &clip(text.trim(), MAX_LABEL_TEXT),
         code_at: Some(head.len()),
-        path_at: Some(0..to.path.len()),
-        line: to.line,
-        col: to.col,
+        path_at: Some(0..path.display().to_string().len()),
+        line,
+        col,
         deleted: false,
-        path: to.path.clone().into(),
+        path: path.to_path_buf(),
     }
 }
