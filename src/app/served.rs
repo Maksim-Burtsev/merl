@@ -198,7 +198,7 @@ impl super::App {
     pub(super) fn served_language(&self) -> Option<&str> {
         let first = self.buf.lines.first().map_or("", String::as_str);
         let claimed = (self.buf.path.as_deref()).and_then(|p| servers::language(p, first));
-        claimed.map(|l| l.name).or(self.buf.language())
+        claimed.map(|l| l.name).or_else(|| self.buf.language())
     }
 }
 
