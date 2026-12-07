@@ -131,11 +131,10 @@ fn serve() {
         out.flush().unwrap();
         if let Some(code) = act.exit {
             if act.stderr_open_s > 0 {
-                std::process::Command::new("sleep")
-                    .arg(act.stderr_open_s.to_string())
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .spawn()
+                let held = format!("sleep {} </dev/null >/dev/null &", act.stderr_open_s);
+                std::process::Command::new("sh")
+                    .args(["-c", &held])
+                    .status()
                     .unwrap();
             }
             std::process::exit(code);
