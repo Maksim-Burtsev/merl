@@ -33,7 +33,7 @@ fn machine(dir: &Path, path: &[&str]) -> Machine {
 
 fn server(found: Found) -> Server {
     match found {
-        Found::Server(s) => s,
+        Found::Server(s) => *s,
         other => panic!("{other:?}"),
     }
 }
@@ -292,26 +292,24 @@ fn python_gets_the_project_s_interpreter() {
 }
 
 #[test]
-fn each_language_s_row_says_how_its_server_is_launched() {
-    let venv = Path::new("/p/.venv/bin/python");
+fn each_language_s_server_is_launched_as_its_row_says() {
+    let dir = scratch("launch");
+    let project = dir.join("project");
+    for name in ["pylsp", "rust-analyzer", "typescript-language-server"] {
+        program(&dir.join("bin").join(name));
+    }
+    let m = machine(&dir, &["bin"]);
+    let python = server(find(PYTHON, &project, &m));
+    let no_venv = json!({ "python": { "pythonPath": null } });
+    assert_eq!((python.options, python.settings), (Value::Null, no_venv));
+    program(&project.join(".venv/bin/python"));
+    let venv = json!({ "python": { "pythonPath": project.join(".venv/bin/python") } });
+    assert_eq!(server(find(PYTHON, &project, &m)).settings, venv);
+    let rust = server(find(RUST, &project, &m));
+    assert_eq!((rust.options, rust.settings), (Value::Null, Value::Null));
+    let ts = server(find(&TYPESCRIPT, &project, &m));
     assert_eq!(
-        ((PYTHON.options)(), (PYTHON.settings)(Some(venv))),
-        (Value::Null, json!({ "python": { "pythonPath": venv } }))
-    );
-    assert_eq!(
-        (PYTHON.settings)(None),
-        json!({ "python": { "pythonPath": null } })
-    );
-    assert_eq!(
-        ((RUST.options)(), (RUST.settings)(None)),
-        (Value::Null, Value::Null)
-    );
-    assert_eq!(
-        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready),
-        (Ready::Initialized, Ready::Quiescent, Ready::Initialized)
-    );
-    assert_eq!(
-        (TYPESCRIPT.options)(),
+        ts.options,
         json!({
             "tsserver": { "useSyntaxServer": "never" },
             "disableAutomaticTypingAcquisition": true,
@@ -319,7 +317,7 @@ fn each_language_s_row_says_how_its_server_is_launched() {
         "typescript-language-server's: no syntax-only server answering while the project loads"
     );
     assert_eq!(
-        (TYPESCRIPT.settings)(Some(venv)),
+        ts.settings,
         json!({
             "typescript": {
                 "tsserver": { "useSyntaxServer": "never" },
@@ -327,8 +325,13 @@ fn each_language_s_row_says_how_its_server_is_launched() {
             },
             "vtsls": { "autoUseWorkspaceTsdk": true },
         }),
-        "vtsls's the same, and no pythonPath"
+        "vtsls's the same, and no pythonPath beside the project's venv"
     );
+    assert_eq!(
+        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready),
+        (Ready::Initialized, Ready::Quiescent, Ready::Initialized)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

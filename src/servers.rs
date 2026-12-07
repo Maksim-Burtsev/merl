@@ -134,6 +134,8 @@ pub struct Server {
     pub root: PathBuf,
     pub python_path: Option<PathBuf>,
     pub borrowed: Option<Borrowed>,
+    pub options: Value,
+    pub settings: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +160,7 @@ impl Borrowed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    Server(Server),
+    Server(Box<Server>),
     Off,
     Missing {
         names: Vec<String>,
@@ -221,7 +223,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                 Some((venv, borrowed)) => (Some(venv.join("bin/python")), borrowed.clone()),
                 None => (None, None),
             };
-            return Found::Server(Server {
+            return Found::Server(Box::new(Server {
                 name: name.clone(),
                 real: canonicalize(&program).unwrap_or_else(|_| program.clone()),
                 program,
@@ -231,9 +233,11 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                     .cloned()
                     .collect(),
                 root: root.to_path_buf(),
+                options: (lang.options)(),
+                settings: (lang.settings)(python_path.as_deref()),
                 python_path,
                 borrowed,
-            });
+            }));
         }
     }
     let searched = programs.iter().any(|(name, _)| !name.contains('/'));
