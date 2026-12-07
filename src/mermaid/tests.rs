@@ -131,6 +131,9 @@ fn a_picture_is_sent_once_and_placed_again_only_when_it_moves() {
     let mut out = Vec::new();
     d.clear(&mut out).unwrap();
     assert_eq!(out, b"\x1b_Ga=d,d=A,q=2\x1b\\");
+    let mut again = Vec::new();
+    d.clear(&mut again).unwrap();
+    assert_eq!(again, b"", "pictures already deleted are not deleted again");
 }
 
 #[test]
