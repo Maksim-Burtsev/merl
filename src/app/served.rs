@@ -1,10 +1,9 @@
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::lsp::{self, Asked, Launch, Place, Ready, State};
+use crate::lsp::{self, Asked, Launch, Ready, State};
 use crate::servers::{self, Borrowed, Found, Machine};
 
 const AT_ONCE: usize = 3;
@@ -38,7 +37,6 @@ pub struct Asking {
     borrowed: Option<Borrowed>,
     pub path: PathBuf,
     pub at: (usize, usize),
-    span: Range<usize>,
     pub word: String,
     pub implementations: bool,
 }
@@ -79,7 +77,7 @@ impl Servers {
         path: &Path,
         text: String,
         at: (usize, usize),
-        (span, word): (Range<usize>, String),
+        word: String,
         implementations: bool,
     ) -> Result<Asking, Refused> {
         let now = Instant::now();
@@ -99,7 +97,6 @@ impl Servers {
             borrowed: r.borrowed.clone(),
             path: path.to_path_buf(),
             at,
-            span,
             word,
             implementations,
         })
@@ -203,14 +200,6 @@ impl Asking {
         (self.borrowed.as_ref())
             .and_then(|b| b.in_worktree(&path))
             .unwrap_or(path)
-    }
-
-    pub fn word(&mut self) -> (Range<usize>, String) {
-        (self.span.clone(), std::mem::take(&mut self.word))
-    }
-
-    pub fn is_on(&self, p: &Place) -> bool {
-        p.path == self.path && p.line == self.at.0 && self.span.contains(&p.col)
     }
 }
 
