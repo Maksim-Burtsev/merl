@@ -188,6 +188,49 @@ fn a_list_a_server_answered_is_recorded_as_one_row_on_a_line_of_its_own() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn shown(a: &mut App) -> String {
+    let list = a.picker.as_mut().map(|p| {
+        p.settle();
+        let rows: Vec<String> = (p.window(9).0.iter())
+            .map(|r| format!("{:?}", r.item))
+            .collect();
+        (p.title.clone(), rows)
+    });
+    let at = (a.rel_path(), a.line, a.col, a.mode);
+    format!("{at:?} {:?} {:?} {list:?}", a.message, a.message_path)
+}
+
+#[test]
+fn a_recording_shows_what_its_server_showed() {
+    let jump = |b: &str| definition(&at_line(b, 4, 4));
+    let declarations = |b: &str| definition(&json!([at_line(b, 0, 4), at_line(b, 4, 4)]));
+    let nothing = |_: &str| definition(&json!([]));
+    let implementations = |b: &str| {
+        json!({
+            "textDocument/definition": [{ "result": [at_line(b, 0, 4)] }],
+            "textDocument/implementation": [{ "result": [at_line(b, 4, 4), at_line(b, 1, 4)] }],
+        })
+    };
+    let cases: [(&str, &dyn Fn(&str) -> Value, (&str, usize, usize)); 4] = [
+        ("jump", &jump, ("a.py", 3, 10)),
+        ("declarations", &declarations, ("a.py", 3, 10)),
+        ("nothing", &nothing, ("a.py", 3, 10)),
+        ("implementations", &implementations, ("b.py", 1, 4)),
+    ];
+    for (tag, on, (file, line, col)) in cases {
+        let (dir, mut a, rows) =
+            recorded_by_a_stand_in(&format!("agree-{tag}"), on, (file, line, col));
+        let served = shown(&mut a);
+        std::fs::remove_dir_all(dir).unwrap();
+        let (dir, mut a) = recorded(&format!("agree-{tag}-played"), &rows);
+        a.jump_to(&dir.join(file), line);
+        a.col = col;
+        press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+        assert_eq!(shown(&mut a), served, "{tag}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn implementations_a_server_answered_are_recorded_as_implementations() {
     let on_itself = |b: &str| {
@@ -263,8 +306,9 @@ fn a_recorded_line_edited_but_not_saved_is_not_played() {
 }
 
 #[test]
-fn d_on_a_deleted_line_says_no_definition_though_a_row_sits_at_its_place() {
+fn d_on_a_deleted_line_says_what_a_server_says_there_though_a_row_sits_at_its_place() {
     use super::review_deleted::{on_deleted, orders_review};
+    use crate::app::served::Servers;
     let (dir, mut a) = orders_review("recorded-deleted");
     let service = dir.join("app/services/orders.py");
     on_deleted(
@@ -273,12 +317,20 @@ fn d_on_a_deleted_line_says_no_definition_though_a_row_sits_at_its_place() {
         "get_order_with_items",
         "get_order_with_items",
     );
+    let from = a.at();
+    let stand_in = crate::lsp::tests::stand_in::as_pyright;
+    let (machine, log) = stand_in(&dir.with_extension("bin"), &json!({}));
+    let servers_log = log.with_file_name("servers.log");
+    a.background.servers = Some(Servers::new(dir.clone(), machine, servers_log));
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    let served = (a.at(), a.message.clone());
+    a.background.servers = None;
     let spot = |line: usize, col: usize, text: &str| json!({ "path": a.rel_path(), "line": line, "col": col, "text": text });
     let at = spot(a.line + 1, a.col, &a.buf.lines[a.line]);
     let row = json!({ "at": at, "via": "pyright", "to": [spot(1, 0, &a.buf.lines[0])] });
     a.recorded = Some(Recording::parse(&row.to_string()));
-    let from = a.at();
     press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
-    assert_eq!((a.at(), a.message.as_str()), (from, "no definition"));
+    assert_eq!((a.at(), a.message.clone()), served);
+    assert_eq!((served.0, served.1.as_str()), (from, "no definition"));
     std::fs::remove_dir_all(dir).unwrap();
 }
