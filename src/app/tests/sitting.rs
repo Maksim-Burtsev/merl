@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, channel};
 
 use super::notes::{note, screen};
@@ -58,7 +59,7 @@ fn branch(repository: PathBuf, branch: &str, on_last_stop: bool) -> Target {
 }
 
 fn closed(sitting: &mut Sitting, open: Open) {
-    assert!(sitting.close(open, &mut Vec::new()).is_ok(), "refused");
+    assert!(sitting.close(open, &mut Vec::new()).is_none(), "refused");
 }
 
 fn hear(open: &mut Open, heard: &Receiver<Msg>, done: impl Fn(&App) -> bool) -> Vec<PathBuf> {
@@ -179,7 +180,7 @@ fn a_close_that_cannot_save_is_refused_and_only_the_quit_drops_the_edit() {
     press(&mut a.app, KeyCode::Enter, NONE);
     typed(&mut a.app, "z");
     std::fs::write(&file, "written by somebody else\n").unwrap();
-    let Err(mut a) = sitting.close(a, &mut Vec::new()) else {
+    let Some(mut a) = sitting.close(a, &mut Vec::new()) else {
         panic!("a close that cannot save went through");
     };
     assert_eq!(a.app.buf.lines, ["zx = 1"]);
@@ -202,15 +203,82 @@ fn a_listing_of_the_review_left_does_not_replace_the_open_one() {
     let (from_a, listing) = (a.live.heard.opened, a.app.review.clone().unwrap());
     closed(&mut sitting, a);
     let mut b = sitting.open(branch(ys.b(), "other", false)).unwrap();
-    let late = Msg::From(from_a, Heard::ReviewListed(Ok(listing.clone())));
-    assert!(b.live.on_msg(&mut b.app, Ok(late)) == std::ops::ControlFlow::Continue(false));
+    let shown = b.app.buf.path.clone().unwrap();
+    std::fs::write(&shown, "y = 9\n").unwrap();
+    let saved = || notify::Event::new(notify::EventKind::Any).add_path(shown.clone());
+    let late = [
+        Heard::ReviewListed(Ok(listing.clone())),
+        Heard::ProjectWalked(Tree::default(), Vec::new()),
+        Heard::Marks(HashMap::from([(PathBuf::from("other.py"), 'M')])),
+        Heard::Fs(saved()),
+        Heard::DiffDone(shown.clone(), git::Diff::default()),
+        Heard::SearchDone {
+            seq: 0,
+            rows: Vec::new(),
+        },
+    ];
+    for heard in late {
+        let heard = b.live.on_msg(&mut b.app, Ok(Msg::From(from_a, heard)));
+        assert_eq!(heard, ControlFlow::Continue(false));
+    }
     assert_eq!(files(&b.app), ["other.py", "zz.txt"]);
-    let late = Msg::From(from_a, Heard::ProjectWalked(Tree::default(), Vec::new()));
-    assert!(b.live.on_msg(&mut b.app, Ok(late)) == std::ops::ControlFlow::Continue(false));
-    assert!(!b.app.files.is_empty());
-    let own = Msg::From(b.live.heard.opened, Heard::ReviewListed(Ok(listing)));
-    assert!(b.live.on_msg(&mut b.app, Ok(own)) == std::ops::ControlFlow::Continue(true));
-    assert_eq!(files(&b.app), ["a.py", "b.py"], "its own listing is heard");
+    assert!(!b.app.files.is_empty() && b.app.marks.is_empty());
+    assert_eq!(
+        (b.app.buf.lines.as_slice(), b.app.diff.hunks.len()),
+        (&["y = 2".to_owned()][..], 1)
+    );
+    let own = b.live.heard.opened;
+    let heard = b
+        .live
+        .on_msg(&mut b.app, Ok(Msg::From(own, Heard::Fs(saved()))));
+    assert_eq!(heard, ControlFlow::Continue(true));
+    assert_eq!(b.app.buf.lines, ["y = 9"], "its own messages are heard");
+    let heard = Heard::ReviewListed(Ok(listing));
+    let heard = b.live.on_msg(&mut b.app, Ok(Msg::From(own, heard)));
+    assert_eq!(heard, ControlFlow::Continue(true));
+    assert_eq!(files(&b.app), ["a.py", "b.py"]);
+}
+
+#[test]
+fn pictures_drawn_for_a_review_are_deleted_at_its_close_and_the_next_one_still_draws() {
+    let (xs, ys) = two_repositories("sitting-pictures");
+    let (tx, _heard) = channel();
+    let config = crate::theme::Config::default();
+    let theme = crate::theme::DEFAULT.to_owned();
+    let diagrams = crate::mermaid::Diagrams::with_cell(Some((10, 20)));
+    let mut sitting = Sitting::new(config, theme, diagrams, None, tx);
+    let mut a = sitting
+        .open(branch(xs.dir.join("a"), "work", false))
+        .unwrap();
+    let picture = a.app.root.join("drawn.png");
+    image::RgbaImage::from_pixel(40, 40, image::Rgba([10, 20, 30, 255]))
+        .save(&picture)
+        .unwrap();
+    a.app.jump_to(&picture, 1);
+    for _ in 0..3 {
+        screen(&mut a.app);
+        for job in a.app.diagrams.jobs() {
+            a.app.diagrams.done(crate::mermaid::render(job));
+        }
+    }
+    let mut sent = Vec::new();
+    a.app.diagrams.flush(&mut sent).unwrap();
+    assert!(String::from_utf8_lossy(&sent).contains("a=p,"), "drawn");
+    "nord".clone_into(&mut a.app.theme);
+    let mut out = Vec::new();
+    assert!(sitting.close(a, &mut out).is_none());
+    assert_eq!(out, b"\x1b_Ga=d,d=A,q=2\x1b\\");
+    let mut b = sitting.open(branch(ys.b(), "other", false)).unwrap();
+    assert!(b.app.diagrams.on(), "the terminal still draws pictures");
+    assert_eq!(b.app.theme, "nord", "the theme picked in the sitting stays");
+    let mut out = Vec::new();
+    screen(&mut b.app);
+    b.app.diagrams.flush(&mut out).unwrap();
+    sitting.quit(b, &mut out);
+    assert_eq!(
+        out, b"",
+        "nothing of the review left is placed or deleted again"
+    );
 }
 
 #[test]

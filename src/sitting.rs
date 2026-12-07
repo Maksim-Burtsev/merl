@@ -155,16 +155,17 @@ impl Sitting {
         })
     }
 
-    pub fn close(&mut self, mut open: Open, out: &mut impl Write) -> Result<(), Open> {
-        if !open.app.flush() {
-            return Err(open);
+    #[must_use]
+    pub fn close(&mut self, mut still_open: Open, out: &mut impl Write) -> Option<Open> {
+        if !still_open.app.flush() {
+            return Some(still_open);
         }
-        self.put_away(open, out);
-        Ok(())
+        self.put_away(still_open, out);
+        None
     }
 
     pub fn quit(mut self, open: Open, out: &mut impl Write) -> Left {
-        if let Err(unsaved) = self.close(open, out) {
+        if let Some(unsaved) = self.close(open, out) {
             self.put_away(unsaved, out);
         }
         self.left
@@ -179,11 +180,7 @@ impl Sitting {
         drop(live);
         self.left.counted.push((checkout, app.counted()));
         self.left.rows.extend(app.review_rows());
-        let started_in = self
-            .started_in
-            .as_deref()
-            .unwrap_or(&app.root)
-            .to_path_buf();
+        let started_in = self.started_in.clone().unwrap_or_default();
         if let Some((file, line)) = app.notes_farewell(&started_in) {
             match self.left.notes.iter_mut().find(|(f, _)| *f == file) {
                 Some(said) => said.1 = line,
