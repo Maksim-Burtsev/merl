@@ -1,12 +1,12 @@
 use super::*;
 use std::time::{Duration, SystemTime};
 
-struct Clones {
-    dir: PathBuf,
+pub(super) struct Clones {
+    pub(super) dir: PathBuf,
 }
 
 impl Clones {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let tmp = std::env::temp_dir().canonicalize().unwrap();
         let dir = tmp.join(format!("merl-folder-{tag}-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
@@ -31,11 +31,11 @@ impl Clones {
         c
     }
 
-    fn b(&self) -> PathBuf {
+    pub(super) fn b(&self) -> PathBuf {
         self.dir.join("b")
     }
 
-    fn git(&self, at: &str, args: &[&str]) -> String {
+    pub(super) fn git(&self, at: &str, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .current_dir(self.dir.join(at))
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -50,7 +50,7 @@ impl Clones {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    fn commit(&self, at: &str, file: &str, text: &str) {
+    pub(super) fn commit(&self, at: &str, file: &str, text: &str) {
         std::fs::write(self.dir.join(at).join(file), text).unwrap();
         self.git(at, &["add", "."]);
         self.git(at, &["commit", "-q", "-m", file]);
