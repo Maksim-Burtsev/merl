@@ -1517,7 +1517,8 @@ fn v_over_a_function_with_deleted_lines_goes_on_to_the_class_body() {
 }
 
 const EDGE_BASE: &str = "import old\nimport os\n\n\ndef f():\n    a = 1\n    b = 2\n    return a\n\n\ndef g():\n    return os.sep\n# old tail\n";
-const EDGE: &str = "import os\n\n\ndef f():\n    a = 1\n    return a\n\n\ndef g():\n    return os.sep";
+const EDGE: &str =
+    "import os\n\n\ndef f():\n    a = 1\n    return a\n\n\ndef g():\n    return os.sep";
 
 const NONE: KeyModifiers = KeyModifiers::NONE;
 const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
@@ -1565,7 +1566,11 @@ fn a_whole_file_selection_copies_the_branch_s_file_however_it_was_made() {
             "Ctrl+Home, Ctrl+Shift+End",
         ),
         (
-            [vec![(KeyCode::Home, CTRL), (KeyCode::Down, NONE)], vec![v; 8]].concat(),
+            [
+                vec![(KeyCode::Home, CTRL), (KeyCode::Down, NONE)],
+                vec![v; 8],
+            ]
+            .concat(),
             ((File(0), 0), ends),
             "v grown from line 1 stops at line 1 and the last line",
         ),
