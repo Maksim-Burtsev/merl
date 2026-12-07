@@ -9,15 +9,18 @@ use crate::theme::ServerSetting;
 pub struct Language {
     pub name: &'static str,
     pub key: &'static str,
-    pub extensions: &'static [&'static str],
     pub programs: &'static [(&'static str, &'static [&'static str])],
+}
+
+pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
+    let id = crate::lsp::known_language_id(path, text)?;
+    LANGUAGES.iter().find(|l| l.key == id)
 }
 
 pub const LANGUAGES: &[Language] = &[
     Language {
         name: "Python",
         key: "python",
-        extensions: &["py", "pyi"],
         programs: &[
             ("basedpyright-langserver", &["--stdio"]),
             ("pyright-langserver", &["--stdio"]),
@@ -28,7 +31,6 @@ pub const LANGUAGES: &[Language] = &[
     Language {
         name: "Rust",
         key: "rust",
-        extensions: &["rs"],
         programs: &[("rust-analyzer", &[])],
     },
 ];
@@ -303,14 +305,14 @@ pub fn compile_commands(root: &Path) -> Option<PathBuf> {
 pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
     let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let (_, files) = crate::tree::build(&folder, shallow);
-    let extensions: std::collections::HashSet<&str> = (files.iter())
-        .filter_map(|f| f.extension().and_then(OsStr::to_str))
+    let ids: std::collections::HashSet<&str> = (files.iter())
+        .filter_map(|f| crate::lsp::known_language_id(f, ""))
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<11}{text}\n");
     let mut out = String::new();
     for lang in LANGUAGES {
-        if !lang.extensions.iter().any(|e| extensions.contains(*e)) {
+        if !ids.contains(lang.key) {
             continue;
         }
         match find(lang, &folder, machine) {
@@ -343,9 +345,7 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
             }
         }
     }
-    let typescript = ["ts", "tsx", "mts", "cts"]
-        .iter()
-        .any(|e| extensions.contains(*e));
+    let typescript = ids.contains("typescript") || ids.contains("typescriptreact");
     let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
         !(folder.ancestors())
             .take_while(|d| d.starts_with(&top))
