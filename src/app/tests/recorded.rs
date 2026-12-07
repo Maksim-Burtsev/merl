@@ -200,35 +200,33 @@ fn shown(a: &mut App) -> String {
     format!("{at:?} {:?} {:?} {list:?}", a.message, a.message_path)
 }
 
+fn played_back_as_served(tag: &str, on: impl Fn(&str) -> Value, at: (&str, usize, usize)) {
+    let (dir, mut a, rows) = recorded_by_a_stand_in(&format!("agree-{tag}"), on, at);
+    let served = shown(&mut a);
+    std::fs::remove_dir_all(dir).unwrap();
+    let (file, line, col) = at;
+    let (dir, mut a) = recorded(&format!("agree-{tag}-played"), &rows);
+    a.jump_to(&dir.join(file), line);
+    a.col = col;
+    press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+    assert_eq!(shown(&mut a), served, "{tag}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_recording_shows_what_its_server_showed() {
-    let jump = |b: &str| definition(&at_line(b, 4, 4));
-    let declarations = |b: &str| definition(&json!([at_line(b, 0, 4), at_line(b, 4, 4)]));
-    let nothing = |_: &str| definition(&json!([]));
+    let in_make = ("a.py", 3, 10);
+    played_back_as_served("jump", |b| definition(&at_line(b, 4, 4)), in_make);
+    let two = |b: &str| definition(&json!([at_line(b, 0, 4), at_line(b, 4, 4)]));
+    played_back_as_served("declarations", two, in_make);
+    played_back_as_served("nothing", |_| definition(&json!([])), in_make);
     let implementations = |b: &str| {
         json!({
             "textDocument/definition": [{ "result": [at_line(b, 0, 4)] }],
             "textDocument/implementation": [{ "result": [at_line(b, 4, 4), at_line(b, 1, 4)] }],
         })
     };
-    let cases: [(&str, &dyn Fn(&str) -> Value, (&str, usize, usize)); 4] = [
-        ("jump", &jump, ("a.py", 3, 10)),
-        ("declarations", &declarations, ("a.py", 3, 10)),
-        ("nothing", &nothing, ("a.py", 3, 10)),
-        ("implementations", &implementations, ("b.py", 1, 4)),
-    ];
-    for (tag, on, (file, line, col)) in cases {
-        let (dir, mut a, rows) =
-            recorded_by_a_stand_in(&format!("agree-{tag}"), on, (file, line, col));
-        let served = shown(&mut a);
-        std::fs::remove_dir_all(dir).unwrap();
-        let (dir, mut a) = recorded(&format!("agree-{tag}-played"), &rows);
-        a.jump_to(&dir.join(file), line);
-        a.col = col;
-        press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
-        assert_eq!(shown(&mut a), served, "{tag}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
+    played_back_as_served("implementations", implementations, ("b.py", 1, 4));
 }
 
 #[test]
