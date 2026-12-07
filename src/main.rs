@@ -20,6 +20,8 @@ mod reviews;
 mod search;
 #[cfg(not(target_family = "wasm"))]
 mod servers;
+#[cfg(not(target_family = "wasm"))]
+mod sitting;
 mod stats;
 mod theme;
 mod tree;
@@ -57,8 +59,6 @@ use ratatui::crossterm::terminal::{Clear, ClearType};
 use ratatui::crossterm::{execute, terminal};
 
 use crate::app::{App, Focus};
-#[cfg(not(target_family = "wasm"))]
-use crate::buffer::Buffer;
 use crate::picker::PickItem;
 use crate::tutor::{Drill, Tutor};
 
@@ -66,6 +66,11 @@ enum Msg {
     Key(key::KeyEvent),
     Paste(String),
     Resize,
+    Quit,
+    From(u64, Heard),
+}
+
+enum Heard {
     Fs(notify::Event),
     ProjectWalked(tree::Tree, Vec<PathBuf>),
     ReviewListed(Result<git::Review, String>),
@@ -73,7 +78,18 @@ enum Msg {
     DiffDone(PathBuf, git::Diff),
     SearchDone { seq: u64, rows: Vec<PickItem> },
     Diagram(mermaid::Done),
-    Quit,
+}
+
+#[derive(Clone)]
+struct Hearing {
+    to: Sender<Msg>,
+    opened: u64,
+}
+
+impl Hearing {
+    fn send(&self, heard: Heard) {
+        drop(self.to.send(Msg::From(self.opened, heard)));
+    }
 }
 
 #[derive(Parser)]
@@ -175,35 +191,6 @@ fn report(cli: &Cli) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn open_review(
-    cli: &Cli,
-    root: &mut PathBuf,
-    file: &mut Option<PathBuf>,
-) -> Result<(Option<git::Review>, Option<git::Opened>)> {
-    let Some(branch) = &cli.review else {
-        return Ok((None, None));
-    };
-    *root = git_toplevel(root).context("--review needs a git repository")?;
-    let branch = Some(branch.as_str()).filter(|b| !b.is_empty());
-    let base = cli.base.as_deref();
-    let (at, r) = match branch {
-        Some(b) => match git::worktree_of(root, b) {
-            Some(wt) => (wt.clone(), git::Review::open(&wt, None, base)?),
-            None => git::Review::open_branch(root, b, base)?,
-        },
-        None => (root.clone(), git::Review::open(root, None, base)?),
-    };
-    let opened = git::Opened::mark(&at);
-    let top = root.clone();
-    std::thread::spawn(move || git::sweep_folders(&top, std::time::SystemTime::now()));
-    if at != *root {
-        let rel = |f: PathBuf| Some(at.join(f.strip_prefix(&*root).ok()?));
-        *file = file.take().and_then(rel).filter(|f| f.is_file());
-        *root = at;
-    }
-    Ok((Some(r), opened))
-}
-
 fn configure(app: &mut App, config: &theme::Config, name: String) {
     app.autosave = Duration::from_millis(config.autosave_delay_ms);
     app.review_panel_colours = config.review_panel_colours;
@@ -241,15 +228,6 @@ fn start_tutor(app: &mut App, drill: Option<u16>, dir: PathBuf, servers: bool) -
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn start_servers(app: &mut App, config: &theme::Config, dir: PathBuf) {
-    let log = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".cache/merl/servers.log");
-    let machine = servers::Machine::here(config.servers.clone());
-    app.background.servers = Some(app::served::Servers::new(dir, machine, log));
-}
-
-#[cfg(not(target_family = "wasm"))]
 fn run() -> Result<()> {
     let cli = Cli::parse();
     if let Some(text) = report(&cli)? {
@@ -269,12 +247,8 @@ fn run() -> Result<()> {
         None => (theme::load_configured(&config.theme)?, config.theme.clone()),
     };
 
-    let Opened {
-        project_root: mut root,
-        shallow,
-        mut file,
-        at: line,
-    } = if cli.tutor || cli.drill.is_some() {
+    let tutoring = cli.tutor || cli.drill.is_some();
+    let at = if tutoring {
         Opened {
             project_root: tutor::unpack_to_temp_dir()?,
             shallow: false,
@@ -284,71 +258,39 @@ fn run() -> Result<()> {
     } else {
         resolve(cli.target.as_deref())?
     };
-    let diagrams = mermaid::Diagrams::detect();
-    let (review, pushed_folder) = open_review(&cli, &mut root, &mut file)?;
-    let git_dirs = git::dirs(&root);
-    let checkout = checkout(git_dirs.as_ref());
-    let tree_order = (git_toplevel(&root))
-        .zip(git_dirs.clone())
-        .filter(|_| tree::orders_on() && review.is_none())
-        .map(|(top, dirs)| tree::OrderFile {
-            file: dirs.common_refs_dir.join("merl").join("tree"),
-            under: root
-                .strip_prefix(&top)
-                .unwrap_or_else(|_| Path::new(""))
-                .to_path_buf(),
-        });
-    let order = tree_order
-        .as_ref()
-        .map(tree::OrderFile::read)
-        .unwrap_or_default();
-    let (walked, files) = tree::build_ordered(&root, shallow, &order);
-    let project = live::Project::new(&root, shallow, &walked);
-    let ignored = walked.ignored_files();
-    let tree = match &review {
-        Some(r) => tree::from_listing(&r.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()),
-        None => walked,
-    };
-    let buf = match &file {
-        Some(p) => Buffer::load(p)?,
-        None => Buffer::empty(),
-    };
-    let dir = root.clone();
-    let mut app = App::new(root, tree, files, buf, line);
-    app.diagrams = diagrams;
-    app.shallow = shallow;
-    app.tree_order = tree_order;
-    app.ignored = ignored;
-    app.pushed_folder = pushed_folder;
-    if !(cli.tutor || cli.drill.is_some()) {
-        app.recent_file = git_dirs.map(|d| d.worktree_head_dir.join("merl/recent"));
-    }
-    app.note_recent();
-    if let Some(r) = review {
-        app.start_review(r);
-    }
-    configure(&mut app, &config, name);
-    if cli.tutor || cli.drill.is_some() {
-        start_tutor(&mut app, cli.drill, dir, config.language_servers)?;
-    } else if config.language_servers {
-        start_servers(&mut app, &config, dir);
-    }
-
+    let review = cli.review.as_ref().map(|branch| sitting::Asked {
+        branch: Some(branch.clone()).filter(|b| !b.is_empty()),
+        base: cli.base.clone(),
+        on_last_stop: false,
+    });
+    let sample = tutoring.then_some(sitting::Sample { drill: cli.drill });
+    let servers = config.language_servers.then(|| {
+        let log = dirs::home_dir()
+            .unwrap_or_default()
+            .join(".cache/merl/servers.log");
+        (servers::Machine::here(config.servers.clone()), log)
+    });
     let (tx, rx) = mpsc::channel();
+    let diagrams = mermaid::Diagrams::detect();
+    let mut sitting = sitting::Sitting::new(config, name, diagrams, servers, tx.clone());
+    let mut open = sitting.open(sitting::Target { at, review, sample })?;
+
     quit_on_signals(tx.clone());
     let (mut terminal, keyboard) = enter_terminal()?;
     mermaid::keep_panics_inside();
-    spawn_key_reader(&keyboard, tx.clone());
-    let result = event_loop(&mut terminal, &mut app, theme, &rx, tx, project);
-    drop(app.diagrams.clear(&mut stdout()));
+    spawn_key_reader(&keyboard, tx);
+    let result = event_loop(&mut terminal, &mut open, theme, &rx);
+    drop(open.app.diagrams.clear(&mut stdout()));
     leave_terminal(&keyboard);
-    if let Some(t) = &app.tutor {
+    if let Some(t) = &open.app.tutor {
         remove_sample_project_and_print_drill(t);
     }
-    if let Some(line) = app.notes_farewell() {
+    let (left, servers_stopped_on_drop) = sitting.quit(open, &mut stdout());
+    for line in &left.notes {
         println!("{line}");
     }
-    record_presses_and_reviews(&mut app, checkout);
+    record_presses_and_reviews(&left);
+    drop(servers_stopped_on_drop);
     result
 }
 
@@ -463,20 +405,22 @@ fn remove_sample_project_and_print_drill(tutor: &Tutor) {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn record_presses_and_reviews(app: &mut App, checkout: &str) {
+fn record_presses_and_reviews(left: &sitting::Left) {
     if let Some(path) = stats::path()
-        && let Err(e) = stats::add(&path, stats::utc_today(), &app.pressed, &app.missed)
+        && let Err(e) = stats::add(&path, stats::utc_today(), &left.pressed, &left.missed)
     {
         eprintln!("merl: {e:#}");
     }
-    if let Some(path) = d_count::path()
-        && let Err(e) = d_count::add(&path, stats::utc_today(), checkout, &app.counted())
-    {
-        eprintln!("merl: {e:#}");
+    if let Some(path) = d_count::path() {
+        for (checkout, pressed) in &left.counted {
+            if let Err(e) = d_count::add(&path, stats::utc_today(), checkout, pressed) {
+                eprintln!("merl: {e:#}");
+            }
+        }
     }
     if let Some(path) = reviews::path() {
-        for (repo, branch, columns) in app.review_rows() {
-            if let Err(e) = reviews::add(&path, stats::utc_today(), &repo, &branch, &columns) {
+        for (repo, branch, columns) in &left.rows {
+            if let Err(e) = reviews::add(&path, stats::utc_today(), repo, branch, columns) {
                 eprintln!("merl: {e:#}");
             }
         }
@@ -484,16 +428,26 @@ fn record_presses_and_reviews(app: &mut App, checkout: &str) {
 }
 
 struct Watching {
+    heard: Hearing,
     project: live::Project,
     project_watcher: Option<RecommendedWatcher>,
     project_watched: HashSet<PathBuf>,
+    open_file_dir_watcher: Option<RecommendedWatcher>,
+    open_file_dir_watched: Option<(PathBuf, PathBuf)>,
     repo: Option<live::Repo>,
     copier: Option<Sender<String>>,
 }
 
 impl Watching {
-    fn start(app: &App, project: live::Project, fs: &Sender<Msg>) -> Self {
-        let mut project_watcher = watcher(fs.clone());
+    fn start(
+        app: &mut App,
+        project: live::Project,
+        heard: Hearing,
+        copier: Option<Sender<String>>,
+    ) -> Self {
+        let open_file_dir_watcher = watcher(heard.clone());
+        app.no_watch = open_file_dir_watcher.is_none();
+        let mut project_watcher = watcher(heard.clone());
         let mut project_watched = HashSet::new();
         if let Some(w) = &mut project_watcher {
             project.watch(w, &mut project_watched);
@@ -504,29 +458,37 @@ impl Watching {
         }
         if let Some(r) = repo.as_mut().filter(|_| app.review.is_none()) {
             r.listing();
-            list_marks(fs.clone(), app.root.clone());
+            list_marks(heard.clone(), app.root.clone());
         }
         Self {
+            heard,
             project,
             project_watcher,
             project_watched,
+            open_file_dir_watcher,
+            open_file_dir_watched: None,
             repo,
-            copier: spawn_copier(),
+            copier,
         }
     }
 
-    fn spawn_jobs(&mut self, app: &mut App, diff_tx: &Sender<Msg>) {
+    fn spawn_jobs(&mut self, app: &mut App) {
+        rewatch(
+            self.open_file_dir_watcher.as_mut(),
+            &mut self.open_file_dir_watched,
+            app,
+        );
         if std::mem::take(&mut app.want_diff)
             && let Some(path) = app.buf.path.clone()
         {
-            let (tx, root) = (diff_tx.clone(), app.root.clone());
+            let (tx, root) = (self.heard.clone(), app.root.clone());
             std::thread::spawn(move || {
                 let diff = git::diff(&root, &path, None, None);
-                drop(tx.send(Msg::DiffDone(path, diff)));
+                tx.send(Heard::DiffDone(path, diff));
             });
         }
         if self.project.walk_due(Instant::now()) {
-            let (tx, root, shallow) = (diff_tx.clone(), app.root.clone(), app.shallow);
+            let (tx, root, shallow) = (self.heard.clone(), app.root.clone(), app.shallow);
             let order = app.tree_order.clone();
             std::thread::spawn(move || {
                 let order = order
@@ -534,31 +496,42 @@ impl Watching {
                     .map(tree::OrderFile::read)
                     .unwrap_or_default();
                 let (tree, files) = tree::build_ordered(&root, shallow, &order);
-                drop(tx.send(Msg::ProjectWalked(tree, files)));
+                tx.send(Heard::ProjectWalked(tree, files));
             });
         }
         if let Some(live) = &mut self.repo
             && live.list_due(Instant::now())
         {
-            let (tx, root) = (diff_tx.clone(), app.root.clone());
+            let (tx, root) = (self.heard.clone(), app.root.clone());
             match app.review.clone() {
                 Some(r) => {
                     std::thread::spawn(move || {
                         let fresh = r.refresh(&root).map_err(|e| app::error_text(&e));
-                        drop(tx.send(Msg::ReviewListed(fresh)));
+                        tx.send(Heard::ReviewListed(fresh));
                     });
                 }
                 None => list_marks(tx, root),
             }
         }
         if let Some(job) = app.search_tick() {
-            let tx = diff_tx.clone();
+            let tx = self.heard.clone();
             std::thread::spawn(move || {
-                drop(tx.send(Msg::SearchDone {
+                tx.send(Heard::SearchDone {
                     seq: job.seq,
                     rows: job.items(),
-                }));
+                });
             });
+        }
+    }
+
+    fn draw_diagrams(&self, app: &mut App) {
+        for job in app.diagrams.jobs() {
+            let tx = self.heard.clone();
+            drop(
+                std::thread::Builder::new()
+                    .name(mermaid::THREAD.into())
+                    .spawn(move || tx.send(Heard::Diagram(mermaid::render(job)))),
+            );
         }
     }
 
@@ -590,27 +563,36 @@ impl Watching {
                 app.paste(&text);
                 true
             }
-            Ok(Msg::DiffDone(path, diff)) => {
+            Ok(Msg::Quit) => {
+                app.flush();
+                return ControlFlow::Break(());
+            }
+            Ok(Msg::Resize) => {
+                app.diagrams.resized();
+                true
+            }
+            Ok(Msg::From(opened, heard)) => opened == self.heard.opened && self.hear(app, heard),
+            Err(mpsc::RecvTimeoutError::Timeout) => app.diagrams.wake.is_some() | app.parse_more(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return ControlFlow::Break(()),
+        };
+        ControlFlow::Continue(dirty)
+    }
+
+    fn hear(&mut self, app: &mut App, heard: Heard) -> bool {
+        match heard {
+            Heard::DiffDone(path, diff) => {
                 let shown = app.buf.path == Some(path) && app.review.is_none();
                 if shown {
                     app.diff = diff;
                 }
                 shown
             }
-            Ok(Msg::Quit) => {
-                app.flush();
-                return ControlFlow::Break(());
-            }
-            Ok(Msg::SearchDone { seq, rows }) => app.search_done(seq, rows),
-            Ok(Msg::Resize) => {
-                app.diagrams.resized();
-                true
-            }
-            Ok(Msg::Diagram(done)) => {
+            Heard::SearchDone { seq, rows } => app.search_done(seq, rows),
+            Heard::Diagram(done) => {
                 app.diagrams.done(done);
                 true
             }
-            Ok(Msg::Fs(ev)) => {
+            Heard::Fs(ev) => {
                 let dirty = concerns_open_file(app, &ev) && app.reload(false);
                 self.project.event(&ev, Instant::now());
                 if let Some(r) = &mut self.repo {
@@ -618,7 +600,7 @@ impl Watching {
                 }
                 dirty
             }
-            Ok(Msg::ProjectWalked(tree, files)) => {
+            Heard::ProjectWalked(tree, files) => {
                 self.project.walked(&tree, Instant::now());
                 app.project_walked(tree, files);
                 self.project.shown(&app.tree);
@@ -630,7 +612,7 @@ impl Watching {
                 }
                 true
             }
-            Ok(Msg::Marks(marks)) => {
+            Heard::Marks(marks) => {
                 if let Some(r) = &mut self.repo {
                     r.listed();
                 }
@@ -638,7 +620,7 @@ impl Watching {
                 app.marks = marks;
                 changed
             }
-            Ok(Msg::ReviewListed(fresh)) => {
+            Heard::ReviewListed(fresh) => {
                 if let Some(r) = &mut self.repo {
                     r.listed();
                 }
@@ -650,10 +632,7 @@ impl Watching {
                     }
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => app.diagrams.wake.is_some() | app.parse_more(),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return ControlFlow::Break(()),
-        };
-        ControlFlow::Continue(dirty)
+        }
     }
 }
 
@@ -678,19 +657,12 @@ fn restyle(app: &mut App, theme: &mut theme::Theme, drawn_theme: &mut String) ->
 #[cfg(not(target_family = "wasm"))]
 fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
-    app: &mut App,
+    open: &mut sitting::Open,
     mut theme: theme::Theme,
     rx: &mpsc::Receiver<Msg>,
-    fs: Sender<Msg>,
-    project: live::Project,
 ) -> Result<()> {
-    let diff_tx = fs.clone();
+    let sitting::Open { app, live, .. } = open;
     let mut drawn_theme = app.theme.clone();
-    let mut open_file_dir_watcher = watcher(fs);
-    app.no_watch = open_file_dir_watcher.is_none();
-    let mut watched: Option<(PathBuf, PathBuf)> = None;
-    let mut live = Watching::start(app, project, &diff_tx);
-    app.background.waits = Some(app::SEARCHING_AFTER);
 
     let mut dirty = true;
     loop {
@@ -702,8 +674,7 @@ fn event_loop(
         }
         dirty |= app.tick();
         app.warm_up();
-        rewatch(open_file_dir_watcher.as_mut(), &mut watched, app);
-        live.spawn_jobs(app, &diff_tx);
+        live.spawn_jobs(app);
         dirty |= restyle(app, &mut theme, &mut drawn_theme);
         dirty |= app.tick_clock();
         let sliding = app.tutor.as_mut().is_some_and(Tutor::tick);
@@ -716,16 +687,7 @@ fn event_loop(
             }
             dirty = false;
         }
-        for job in app.diagrams.jobs() {
-            let tx = diff_tx.clone();
-            drop(
-                std::thread::Builder::new()
-                    .name(mermaid::THREAD.into())
-                    .spawn(move || {
-                        drop(tx.send(Msg::Diagram(mermaid::render(job))));
-                    }),
-            );
-        }
+        live.draw_diagrams(app);
         let idle = Duration::from_millis(if app.picker.is_some() { 10 } else { 100 });
         let idle = app.diagrams.wake.map_or(idle, |w| w.min(idle));
         let idle = if app.parsing() { Duration::ZERO } else { idle };
@@ -741,10 +703,10 @@ fn event_loop(
     }
 }
 
-fn watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
+fn watcher(tx: Hearing) -> Option<RecommendedWatcher> {
     notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         if let Ok(ev) = ev {
-            drop(tx.send(Msg::Fs(ev)));
+            tx.send(Heard::Fs(ev));
         }
     })
     .ok()
@@ -786,10 +748,8 @@ fn osc52_copy(text: &str) {
     drop(out.flush());
 }
 
-fn list_marks(tx: Sender<Msg>, root: PathBuf) {
-    std::thread::spawn(move || {
-        drop(tx.send(Msg::Marks(git::changed_files(&root))));
-    });
+fn list_marks(tx: Hearing, root: PathBuf) {
+    std::thread::spawn(move || tx.send(Heard::Marks(git::changed_files(&root))));
 }
 
 fn rewatch(
