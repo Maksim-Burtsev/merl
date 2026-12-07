@@ -302,7 +302,18 @@ def play_client(job, job_file, test_bin):
                        "--nocapture"], env, job_file)
 
 
-def places(row, top):
+def byte_col(path, position, encoding):
+    line, units = position["line"], position["character"]
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read().split("\n")[line].rstrip("\r")
+    except (OSError, IndexError):
+        text = ""
+    if encoding == "utf-16":
+        return len(text.encode("utf-16-le")[:units * 2].decode("utf-16-le", errors="ignore").encode())
+    return len(text.encode()[:units].decode(errors="ignore").encode())
+
+
+def places(row, top, ends=False):
     out = []
     if row.get("places") is not None:
         for path, line, col in row["places"]:
@@ -317,17 +328,10 @@ def places(row, top):
         if not uri.startswith("file://") or not rng:
             continue
         path = unquote(uri[7:])
-        line, units = rng["start"]["line"], rng["start"]["character"]
-        try:
-            text = open(path, encoding="utf-8", errors="replace").read().split("\n")[line].rstrip("\r")
-        except (OSError, IndexError):
-            text = ""
-        if row["encoding"] == "utf-16":
-            raw = text.encode("utf-16-le")[:units * 2].decode("utf-16-le", errors="ignore")
-            col = len(raw.encode())
-        else:
-            col = len(text.encode()[:units].decode(errors="ignore").encode())
-        out.append((short(path, top), line, col))
+        start = (rng["start"]["line"], byte_col(path, rng["start"], row["encoding"]))
+        end = rng.get("end", rng["start"])
+        out.append((short(path, top), *start) + ((max((end["line"], byte_col(path, end, row["encoding"])), start),)
+                                                  if ends else ()))
     return out
 
 
@@ -341,6 +345,10 @@ def selftest():
             "uri": "file://" + quote(path), "range": {"start": {"line": 0, "character": character}}}}, top)
         assert at("utf-8", 8) == [("é.rs", 0, 6)], "a UTF-8 column inside a character floors to its start"
         assert at("utf-8", 99) == [("é.rs", 0, 15)], "a UTF-8 column past the line's end clamps to it"
+        span = lambda end: places({"encoding": "utf-16", "result": {"uri": "file://" + quote(path), "range": {
+            "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": end}}}}, top, ends=True)
+        assert [span(7), span(1)] == [[("é.rs", 0, 4, (0, 10))], [("é.rs", 0, 4, (0, 4))]], \
+            "a place's end in bytes, never before its start, for merl's rule on the cursor's line"
     pressed.selftest()
     one, two = [("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
     assert [why(got, want, False) for got, want in ((one, two), ([("b.rs", 1, 0)], one), ([("a.rs", 2, 0)], one),
@@ -511,8 +519,8 @@ def judged(rows, top, ref_rows, ref_top, below=frozenset()):
     out = []
     for ref in ref_rows:
         row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
-        got, want = places(row, top), places(ref, ref_top)
-        kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"]}, got, want)
+        got, want = places(row, top), places(ref, ref_top, ends=True)
+        kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"], "col": ref["col"]}, got, want)
         if ref["file"] in below and kind not in ("same", "not placed", *pressed.UNSCORED):
             cause = ROOTED
         out.append((ref, kind, cause, got, want))

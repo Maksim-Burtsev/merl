@@ -96,13 +96,18 @@ def source_line(path, line):
         return None
 
 
+def covers(place, cursor):
+    end = place[3] if len(place) > 3 else place[1:3]
+    return place[:2] == cursor[:2] and place[2] <= cursor[2] and cursor[1:] <= end
+
+
 def by_merl_s_rule(places, cursor):
     kept, own = [], False
     for p in places:
-        if (p[0], p[1]) == (cursor[0], cursor[1]):
+        if covers(p, cursor):
             own = True
         elif not any(k[:2] == p[:2] for k in kept):
-            kept.append(tuple(p))
+            kept.append(tuple(p[:3]))
     files = [k[0] for k in kept]
     kept.sort(key=lambda k: (files.index(k[0]), k[1]))
     return kept, own and not kept
@@ -112,7 +117,7 @@ def compare(row, got, referee):
     if not row.get("placed"):
         said = row.get("said") or "the status line never showed the cursor"
         return ("out of the bench's reach" if said == OUT_OF_REACH else "not placed"), said
-    want, own = by_merl_s_rule(referee, (row["file"], row["line"]))
+    want, own = by_merl_s_rule(referee, (row["file"], row["line"], row["col"]))
     if own:
         return "on its own declaration", "merl asks for implementations, the referees were not asked"
     what = row.get("outcome", "unread")
@@ -254,10 +259,14 @@ def selftest():
         assert (got["outcome"], got["listed"], len(got["places"]), pane.sent[-1]) == ("list", 3, 3, ("Escape",)), \
             "a list is read off its rows and closed"
         assert pressing(Scripted(), top, [("src/r.rs", 0, 3)], 0, -1) == ([], []), "a cursor after the deadline"
-    row = {"file": "a.py", "line": 4, "placed": True, "outcome": "jump"}
+    row = {"file": "a.py", "line": 4, "col": 0, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
-        "merl drops an answer on the cursor's line and a second one on a line"
+        "merl drops an answer that is the cursor itself and a second one on a line"
+    word = [("a.py", 4, 0, (4, 3))]
+    assert [judge([("a.py", 4, None)], word, col=c)[0] for c in (10, 2, 3)] == [
+        "same", "on its own declaration", "on its own declaration"], \
+        "a place on the cursor's line is the cursor only when its range covers it, its end included (#1739)"
     assert judge([("b.py", 1, None)], [("b.py", 1, 4)])[0] == "same", "a column the screen cannot give is not compared"
     assert judge([("b.py", 1, 5)], [("b.py", 1, 4)])[1] == "the line, another column"
     assert judge([("b.py", 2, 4)], [("b.py", 1, 4)])[1] == "another line of the file"
