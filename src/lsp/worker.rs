@@ -391,14 +391,15 @@ impl Worker {
             note(&self.log, &what);
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             *state = State::Exited;
-            for unread in inbox.try_iter() {
-                match unread {
+            let unread: Vec<Event> = inbox.try_iter().collect();
+            drop(state);
+            for event in unread {
+                match event {
                     Event::Open(path, text) => drop(self.docs.show(self.paths.doc(path, text))),
                     Event::Close(path) => drop(self.docs.close(&path)),
                     _ => {}
                 }
             }
-            drop(state);
         } else {
             set(&self.state, State::Down);
         }

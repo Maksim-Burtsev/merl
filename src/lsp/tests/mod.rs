@@ -383,29 +383,66 @@ fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens()
         assert!(Instant::now() < by, "the stand-in never exited");
         std::thread::sleep(Duration::from_millis(10));
     }
+    let missed = "the worker ended before the test had acted: the test is too slow, not merl";
     server.close(&a);
     server.open(&b, "fn b() {}\n".into());
+    assert_ne!(server.state(), State::Exited, "{missed}");
     let lost = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
-    assert_ne!(server.state(), State::Exited);
+    server.open(&c, "fn c2() {}\n".into());
+    assert_ne!(server.state(), State::Exited, "{missed}");
     for asked in [first, lost] {
         let gone = asked.answer.recv_timeout(LONG);
         assert_eq!(gone, Err(RecvTimeoutError::Disconnected));
     }
     wait_for(&mut server, State::Exited);
+    let again = server.definition(&b, "fn b() {}\n".into(), 0, 3).unwrap();
+    assert_eq!(answer(&again), Vec::new());
+    assert_eq!(
+        reopened_by_the_second(&s),
+        [("b.rs", "fn b() {}\n"), ("c.rs", "fn c2() {}\n")].map(|(n, t)| (n.into(), t.into()))
+    );
+}
+
+#[test]
+fn a_file_left_or_opened_after_its_server_ended_and_before_its_reap_is_reopened() {
+    let s = Scratch::new("ended");
+    let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|n| s.root().join(n));
+    let mut server = s.start(&json!({
+        "textDocument/implementation": [{ "exit": 3, "silent": true }],
+    }));
+    server.open(&a, "fn a() {}\n".into());
+    server.open(&c, "fn c() {}\n".into());
+    let first = server
+        .implementation(&c, "fn c() {}\n".into(), 0, 3)
+        .unwrap();
+    let gone = first.answer.recv_timeout(LONG);
+    assert_eq!(gone, Err(RecvTimeoutError::Disconnected));
+    server.close(&a);
+    server.open(&b, "fn b() {}\n".into());
     let again = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
     assert_eq!(answer(&again), Vec::new());
+    assert_eq!(
+        reopened_by_the_second(&s),
+        [("b.rs", "fn b() {}\n"), ("c.rs", "fn c() {}\n")].map(|(n, t)| (n.into(), t.into()))
+    );
+}
+
+fn reopened_by_the_second(s: &Scratch) -> Vec<(String, String)> {
     let pids = s.pids();
     assert_eq!(pids.len(), 2, "{pids:?}");
-    let mut reopened: Vec<String> = s
+    let mut reopened: Vec<(String, String)> = s
         .got()
         .iter()
         .skip_while(|m| m["pid"].as_u64() != Some(u64::from(pids[1])))
         .filter(|m| m["method"] == "textDocument/didOpen")
-        .filter_map(|m| m["params"]["textDocument"]["uri"].as_str())
-        .filter_map(|uri| uri.rsplit('/').next().map(str::to_owned))
+        .filter_map(|m| {
+            let doc = &m["params"]["textDocument"];
+            let name = doc["uri"].as_str()?.rsplit('/').next()?;
+            Some((name.to_owned(), doc["text"].as_str()?.to_owned()))
+        })
         .collect();
     reopened.sort();
-    assert_eq!(reopened, ["b.rs", "c.rs"]);
+    reopened
 }
 
 #[test]
