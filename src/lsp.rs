@@ -234,6 +234,7 @@ fn after_death(before: Option<Instant>, at: Instant) -> State {
 
 pub fn root<'a>(
     file: &Path,
+    language_id: &str,
     top: &Path,
     running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
 ) -> PathBuf {
@@ -242,7 +243,7 @@ pub fn root<'a>(
     if let Some(r) = under.max_by_key(|r| r.components().count()) {
         return r.clone();
     }
-    let markers = markers(language_id(file));
+    let markers = markers(language_id);
     let dirs: Vec<&Path> = file
         .ancestors()
         .skip(1)
@@ -254,7 +255,7 @@ pub fn root<'a>(
             .map(|d| d.to_path_buf())
     };
     let nearest = found(markers);
-    let workspace = (language_id(file) == "rust")
+    let workspace = (language_id == "rust")
         .then(|| workspace(nearest.as_deref()?, &dirs))
         .flatten();
     workspace
@@ -305,13 +306,24 @@ fn markers(language_id: &str) -> &'static [&'static str] {
     }
 }
 
-pub fn language_id(path: &Path) -> &str {
-    match path
-        .extension()
+fn extension(path: &Path) -> &str {
+    path.extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
-    {
-        "py" | "pyi" => "python",
+}
+
+pub fn language_id<'a>(path: &'a Path, text: &str) -> &'a str {
+    known_language_id(path, text).unwrap_or_else(|| extension(path))
+}
+
+pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
+    let python = |first: &str| {
+        crate::treesitter::hashbang(first)
+            .and_then(|program| program.strip_prefix("python"))
+            .is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    };
+    Some(match extension(path) {
+        "py" | "pyi" | "pyw" => "python",
         "rs" => "rust",
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "typescriptreact",
@@ -320,6 +332,7 @@ pub fn language_id(path: &Path) -> &str {
         "go" => "go",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
-        other => other,
-    }
+        _ if text.lines().next().is_some_and(python) => "python",
+        _ => return None,
+    })
 }
