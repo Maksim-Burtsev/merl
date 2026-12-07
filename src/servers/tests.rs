@@ -553,6 +553,13 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         listing(&dir.join("stubs"), true, &m),
         "Python     no program at /no/pylsp\n"
     );
+    std::fs::create_dir_all(dir.join("windows")).unwrap();
+    std::fs::write(dir.join("windows/gui.pyw"), "\n").unwrap();
+    std::fs::write(dir.join("windows/notes.rust"), "\n").unwrap();
+    assert_eq!(
+        listing(&dir.join("windows"), false, &m),
+        "Python     no program at /no/pylsp\n"
+    );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),
         format!(

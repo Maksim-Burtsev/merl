@@ -243,7 +243,7 @@ impl App {
                 self.background.search = stale;
                 self.drop_search();
                 if served {
-                    let language = self.buf.language().unwrap_or_default().to_owned();
+                    let language = self.served_language().unwrap_or_default().to_owned();
                     let since = Instant::now();
                     let (told, server) = match self.ask_server() {
                         Ok(asking) => (None, Some(asking)),
@@ -272,7 +272,7 @@ impl App {
                 "no definition".into(),
             )));
         }
-        let language = self.buf.language().unwrap_or("this file").to_owned();
+        let language = self.served_language().unwrap_or("this file").to_owned();
         let no_server = || {
             let message = format!("no language server for {language}");
             Box::new(Told::served(Outcome::NoServer, "", message))

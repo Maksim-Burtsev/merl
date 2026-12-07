@@ -61,8 +61,9 @@ impl Servers {
     }
 
     pub fn show(&mut self, path: &Path, text: String, now: Instant) {
-        if let Some(i) = self.serving(path, now, false) {
-            self.running[i].server.open(path, text);
+        match self.serving(path, &text, now, false) {
+            Some(i) => self.running[i].server.open(path, text),
+            None => self.close(path),
         }
     }
 
@@ -81,7 +82,7 @@ impl Servers {
         implementations: bool,
     ) -> Result<Asking, Refused> {
         let now = Instant::now();
-        let i = self.serving(path, now, true).ok_or(Refused::NoServer)?;
+        let i = (self.serving(path, &text, now, true)).ok_or(Refused::NoServer)?;
         let r = &mut self.running[i];
         r.asked = now;
         let asked = if implementations {
@@ -122,13 +123,12 @@ impl Servers {
             .retain_mut(|s| matches!(s.state(), State::Loading | State::Ready));
     }
 
-    fn serving(&mut self, path: &Path, now: Instant, asked: bool) -> Option<usize> {
-        let id = lsp::language_id(path);
-        let language = servers::LANGUAGES.iter().find(|l| l.key == id)?;
+    fn serving(&mut self, path: &Path, text: &str, now: Instant, asked: bool) -> Option<usize> {
+        let language = servers::language(path, text)?;
         let running = (self.running.iter()).map(|r| (r.language, &r.root));
         let idle = self.idle.iter().map(|(l, root)| (*l, root));
         let known = running.chain(idle).filter(|(l, _)| *l == language.key);
-        let root = lsp::root(path, &self.top, known.map(|(_, root)| root));
+        let root = lsp::root(path, language.key, &self.top, known.map(|(_, root)| root));
         let same = |r: &Running| r.language == language.key && r.root == root;
         if let Some(i) = self.running.iter().position(same) {
             return Some(i);
@@ -192,6 +192,14 @@ impl Drop for Servers {
         for r in &self.running {
             r.server.stop();
         }
+    }
+}
+
+impl super::App {
+    pub(super) fn served_language(&self) -> Option<&str> {
+        let first = self.buf.lines.first().map_or("", String::as_str);
+        let claimed = (self.buf.path.as_deref()).and_then(|p| servers::language(p, first));
+        claimed.map(|l| l.name).or_else(|| self.buf.language())
     }
 }
 
