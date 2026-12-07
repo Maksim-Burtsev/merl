@@ -3,35 +3,79 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
+
+use crate::lsp::Ready;
 use crate::real::canonicalize;
 use crate::theme::ServerSetting;
 
 pub struct Language {
     pub name: &'static str,
     pub key: &'static str,
+    pub ids: &'static [&'static str],
     pub programs: &'static [(&'static str, &'static [&'static str])],
+    pub ready: Ready,
+    pub options: fn() -> Value,
+    pub settings: fn(python: Option<&Path>) -> Value,
 }
 
 pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
     let id = crate::lsp::known_language_id(path, text)?;
-    LANGUAGES.iter().find(|l| l.key == id)
+    LANGUAGES.iter().find(|l| l.ids.contains(&id))
 }
+
+const TYPESCRIPT: Language = Language {
+    name: "TypeScript",
+    key: "typescript",
+    ids: &["typescript", "typescriptreact"],
+    programs: &[("typescript-language-server", &["--stdio"])],
+    ready: Ready::Initialized,
+    options: || {
+        json!({
+            "tsserver": { "useSyntaxServer": "never" },
+            "disableAutomaticTypingAcquisition": true,
+        })
+    },
+    settings: |_| {
+        json!({
+            "typescript": {
+                "tsserver": { "useSyntaxServer": "never" },
+                "disableAutomaticTypeAcquisition": true,
+            },
+            "vtsls": { "autoUseWorkspaceTsdk": true },
+        })
+    },
+};
 
 pub const LANGUAGES: &[Language] = &[
     Language {
         name: "Python",
         key: "python",
+        ids: &["python"],
         programs: &[
             ("basedpyright-langserver", &["--stdio"]),
             ("pyright-langserver", &["--stdio"]),
             ("ty", &["server"]),
             ("pylsp", &[]),
         ],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |python| json!({ "python": { "pythonPath": python.and_then(Path::to_str) } }),
     },
     Language {
         name: "Rust",
         key: "rust",
+        ids: &["rust"],
         programs: &[("rust-analyzer", &[])],
+        ready: Ready::Quiescent,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
+    TYPESCRIPT,
+    Language {
+        name: "JavaScript",
+        ids: &["javascript", "javascriptreact"],
+        ..TYPESCRIPT
     },
 ];
 
@@ -87,6 +131,8 @@ pub struct Server {
     pub root: PathBuf,
     pub python_path: Option<PathBuf>,
     pub borrowed: Option<Borrowed>,
+    pub options: Value,
+    pub settings: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +157,7 @@ impl Borrowed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    Server(Server),
+    Server(Box<Server>),
     Off,
     Missing {
         names: Vec<String>,
@@ -174,7 +220,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                 Some((venv, borrowed)) => (Some(venv.join("bin/python")), borrowed.clone()),
                 None => (None, None),
             };
-            return Found::Server(Server {
+            return Found::Server(Box::new(Server {
                 name: name.clone(),
                 real: canonicalize(&program).unwrap_or_else(|_| program.clone()),
                 program,
@@ -184,9 +230,11 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                     .cloned()
                     .collect(),
                 root: root.to_path_buf(),
+                options: (lang.options)(),
+                settings: (lang.settings)(python_path.as_deref()),
                 python_path,
                 borrowed,
-            });
+            }));
         }
     }
     let searched = programs.iter().any(|(name, _)| !name.contains('/'));
@@ -310,11 +358,22 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<11}{text}\n");
+    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
+        !(folder.ancestors())
+            .take_while(|d| d.starts_with(&top))
+            .any(|d| d.join("node_modules").is_dir())
+    });
     let mut out = String::new();
+    let mut listed: Vec<&Language> = Vec::new();
     for lang in LANGUAGES {
-        if !ids.contains(lang.key) {
+        if !lang.ids.iter().any(|id| ids.contains(id)) {
             continue;
         }
+        if let Some(first) = listed.iter().find(|l| l.key == lang.key) {
+            out.push_str(&row(lang.name, format!("the same as {}", first.name)));
+            continue;
+        }
+        listed.push(lang);
         match find(lang, &folder, machine) {
             Found::Server(s) => {
                 let name = s.program.file_name().unwrap_or_default().to_string_lossy();
@@ -344,22 +403,14 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
                 }
             }
         }
-    }
-    let typescript = ids.contains("typescript") || ids.contains("typescriptreact");
-    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
-        !(folder.ancestors())
-            .take_while(|d| d.starts_with(&top))
-            .any(|d| d.join("node_modules").is_dir())
-    });
-    if typescript && without_node_modules {
-        out.push_str(&row(
-            "TypeScript",
-            "no node_modules in this worktree".into(),
-        ));
+        if lang.key == TYPESCRIPT.key && without_node_modules {
+            out.push_str(&row("", "no node_modules in this worktree".into()));
+        }
     }
     if out.is_empty() {
         let names: Vec<&str> = LANGUAGES.iter().map(|l| l.name).collect();
-        out = format!("no {} files here\n", names.join(" or "));
+        let (last, rest) = names.split_last().unwrap_or((&"", &[]));
+        out = format!("no {} or {last} files here\n", rest.join(", "));
     }
     out
 }

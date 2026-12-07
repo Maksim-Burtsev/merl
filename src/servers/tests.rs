@@ -33,13 +33,14 @@ fn machine(dir: &Path, path: &[&str]) -> Machine {
 
 fn server(found: Found) -> Server {
     match found {
-        Found::Server(s) => s,
+        Found::Server(s) => *s,
         other => panic!("{other:?}"),
     }
 }
 
 const PYTHON: &Language = &LANGUAGES[0];
 const RUST: &Language = &LANGUAGES[1];
+const JAVASCRIPT: &Language = &LANGUAGES[3];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -290,6 +291,127 @@ fn python_gets_the_project_s_interpreter() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn each_language_s_server_is_launched_as_its_row_says() {
+    let dir = scratch("launch");
+    let project = dir.join("project");
+    for name in ["pylsp", "rust-analyzer", "typescript-language-server"] {
+        program(&dir.join("bin").join(name));
+    }
+    let m = machine(&dir, &["bin"]);
+    let python = server(find(PYTHON, &project, &m));
+    let no_venv = json!({ "python": { "pythonPath": null } });
+    assert_eq!((python.options, python.settings), (Value::Null, no_venv));
+    program(&project.join(".venv/bin/python"));
+    let venv = json!({ "python": { "pythonPath": project.join(".venv/bin/python") } });
+    assert_eq!(server(find(PYTHON, &project, &m)).settings, venv);
+    let rust = server(find(RUST, &project, &m));
+    assert_eq!((rust.options, rust.settings), (Value::Null, Value::Null));
+    let ts = server(find(&TYPESCRIPT, &project, &m));
+    assert_eq!(
+        ts.options,
+        json!({
+            "tsserver": { "useSyntaxServer": "never" },
+            "disableAutomaticTypingAcquisition": true,
+        }),
+        "typescript-language-server's: no syntax-only server answering while the project loads"
+    );
+    assert_eq!(
+        ts.settings,
+        json!({
+            "typescript": {
+                "tsserver": { "useSyntaxServer": "never" },
+                "disableAutomaticTypeAcquisition": true,
+            },
+            "vtsls": { "autoUseWorkspaceTsdk": true },
+        }),
+        "vtsls's the same, and no pythonPath beside the project's venv"
+    );
+    assert_eq!(
+        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready),
+        (Ready::Initialized, Ready::Quiescent, Ready::Initialized)
+    );
+    let not_utf8: &OsStr =
+        std::os::unix::ffi::OsStrExt::from_bytes(b"/home/u/\xff/.venv/bin/python");
+    let not_utf8 = Path::new(not_utf8);
+    assert_eq!(
+        (PYTHON.settings)(Some(not_utf8)),
+        json!({ "python": { "pythonPath": null } }),
+        "an interpreter whose path is not UTF-8 is not sent, and merl --servers does not panic"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn both_languages_get_typescript_language_server_and_vtsls_only_when_named() {
+    let dir = scratch("typescript");
+    let project = dir.join("project");
+    let mut m = machine(&dir, &["bin"]);
+    program(&dir.join("bin/vtsls"));
+    let Found::Missing { names, .. } = find(&TYPESCRIPT, &project, &m) else {
+        panic!("vtsls is not in the list");
+    };
+    assert_eq!(names, ["typescript-language-server"]);
+    program(&dir.join("toolchain/typescript-language-server"));
+    let ts = server(find(&TYPESCRIPT, &project, &m));
+    assert_eq!(
+        (ts.name.as_str(), ts.args.as_slice()),
+        ("typescript-language-server", &["--stdio".into()][..])
+    );
+    assert_eq!(server(find(JAVASCRIPT, &project, &m)), ts);
+    m.config.insert(
+        "typescript".into(),
+        ServerSetting::Command("vtsls --stdio".into()),
+    );
+    let vtsls = server(find(JAVASCRIPT, &project, &m));
+    assert_eq!(
+        (vtsls.program, vtsls.settings),
+        (dir.join("bin/vtsls"), ts.settings),
+        "with the syntax-only server off too"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn typescript_and_javascript_are_two_names_for_one_server() {
+    let row = |file: &str, text: &str| language(Path::new(file), text).map(|l| (l.name, l.key));
+    for file in ["a.ts", "a.tsx", "a.mts", "a.cts"] {
+        assert_eq!(row(file, ""), Some(("TypeScript", "typescript")), "{file}");
+    }
+    for file in ["a.js", "a.jsx", "a.mjs", "a.cjs"] {
+        assert_eq!(row(file, ""), Some(("JavaScript", "typescript")), "{file}");
+    }
+    assert_eq!(
+        row("bin/cli", "#!/usr/bin/env node\n"),
+        Some(("JavaScript", "typescript"))
+    );
+    assert_eq!(row("bin/cli", ""), None);
+}
+
+#[test]
+fn the_client_s_bench_launches_each_server_as_merl_does() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
+    let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for lang in [PYTHON, RUST, &TYPESCRIPT] {
+        let spec = &bench[lang.key];
+        let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            (lang.programs.iter()).any(|(p, args)| [&[*p][..], args].concat() == cmd),
+            "{cmd:?}"
+        );
+        assert_eq!(spec["quiescent"] == true, lang.ready == Ready::Quiescent);
+        let options = Some((lang.options)()).filter(|o| !o.is_null());
+        assert_eq!(
+            spec["options"],
+            options.unwrap_or_else(|| json!({})),
+            "{}",
+            lang.key
+        );
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .current_dir(dir)
@@ -493,7 +615,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python or Rust files here\n"
+        "no Python, Rust, TypeScript or JavaScript files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -517,16 +639,22 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
 Rust       none of rust-analyzer in:
              {d}/bin
              {d}/home/.local/share/nvim/mason/bin
-             {}
+             {z}
              {d}/toolchain
-TypeScript no node_modules in this worktree
+TypeScript none of typescript-language-server in:
+             {d}/bin
+             {d}/home/.local/share/nvim/mason/bin
+             {z}
+             {d}/toolchain
+           no node_modules in this worktree
 ",
-            zed.display()
+            z = zed.display()
         )
     );
     std::fs::create_dir_all(wt.join("node_modules")).unwrap();
     let ra = dir.join("ra/rust-analyzer");
     program(&ra);
+    program(&dir.join("bin/typescript-language-server"));
     let mut m = m;
     m.config.insert(
         "rust".into(),
@@ -535,7 +663,12 @@ TypeScript no node_modules in this worktree
     m.config.insert("python".into(), ServerSetting::On(false));
     assert_eq!(
         listing(&wt, false, &m),
-        format!("Python     off in config.toml\nRust       rust-analyzer  {d}/ra/rust-analyzer\n")
+        format!(
+            "Python     off in config.toml
+Rust       rust-analyzer  {d}/ra/rust-analyzer
+TypeScript typescript-language-server  {d}/bin/typescript-language-server
+"
+        )
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -560,6 +693,17 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         listing(&dir.join("windows"), false, &m),
         "Python     no program at /no/pylsp\n"
     );
+    std::fs::create_dir_all(dir.join("menus")).unwrap();
+    std::fs::write(dir.join("menus/menu.js"), "\n").unwrap();
+    program(&dir.join("bin/typescript-language-server"));
+    assert_eq!(
+        listing(&dir.join("menus"), false, &m),
+        format!(
+            "JavaScript typescript-language-server  {}\n",
+            dir.join("bin/typescript-language-server").display()
+        ),
+        "JavaScript alone gets the server's row"
+    );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),
         format!(
@@ -577,7 +721,7 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
 }
 
 #[test]
-fn a_worktree_lacks_node_modules_only_for_typescript_and_up_to_its_top() {
+fn a_worktree_lacks_node_modules_only_for_typescript_or_javascript_and_up_to_its_top() {
     let dir = scratch("listing-ts");
     let main = dir.join("main");
     std::fs::create_dir_all(&main).unwrap();
@@ -600,17 +744,30 @@ fn a_worktree_lacks_node_modules_only_for_typescript_and_up_to_its_top() {
     let wt = dir.join("wt");
     let mut m = machine(&dir, &["bin"]);
     m.config.insert("python".into(), ServerSetting::On(false));
+    m.config
+        .insert("typescript".into(), ServerSetting::On(false));
     assert_eq!(listing(&wt, false, &m), "Python     off in config.toml\n");
     std::fs::create_dir_all(wt.join("web")).unwrap();
     std::fs::write(wt.join("web/app.tsx"), "\n").unwrap();
+    std::fs::write(wt.join("web/menu.js"), "\n").unwrap();
     assert_eq!(
         listing(&wt.join("web"), false, &m),
-        "TypeScript no node_modules in this worktree\n"
+        "TypeScript off in config.toml
+           no node_modules in this worktree
+JavaScript the same as TypeScript
+"
+    );
+    std::fs::create_dir_all(wt.join("scripts")).unwrap();
+    std::fs::write(wt.join("scripts/build.mjs"), "\n").unwrap();
+    assert_eq!(
+        listing(&wt.join("scripts"), false, &m),
+        "JavaScript off in config.toml\n           no node_modules in this worktree\n",
+        "JavaScript alone is served by the same server, so the note goes with it"
     );
     std::fs::create_dir_all(wt.join("node_modules")).unwrap();
     assert_eq!(
         listing(&wt.join("web"), false, &m),
-        "no Python or Rust files here\n"
+        "TypeScript off in config.toml\nJavaScript the same as TypeScript\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

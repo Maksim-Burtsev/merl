@@ -53,6 +53,92 @@ fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
     assert_eq!(super::root(&script, id, &top, []), top.join("pkg"));
 }
 
+#[test]
+fn a_node_script_is_javascript_by_its_first_line() {
+    for (first, id) in [
+        ("#!/usr/bin/env node\n", "javascript"),
+        ("#!/usr/local/bin/node\nconsole.log(1)\n", "javascript"),
+        ("#!/usr/bin/env -S node --no-warnings\n", "javascript"),
+        ("#!/usr/bin/env nodemon\n", ""),
+        ("#!/usr/bin/env deno\n", ""),
+    ] {
+        assert_eq!(language_id(Path::new("bin/cli"), first), id, "{first}");
+    }
+    assert_eq!(
+        language_id(Path::new("cli.ts"), "#!/usr/bin/env node\n"),
+        "typescript"
+    );
+}
+
+#[test]
+fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
+    let s = Scratch::new("ts-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch(".git/HEAD");
+    touch("tsconfig.json");
+    touch("packages/ui/package.json");
+    touch("packages/api/package.json");
+    touch("packages/api/tsconfig.json");
+    touch("site/jsconfig.json");
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("src/index.ts"), top);
+    assert_eq!(
+        root("packages/ui/src/button.tsx"),
+        top,
+        "a package.json under a tsconfig.json is no root: tsserver looks for a file's tsconfig \
+         no higher than the root"
+    );
+    assert_eq!(root("packages/api/src/main.ts"), top.join("packages/api"));
+    assert_eq!(root("site/js/menu.js"), top.join("site"));
+    assert_eq!(root("scripts/build.mjs"), top);
+    touch("node_modules/zod/package.json");
+    touch("node_modules/zod/tsconfig.json");
+    touch("node_modules/@types/node/package.json");
+    let api = top.join("packages/api");
+    for dependency in [
+        "node_modules/zod/index.d.ts",
+        "node_modules/@types/node/fs.d.ts",
+    ] {
+        assert_eq!(
+            super::root(&top.join(dependency), "typescript", &top, [&api]),
+            top,
+            "{dependency}: a package in node_modules is never a root of its own"
+        );
+    }
+    touch("pyproject.toml");
+    touch("node_modules/node-gyp/gyp/pyproject.toml");
+    let gyp = top.join("node_modules/node-gyp/gyp/pylib/gyp/input.py");
+    assert_eq!(
+        super::root(&gyp, "python", &top, []),
+        top,
+        "in every language"
+    );
+    let inside = top.join("node_modules/lit");
+    touch("node_modules/lit/packages/core/package.json");
+    assert_eq!(
+        super::root(
+            &inside.join("packages/core/index.ts"),
+            "typescript",
+            &inside,
+            []
+        ),
+        inside.join("packages/core"),
+        "unless merl was opened inside node_modules"
+    );
+    std::fs::remove_file(top.join("tsconfig.json")).unwrap();
+    assert_eq!(
+        root("packages/ui/src/button.tsx"),
+        top.join("packages/ui"),
+        "with no tsconfig or jsconfig above it, the nearest package.json"
+    );
+    assert_eq!(root("scripts/build.mjs"), top, "else the repository");
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -916,8 +1002,12 @@ fn a_request_dropped_while_held_is_never_sent() {
 #[test]
 fn configuration_is_answered_from_the_caller_s_settings_by_section() {
     let s = Scratch::new("settings");
-    let items =
-        json!([{ "section": "python" }, { "section": "python.pythonPath" }, { "section": "rust" }]);
+    let items = json!([
+        { "section": "python" },
+        { "section": "python.pythonPath" },
+        { "section": "rust" },
+        { "section": "" },
+    ]);
     let on = json!({ "initialized": [{ "send": [
         { "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": { "items": items } },
     ] }] });
@@ -930,9 +1020,11 @@ fn configuration_is_answered_from_the_caller_s_settings_by_section() {
         .iter()
         .find(|m| m["id"] == "c" && m.get("method").is_none())
         .unwrap();
+    let all = json!({ "python": { "pythonPath": "/venv/bin/python" } });
     assert_eq!(
         reply["result"],
-        json!([{ "pythonPath": "/venv/bin/python" }, "/venv/bin/python", null])
+        json!([{ "pythonPath": "/venv/bin/python" }, "/venv/bin/python", null, all]),
+        "an empty section is all of them, as vtsls asks"
     );
 }
 

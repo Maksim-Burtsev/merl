@@ -261,17 +261,23 @@ pub fn root<'a>(
         return r.clone();
     }
     let markers = markers(language_id);
+    let in_node_modules = |d: &Path| {
+        (d.strip_prefix(top).into_iter())
+            .flat_map(Path::components)
+            .any(|c| c.as_os_str() == "node_modules")
+    };
     let dirs: Vec<&Path> = file
         .ancestors()
         .skip(1)
         .take_while(|d| d.starts_with(top))
+        .filter(|d| !in_node_modules(d))
         .collect();
     let found = |names: &[&str]| {
         dirs.iter()
             .find(|d| names.iter().any(|n| d.join(n).exists()))
             .map(|d| d.to_path_buf())
     };
-    let nearest = found(markers);
+    let nearest = markers.iter().find_map(|tier| found(tier));
     let workspace = (language_id == "rust")
         .then(|| workspace(nearest.as_deref()?, &dirs))
         .flatten();
@@ -312,13 +318,15 @@ fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
     })
 }
 
-fn markers(language_id: &str) -> &'static [&'static str] {
+fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
     match language_id {
-        "python" => &["pyproject.toml"],
-        "rust" => &["Cargo.toml"],
-        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => &["tsconfig.json"],
-        "go" => &["go.mod"],
-        "c" | "cpp" => &["compile_commands.json"],
+        "python" => &[&["pyproject.toml"]],
+        "rust" => &[&["Cargo.toml"]],
+        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => {
+            &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
+        }
+        "go" => &[&["go.mod"]],
+        "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
 }
@@ -350,6 +358,9 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         _ if text.lines().next().is_some_and(python) => "python",
+        _ if text.lines().next().and_then(crate::treesitter::hashbang) == Some("node") => {
+            "javascript"
+        }
         _ => return None,
     })
 }
