@@ -100,6 +100,22 @@ fn at_(uri: &str, line: usize, character: usize) -> Value {
     json!({ "uri": uri, "range": { "start": start, "end": start } })
 }
 
+fn from_to(uri: &str, from: (usize, usize), to: (usize, usize)) -> Value {
+    let position = |(line, character)| json!({ "line": line, "character": character });
+    json!({ "uri": uri, "range": { "start": position(from), "end": position(to) } })
+}
+
+fn d_at(a: &mut App, file: &str, line: usize, col: usize) {
+    a.jump_to(&a.root.join(file), line + 1);
+    a.col = col;
+    press(a, KeyCode::Char('d'), KeyModifiers::NONE);
+    answered(a);
+}
+
+fn asked_for_implementations(log: &Path) -> bool {
+    methods(log).contains(&"textDocument/implementation".to_owned())
+}
+
 fn definition(result: &Value) -> Value {
     json!({ "textDocument/definition": [{ "result": result }] })
 }
@@ -119,7 +135,7 @@ fn one_place_from_the_server_is_a_jump_that_names_the_server_and_goes_back() {
 }
 
 #[test]
-fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
+fn several_places_open_the_list_once_a_line_without_the_place_under_the_cursor() {
     let (dir, mut a, _) = served("list", &json!({}));
     let (a_py, b) = (uri(&dir.join("a.py")), uri(&dir.join("b.py")));
     let places = json!([
@@ -127,26 +143,31 @@ fn several_places_open_the_list_once_a_line_without_the_cursor_s_own() {
         at_(&a_py, 3, 0),
         at_(&b, 0, 5),
         at_(&b, 0, 4),
-        at_(&a_py, 2, 0)
+        from_to(&a_py, (2, 8), (2, 12)),
+        from_to(&a_py, (2, 0), (2, 5))
     ]);
     serve(&mut a, &definition(&places));
     d_on(&mut a, "a.py", "value = make");
     answered(&mut a);
-    assert_eq!(a.message, "make: via pyright, 3 declarations");
+    assert_eq!(a.message, "make: via pyright, 4 declarations");
     let (rows, paths): (Vec<String>, Vec<PathBuf>) = {
         let p = a.picker.as_mut().expect("the list");
         p.settle();
-        (p.window(9).0.into_iter())
+        let shown = p.window(9).0;
+        let cols: Vec<usize> = shown.iter().map(|r| r.item.col).collect();
+        assert_eq!(cols, [5, 4, 0, 0], "a.py:3 is `value`, not `make`");
+        (shown.into_iter())
             .map(|r| (r.item.label, r.item.path))
             .unzip()
     };
-    let relative = ["b.py", "b.py", "a.py"].map(PathBuf::from);
+    let relative = ["b.py", "b.py", "a.py", "a.py"].map(PathBuf::from);
     assert_eq!(paths, relative, "the review's marks look rows up by these");
     assert_eq!(
         rows,
         [
             "b.py:1: def make():",
             "b.py:5: def make():",
+            "a.py:3: value = make()",
             "a.py:4: print(value)"
         ]
     );
@@ -165,12 +186,92 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
     serve(&mut a, &on);
     d_on(&mut a, "b.py", "^def make");
     answered(&mut a);
-    assert!(methods(&log).contains(&"textDocument/implementation".to_owned()));
+    assert!(asked_for_implementations(&log));
     assert_eq!(
         (at(&a), a.message.as_str()),
         ((dir.join("b.py"), 4), "make: via pyright")
     );
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
+}
+
+#[test]
+fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself() {
+    for col in [4, 6, 8] {
+        let (dir, mut a, _) = served(&format!("in-name-{col}"), &json!({}));
+        let b = uri(&dir.join("b.py"));
+        let name = from_to(&b, (0, 4), (0, 8));
+        let on = json!({
+            "textDocument/definition": [{ "result": [name] }],
+            "textDocument/implementation": [{ "result": [name, at_(&b, 4, 4)] }],
+        });
+        let log = serve(&mut a, &on);
+        d_at(&mut a, "b.py", 0, col);
+        assert!(asked_for_implementations(&log), "from column {col}");
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((dir.join("b.py"), 4), "make: via pyright"),
+            "from column {col}"
+        );
+    }
+}
+
+#[test]
+fn a_definition_on_the_cursor_s_line_at_another_word_is_a_jump_along_the_line() {
+    let code = "ys = [y for y in range(3)]\ndouble = lambda x:x\n";
+    for (line, col, name, lands, said) in [
+        (0, 6, (12, 13), 12, "y: via pyright"),
+        (1, 18, (16, 17), 16, "x: via pyright"),
+        (0, 12, (0, 2), 0, "y: via pyright"),
+    ] {
+        let tag = format!("served-same-line-{line}-{col}");
+        let (dir, mut a) = project_app(&tag, &[("c.py", code)]);
+        a.no_external();
+        let c = uri(&dir.join("c.py"));
+        let place = from_to(&c, (line, name.0), (line, name.1));
+        let on = json!({
+            "textDocument/definition": [{ "result": [place] }],
+            "textDocument/implementation": [{ "result": [] }],
+        });
+        let log = serve(&mut a, &on);
+        d_at(&mut a, "c.py", line, col);
+        assert_eq!((a.line, a.col, a.message.as_str()), (line, lands, said));
+        assert!(!asked_for_implementations(&log), "{said} from {col}");
+        assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
+    }
+}
+
+#[test]
+fn d_on_a_definition_named_beyond_ascii_asks_for_implementations() {
+    let (dir, mut a) = project_app("served-beyond-ascii", &[("g.py", "größe = 1\n")]);
+    a.no_external();
+    let g = uri(&dir.join("g.py"));
+    let on = json!({
+        "textDocument/definition": [{ "result": [from_to(&g, (0, 0), (0, 5))] }],
+        "textDocument/implementation": [{ "result": [] }],
+    });
+    let log = serve(&mut a, &on);
+    d_at(&mut a, "g.py", 0, "größ".len());
+    assert!(asked_for_implementations(&log));
+    assert_eq!((a.col, a.message.as_str()), (6, "e: no definition"));
+}
+
+#[test]
+fn a_server_that_answers_with_the_whole_declaration_is_on_itself_on_the_first_line_only() {
+    let code = "def make():\n    return make()\n";
+    for (line, col, implementations, lands) in [(0, 4, true, (1, 0)), (1, 11, false, (0, 0))] {
+        let tag = format!("served-whole-{line}");
+        let (dir, mut a) = project_app(&tag, &[("r.py", code)]);
+        a.no_external();
+        let r = uri(&dir.join("r.py"));
+        let on = json!({
+            "textDocument/definition": [{ "result": [from_to(&r, (0, 0), (1, 17))] }],
+            "textDocument/implementation": [{ "result": [at_(&r, 1, 0)] }],
+        });
+        let log = serve(&mut a, &on);
+        d_at(&mut a, "r.py", line, col);
+        assert_eq!(asked_for_implementations(&log), implementations);
+        assert_eq!((a.line, a.col), lands, "from line {line}");
+    }
 }
 
 #[test]
