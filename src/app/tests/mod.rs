@@ -58,6 +58,7 @@ mod preview_data;
 mod project_search;
 mod r;
 mod razor;
+mod recorded;
 mod reload_deleted;
 mod review;
 mod review_deleted;
