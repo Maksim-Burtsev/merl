@@ -1,8 +1,8 @@
 wait merl exited: 0
            python .venv/bin/python
 Rust       off in config.toml
-
-
+TypeScript off in config.toml
+JavaScript off in config.toml
 
 
 
