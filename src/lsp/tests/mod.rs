@@ -95,6 +95,25 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_jsconfig_or_package_j
     );
     assert_eq!(root("site/js/menu.js"), top.join("site"));
     assert_eq!(root("scripts/build.mjs"), top);
+    touch("node_modules/zod/package.json");
+    touch("node_modules/@types/node/package.json");
+    let ui = top.join("packages/ui");
+    for dependency in [
+        "node_modules/zod/index.d.ts",
+        "node_modules/@types/node/fs.d.ts",
+    ] {
+        assert_eq!(
+            super::root(&top.join(dependency), "typescript", &top, [&ui]),
+            top,
+            "{dependency}: a package in node_modules is never a root of its own"
+        );
+    }
+    let inside = top.join("node_modules/zod");
+    assert_eq!(
+        super::root(&inside.join("index.d.ts"), "typescript", &inside, []),
+        inside,
+        "unless merl was opened there"
+    );
     std::fs::remove_file(top.join("tsconfig.json")).unwrap();
     assert_eq!(root("scripts/build.mjs"), top, "else the repository");
 }

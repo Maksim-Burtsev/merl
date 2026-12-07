@@ -28,10 +28,7 @@ const TYPESCRIPT: Language = Language {
     name: "TypeScript",
     key: "typescript",
     ids: &["typescript", "typescriptreact"],
-    programs: &[
-        ("typescript-language-server", &["--stdio"]),
-        ("vtsls", &["--stdio"]),
-    ],
+    programs: &[("typescript-language-server", &["--stdio"])],
     ready: Ready::Initialized,
     options: || {
         json!({

@@ -335,12 +335,15 @@ fn each_language_s_server_is_launched_as_its_row_says() {
 }
 
 #[test]
-fn typescript_language_server_wins_over_vtsls_for_both_languages() {
+fn both_languages_get_typescript_language_server_and_vtsls_only_when_named() {
     let dir = scratch("typescript");
     let project = dir.join("project");
-    let m = machine(&dir, &["bin"]);
+    let mut m = machine(&dir, &["bin"]);
     program(&dir.join("bin/vtsls"));
-    assert_eq!(server(find(&TYPESCRIPT, &project, &m)).name, "vtsls");
+    let Found::Missing { names, .. } = find(&TYPESCRIPT, &project, &m) else {
+        panic!("vtsls is not in the list");
+    };
+    assert_eq!(names, ["typescript-language-server"]);
     program(&dir.join("toolchain/typescript-language-server"));
     let ts = server(find(&TYPESCRIPT, &project, &m));
     assert_eq!(
@@ -348,6 +351,16 @@ fn typescript_language_server_wins_over_vtsls_for_both_languages() {
         ("typescript-language-server", &["--stdio".into()][..])
     );
     assert_eq!(server(find(JAVASCRIPT, &project, &m)), ts);
+    m.config.insert(
+        "typescript".into(),
+        ServerSetting::Command("vtsls --stdio".into()),
+    );
+    let vtsls = server(find(JAVASCRIPT, &project, &m));
+    assert_eq!(
+        (vtsls.program, vtsls.settings),
+        (dir.join("bin/vtsls"), ts.settings),
+        "with the syntax-only server off too"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -618,7 +631,7 @@ Rust       none of rust-analyzer in:
              {d}/home/.local/share/nvim/mason/bin
              {z}
              {d}/toolchain
-TypeScript none of typescript-language-server, vtsls in:
+TypeScript none of typescript-language-server in:
              {d}/bin
              {d}/home/.local/share/nvim/mason/bin
              {z}
@@ -631,7 +644,7 @@ TypeScript none of typescript-language-server, vtsls in:
     std::fs::create_dir_all(wt.join("node_modules")).unwrap();
     let ra = dir.join("ra/rust-analyzer");
     program(&ra);
-    program(&dir.join("bin/vtsls"));
+    program(&dir.join("bin/typescript-language-server"));
     let mut m = m;
     m.config.insert(
         "rust".into(),
@@ -643,7 +656,7 @@ TypeScript none of typescript-language-server, vtsls in:
         format!(
             "Python     off in config.toml
 Rust       rust-analyzer  {d}/ra/rust-analyzer
-TypeScript vtsls  {d}/bin/vtsls
+TypeScript typescript-language-server  {d}/bin/typescript-language-server
 "
         )
     );

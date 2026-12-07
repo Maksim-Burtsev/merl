@@ -244,10 +244,16 @@ pub fn root<'a>(
         return r.clone();
     }
     let markers = markers(language_id);
+    let in_node_modules = |d: &Path| {
+        (d.strip_prefix(top).into_iter())
+            .flat_map(Path::components)
+            .any(|c| c.as_os_str() == "node_modules")
+    };
     let dirs: Vec<&Path> = file
         .ancestors()
         .skip(1)
         .take_while(|d| d.starts_with(top))
+        .filter(|d| !in_node_modules(d))
         .collect();
     let found = |names: &[&str]| {
         dirs.iter()
