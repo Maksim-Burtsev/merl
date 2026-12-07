@@ -181,12 +181,49 @@ with its issue closed, or waits under `needs-owner` (see `docs/agents/merging.md
    issue's body now does what the issue wants: run them on the build. Otherwise it says `Part
    of #N`, and what is left is filed as an issue. What you find beyond the body goes into a new
    issue too; a known wrong jump is never left only in a comment.
-8. Once the whole task is in the PR and it changed code, have its shape read by Punchcard's
-   design review (`/punchcard:design`, read-only): fix what a `Reshape` names and have the new
-   commit read once more, two readings at most and never the same commit twice; a `Wrong shape`
-   waits for the owner under `needs-owner`. Then review it with Punchcard, once. Fix every finding on the
-   branch's own change in this PR; a finding outside it becomes an issue. Do not review again:
-   with the fixes pushed, go on as `docs/agents/merging.md` says. A docs-only PR needs no review.
+8. Once the whole task is in the PR and it changed code, run Punchcard in an interleaved loop —
+   at most 6 Punchcard runs per PR (`design`, `punchcard`, `verify` combined), recorded one line
+   per run (`<tool> <round> <sha>`) in a file in your scratch folder and never reset by a rebase
+   or fallback. A 7th run
+   is forbidden: set no auto-merge, label the PR `needs-owner`, and report what remains. (On
+   2026-11-15, PR #1565 merged a review-fix commit unverified while `Site / build` was failing
+   and not a required check in ruleset #23263909; it bypassed `src/real.rs` with
+   `std::env::temp_dir()`, panicked the browser build on master and needed hotfix #1566.)
+   - First, have the branch's shape read by `/punchcard:design` (read-only, `--output
+     <scratch>/design.md full`, with the issue/PR description attached).
+     `Next: stop — hand to a human.` (`🔴`) waits under `needs-owner`. `Next: reshape …` (`🟠`)
+     gets one bounded reshape pass (at most one commit per `🟠` card, one concern per commit,
+     touching only functions the branch changed plus at most one helper beside them; untouched
+     sibling sites become an issue), `tools/ci-local` green and pushed, then go straight to
+     `/punchcard`. `Next: proceed.` (`🟢`, `🟡`, or an unresolved `🟠` at `2/2`) goes on;
+     leftover `🟡` notes or unresolved `2/2` `🟠` cards go in one comment on the PR (never the
+     PR body).
+   - Next, review the PR with `/punchcard` (`--output <scratch>/review.md`). Findings outside
+     the branch become issues. Three outcomes:
+     - `🟢 Ship it.` or `🟡 Ship with care.` with no further branch edits: go on as
+       `docs/agents/merging.md` says, pinning `--match-head-commit <sha>` from line 1 of
+       `review.md`.
+     - `🔴 Wrong shape.`: set no auto-merge and wait under `needs-owner`.
+     - `🟠 Ship after #N.` (blockers on the branch's own change, or any `🟡` finding or
+       owner's-call trim you edit the branch for): fix with `design.md` in hand so fixes land
+       in the owning layer, run `tools/ci-local`, push, and verify before merging.
+   - Before each `/punchcard:verify --review <scratch>/review.md` round (`1/2`, then `2/2` if
+     verify returns `Next: fix #N, then verify (1 of 2 left).`), if commits landed since the
+     last design read and `< 2/2` design re-reads are spent, run `/punchcard:design --output
+     <scratch>/design.md` once on the delta (passing the review cards the fixes answered):
+     `Next: stop — hand to a human.` stops under `needs-owner`; `Next: reshape …` gets one
+     bounded reshape pass (at most one commit per `🟠` card, one concern per commit, preserving
+     every fix's invariant and never removing a defect fix), `tools/ci-local` green and pushed,
+     then run verify. Never commit a design reshape after the last regression check (if no
+     `/punchcard` or `/punchcard:verify` follows, treat `🟠` as report-only). If verify falls
+     back to a full review (`0/2`, no `Next:` line), count it toward the 6-run cap and handle
+     its verdict under the three outcomes above. Otherwise follow verify's `Next:` line:
+     `Next: merge.` goes on as `docs/agents/merging.md` says (with `--match-head-commit <sha>`
+     from line 1 of `review.md`); `Next: fix #N, then verify (1 of 2 left).` fixes, runs
+     `tools/ci-local`, pushes, and loops into round `2/2`; `Next: stop — hand to a human.` sets
+     no auto-merge and labels `needs-owner`.
+
+   A docs-only PR needs no review.
 
 Everything on GitHub (issues, PR bodies, reviews, comments) is in English.
 
