@@ -1,9 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-
-use crate::lsp::{self, Asked, Launch, Ready, State};
+use crate::lsp::{self, Asked, Launch, State};
 use crate::servers::{self, Borrowed, Found, Machine};
 
 const AT_ONCE: usize = 3;
@@ -160,13 +158,9 @@ impl Servers {
             command: found.program,
             args: found.args,
             env: found.env,
-            options: Value::Null,
-            settings: json!({ "python": { "pythonPath": found.python_path } }),
-            ready: if key.0 == "rust" {
-                Ready::Quiescent
-            } else {
-                Ready::Initialized
-            },
+            options: found.options,
+            settings: found.settings,
+            ready: language.ready,
         };
         let server = lsp::Server::start(launch, &key.1, self.log.clone());
         self.running.push(Running {

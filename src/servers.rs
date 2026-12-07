@@ -3,35 +3,50 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
+
+use crate::lsp::Ready;
 use crate::real::canonicalize;
 use crate::theme::ServerSetting;
 
 pub struct Language {
     pub name: &'static str,
     pub key: &'static str,
+    pub ids: &'static [&'static str],
     pub programs: &'static [(&'static str, &'static [&'static str])],
+    pub ready: Ready,
+    pub options: fn() -> Value,
+    pub settings: fn(python: Option<&Path>) -> Value,
 }
 
 pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
     let id = crate::lsp::known_language_id(path, text)?;
-    LANGUAGES.iter().find(|l| l.key == id)
+    LANGUAGES.iter().find(|l| l.ids.contains(&id))
 }
 
 pub const LANGUAGES: &[Language] = &[
     Language {
         name: "Python",
         key: "python",
+        ids: &["python"],
         programs: &[
             ("basedpyright-langserver", &["--stdio"]),
             ("pyright-langserver", &["--stdio"]),
             ("ty", &["server"]),
             ("pylsp", &[]),
         ],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |python| json!({ "python": { "pythonPath": python } }),
     },
     Language {
         name: "Rust",
         key: "rust",
+        ids: &["rust"],
         programs: &[("rust-analyzer", &[])],
+        ready: Ready::Quiescent,
+        options: || Value::Null,
+        settings: |_| Value::Null,
     },
 ];
 
@@ -87,6 +102,8 @@ pub struct Server {
     pub root: PathBuf,
     pub python_path: Option<PathBuf>,
     pub borrowed: Option<Borrowed>,
+    pub options: Value,
+    pub settings: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +201,8 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                     .cloned()
                     .collect(),
                 root: root.to_path_buf(),
+                options: (lang.options)(),
+                settings: (lang.settings)(python_path.as_deref()),
                 python_path,
                 borrowed,
             });
@@ -312,7 +331,7 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
     let row = |label: &str, text: String| format!("{label:<11}{text}\n");
     let mut out = String::new();
     for lang in LANGUAGES {
-        if !ids.contains(lang.key) {
+        if !lang.ids.iter().any(|id| ids.contains(id)) {
             continue;
         }
         match find(lang, &folder, machine) {

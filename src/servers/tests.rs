@@ -290,6 +290,26 @@ fn python_gets_the_project_s_interpreter() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn each_language_s_server_is_launched_as_its_row_says() {
+    let dir = scratch("launch");
+    let project = dir.join("project");
+    program(&dir.join("bin/pylsp"));
+    program(&dir.join("bin/rust-analyzer"));
+    program(&project.join(".venv/bin/python"));
+    let m = machine(&dir, &["bin"]);
+    let python = server(find(PYTHON, &project, &m));
+    let interpreter = json!({ "python": { "pythonPath": project.join(".venv/bin/python") } });
+    assert_eq!((python.options, python.settings), (Value::Null, interpreter));
+    let rust = server(find(RUST, &project, &m));
+    assert_eq!((rust.options, rust.settings), (Value::Null, Value::Null));
+    assert_eq!(
+        (PYTHON.ready, RUST.ready),
+        (Ready::Initialized, Ready::Quiescent)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .current_dir(dir)
