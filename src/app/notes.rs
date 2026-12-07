@@ -1380,7 +1380,7 @@ impl App {
         self.notes.seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     }
 
-    pub fn notes_farewell(&mut self) -> Option<String> {
+    pub fn notes_farewell(&mut self, started_in: &Path) -> Option<(PathBuf, String)> {
         if !self.notes.on {
             return None;
         }
@@ -1388,17 +1388,17 @@ impl App {
         let n = std::fs::read_to_string(&path)
             .map(|t| parse(&t).len())
             .ok()?;
-        let root = self
-            .root
+        let real = started_in
             .canonicalize()
-            .unwrap_or_else(|_| self.root.clone());
-        let shown = (path.strip_prefix(&self.root))
-            .or_else(|_| path.strip_prefix(&root))
+            .unwrap_or_else(|_| started_in.to_path_buf());
+        let shown = (path.strip_prefix(started_in))
+            .or_else(|_| path.strip_prefix(&real))
             .map_or_else(|_| path.clone(), Path::to_path_buf);
-        Some(format!(
+        let line = format!(
             "merl: {n} note{} for your agent in {}",
             super::plural(n),
             shown.display()
-        ))
+        );
+        Some((path, line))
     }
 }
