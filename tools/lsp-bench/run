@@ -443,9 +443,9 @@ def selftest():
         assert no_venv("p", {"top": d, "env": env + [["VIRTUAL_ENV", "/v"]]}, "python") == [
             "p: the play with no venv has .venv, VIRTUAL_ENV"], "a project with a venv is no such play"
     jump, died = (("jump", [["/p/a.py", 1, 4]]), ("died", []))
-    kills = lambda *turns: [{"play": f"server killed: {t}", "file": "b.py", "line": 0, "col": 0, "placed": True,
-                             "outcome": o, "places": p, "want": [("a.py", 1, 4)], "killed": 2} for t, (o, p) in zip(
-        ("before the kill", "the next d", "d again"), turns)]
+    kills = lambda *turns: [{"play": f"server killed: {t}", "turn": t, "file": "b.py", "line": 0, "col": 0,
+                             "placed": True, "outcome": o, "places": p, "want": [("a.py", 1, 4)], "killed": 2}
+                            for t, (o, p) in zip(pressed.KILL_TURNS, turns)]
     with redirect_stdout(StringIO()):
         assert [judged_plays("click", kills(*turns), "/p", [], False) for turns in (
             (jump, died, jump), (jump, jump, jump), (jump, died, died), (jump, ("no answer", []), jump))] == [
@@ -718,10 +718,10 @@ def judged_plays(name, rows, top, left, rows_shown):
 
 
 def after_kill(name, verdicts):
-    by = {v[0]["play"].removeprefix("server killed: "): v for v in verdicts if v[0]["play"].startswith("server killed")}
+    by = {v[0]["turn"]: v for v in verdicts if "turn" in v[0]}
     if not by:
         return []
-    (row, kind, _), again = by["the next d"], by["d again"][1]
+    (row, kind, _), again = by[pressed.KILL_TURNS[1]], by[pressed.KILL_TURNS[2]][1]
     print(f"  the server killed: {row.get('killed', 0)} processes; a second later the status line said "
           f"{row.get('status') or 'nothing'}")
     failed = [] if row.get("killed") else [f"{name}: the play found no process of merl's server to kill"]

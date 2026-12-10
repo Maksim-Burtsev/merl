@@ -29,6 +29,7 @@ UNSCORED = ("out of the bench's reach", "on its own declaration")
 WRONG = ("both answer, elsewhere", "only merl answers")
 DELAYS = (0.2, 0.5, 1, 2)
 IN_WORKTREE = 20
+KILL_TURNS = ("before the kill", "the next d", "d again")
 
 
 def status(screen):
@@ -706,10 +707,10 @@ def kill_below(pid):
 def killed(job, lang, merl, home, meter, agreed):
     (cursor, want), top, rows = agreed[0], job["top"], []
     with session(job, lang, merl, home, meter) as (pane, _, meters, left):
-        for turn in ("before the kill", "the next d", "d again"):
-            row = {"play": f"server killed: {turn}", "file": cursor[0], "line": cursor[1], "col": cursor[2],
-                   "want": want}
-            if turn == "the next d":
+        for turn in KILL_TURNS:
+            row = {"play": f"server killed: {turn}", "turn": turn, "file": cursor[0], "line": cursor[1],
+                   "col": cursor[2], "want": want}
+            if turn == KILL_TURNS[1]:
                 row["killed"] = kill_below(meters.pid)
                 time.sleep(1)
                 row["status"] = (status(pane.screen()) or ("", 0, 0, "no status line"))[3]
