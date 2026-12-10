@@ -207,7 +207,10 @@ fn watch(name: &str, reply: &Value, args: &[&str]) -> String {
     let token = json!({"claudeAiOauth": {"accessToken": "t"}});
     for (tool, says) in [
         ("security", format!("echo '{token}'")),
-        ("curl", format!("cat '{}'", dir.join("reply.json").display())),
+        (
+            "curl",
+            format!("cat '{}'", dir.join("reply.json").display()),
+        ),
     ] {
         let path = dir.join("bin").join(tool);
         std::fs::write(&path, format!("#!/bin/sh\n{says}\n")).unwrap();
