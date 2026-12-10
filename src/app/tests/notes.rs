@@ -692,6 +692,38 @@ fn the_user_answers_the_agent_once_per_round_with_enter() {
 }
 
 #[test]
+fn the_line_on_quit_counts_only_the_threads_that_wait_for_the_agent() {
+    let (dir, mut a) = on_a_rs("notes-waiting", 5);
+    agent_wrote(
+        &dir,
+        "\nsrc/a.rs:3\n> c\nwhy c\nagent: c reads better\n\nsrc/a.rs:1\n> a\nagent: rename it?\n",
+    );
+    screen(&mut a);
+    assert_eq!(
+        farewell_in(&mut a, &dir),
+        None,
+        "the agent wrote last in both threads"
+    );
+    keys(
+        &mut a,
+        &[
+            (KeyCode::Up, NONE),
+            (KeyCode::Up, NONE),
+            (KeyCode::Enter, NONE),
+        ],
+    );
+    typed(&mut a, "then say so");
+    keys(&mut a, &[(KeyCode::Esc, NONE)]);
+    assert_eq!(
+        farewell_in(&mut a, &dir).as_deref(),
+        Some("merl: 1 note for your agent in .git/merl/notes/feature"),
+        "{}",
+        read(&dir)
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
 fn an_answer_replaces_the_user_s_last_message_and_an_empty_one_is_dropped() {
     let note = parse("a.rs:1\n> a\nwhy\nagent: because\n")[0].clone();
     assert_eq!(note.mine(), "");
