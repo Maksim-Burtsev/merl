@@ -1,5 +1,6 @@
 /
 C
+Ctrl+A
 Ctrl+C
 Enter
 Esc

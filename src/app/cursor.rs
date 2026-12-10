@@ -107,14 +107,24 @@ impl App {
         Some(from..to)
     }
 
+    fn covers_file(&self, start: (TextLine, usize), end: (TextLine, usize)) -> bool {
+        let last = TextLine::File(self.buf.lines.len() - 1);
+        let end_of = |t: TextLine| (t, shown_str(self.text(t)).len());
+        self.buf.lines != [""]
+            && [(TextLine::File(0), 0), (self.first_line(), 0)].contains(&start)
+            && [end_of(last), end_of(self.last_line())].contains(&end)
+    }
+
     #[expect(
         clippy::string_slice,
         reason = "selected_bytes and the shown cut are char boundaries of the line"
     )]
     pub(super) fn selected_text(&self) -> Option<String> {
         let (start, end) = self.selection()?;
+        let whole = self.covers_file(start, end);
         let lines: Vec<&str> = std::iter::successors(Some(start.0), |&t| self.next_line(t))
             .take_while(|&t| t <= end.0)
+            .filter(|t| !(whole && matches!(t, TextLine::Deleted(..))))
             .map(|t| {
                 let line = self.text(t);
                 let cut = shown_str(line).len();
