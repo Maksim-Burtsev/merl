@@ -1390,8 +1390,9 @@ impl App {
 
 pub fn farewell(file: &Path, started_in: &Path) -> Option<String> {
     let n = std::fs::read_to_string(file)
-        .map(|t| parse(&t).len())
-        .ok()?;
+        .map(|t| parse(&t).iter().filter(|n| !n.agent_last()).count())
+        .ok()
+        .filter(|&n| n > 0)?;
     let real = started_in
         .canonicalize()
         .unwrap_or_else(|_| started_in.to_path_buf());

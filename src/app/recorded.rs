@@ -46,7 +46,7 @@ impl App {
     }
 
     pub(super) fn said_on_a_deleted_line(&self) -> Option<String> {
-        self.base_place().map(|_| "no definition".into())
+        self.base_place().map(|_| "deleted".into())
     }
 
     fn recorded_answer(&mut self) -> Option<String> {
