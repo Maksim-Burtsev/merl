@@ -289,6 +289,9 @@ def selftest():
         assert open(r).read() == "fn r() {}\n", "and is written back after"
         assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == "b.py", \
             "the file of the one place merl keeps"
+    tree = subprocess.Popen(["sh", "-c", "sleep 30 & sleep 30 & wait"], stderr=subprocess.DEVNULL)
+    time.sleep(0.2)
+    assert kill_below(tree.pid) == 2 and tree.wait(5) == 0, "every process below merl is killed, merl is not"
     row = {"file": "a.py", "line": 4, "col": 0, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
@@ -658,4 +661,37 @@ def edited(job, lang, merl, home, meter, agreed):
     return rows, top, left
 
 
-PLAYS = {"early": early, "edited": edited}
+def kill_below(pid):
+    kids = {}
+    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True,
+                              text=True).stdout.strip().split("\n"):
+        p, parent, command = row.split(None, 2)
+        kids.setdefault(int(parent), []).append((int(p), os.path.basename(command)))
+    todo, killed = [pid], []
+    while todo:
+        for p, command in kids.get(todo.pop(), []):
+            todo.append(p)
+            if command != "git":
+                killed.append(p)
+    for p in killed:
+        with contextlib.suppress(OSError):
+            os.kill(p, 9)
+    return len(killed)
+
+
+def killed(job, lang, merl, home, meter, agreed):
+    (cursor, want), top, rows = agreed[0], job["top"], []
+    with session(job, lang, merl, home, meter) as (pane, _, meters, left):
+        for turn in ("before the kill", "the next d", "d again"):
+            row = {"play": f"server killed: {turn}", "file": cursor[0], "line": cursor[1], "col": cursor[2],
+                   "want": want}
+            if turn == "the next d":
+                row["killed"] = kill_below(meters.pid)
+                time.sleep(1)
+                row["status"] = (status(pane.screen()) or ("", 0, 0, "no status line"))[3]
+            why = place(pane, top, cursor)
+            rows.append({**row, **({"said": why} if why else {**press(pane, top), "placed": True})})
+    return rows, top, left
+
+
+PLAYS = {"early": early, "edited": edited, "killed": killed}

@@ -429,6 +429,16 @@ def selftest():
             "click: d 0.2 s after start: 1 wrong jumps", "click: 1 processes of merl's servers outlived a play, killed"]
     assert printed.getvalue() == ("  play d 0.2 s after start: same 1, both answer, elsewhere 1, only the referee "
                                   "answers 1; pressed 0.25-0.25 s after start\n"), "a wrong jump fails a play, waiting does not"
+    jump, died = (("jump", [["/p/a.py", 1, 4]]), ("died", []))
+    kills = lambda *turns: [{"play": f"server killed: {t}", "file": "b.py", "line": 0, "col": 0, "placed": True,
+                             "outcome": o, "places": p, "want": [("a.py", 1, 4)], "killed": 2} for t, (o, p) in zip(
+        ("before the kill", "the next d", "d again"), turns)]
+    with redirect_stdout(StringIO()):
+        assert [judged_plays("click", kills(*turns), "/p", [], False) for turns in (
+            (jump, died, jump), (jump, jump, jump), (jump, died, died), (jump, ("no answer", []), jump))] == [
+            [], [], ["click: d did not recover after the server was killed"],
+            ["click: the first d after the server was killed: only the referee answers, merl said -"]], \
+            "after a kill merl may say its server exited once, never answer otherwise, and answers on the next d"
     print("selftest ok")
 
 
@@ -677,6 +687,21 @@ def judged_plays(name, rows, top, left, rows_shown):
             failed.append(f"{name}: {label}: {wrong} wrong jumps")
     if left:
         failed.append(f"{name}: {len(left)} processes of merl's servers outlived a play, killed")
+    return failed + after_kill(name, verdicts)
+
+
+def after_kill(name, verdicts):
+    by = {v[0]["play"].removeprefix("server killed: "): v for v in verdicts if v[0]["play"].startswith("server killed")}
+    if not by:
+        return []
+    (row, kind, _), again = by["the next d"], by["d again"][1]
+    print(f"  the server killed: {row.get('killed', 0)} processes; a second later the status line said "
+          f"{row.get('status') or 'nothing'}")
+    failed = [] if row.get("killed") else [f"{name}: the play found no process of merl's server to kill"]
+    if kind != "same" and row.get("outcome") != "died":
+        failed.append(f"{name}: the first d after the server was killed: {kind}, merl said {row.get('said') or '-'}")
+    if "same" not in (kind, again):
+        failed.append(f"{name}: d did not recover after the server was killed")
     return failed
 
 
