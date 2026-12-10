@@ -28,7 +28,8 @@ Ask nothing the repo already answers: invisible work merges when it is green
   a `weekly_scoped` limit caps one model (`scope.model.display_name`), whose agents die on HTTP
   429 at its 100 while the week reads less. Read it at the start, into the ledger, and on every
   wake: start no new agent once the run's share reaches the budget, or the week or the cap of
-  a model the run uses reaches the hard stop. When it does not answer, go by the run's tokens.
+  a model the run uses reaches the hard stop (95 when the owner names none). While it does not
+  answer, start no new agent; the running ones go on.
 - The kind of run, when the owner did not name it:
 
 | Kind | Shape |
