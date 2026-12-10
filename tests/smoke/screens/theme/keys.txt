@@ -1,3 +1,4 @@
+/
 Arrows
 Esc
 Picker: Down
@@ -5,6 +6,7 @@ Picker: Enter
 Picker: Esc
 Shift+Down
 T
+d
 o
 q
 t

@@ -120,6 +120,33 @@ const STATES: &[State] = &[
         on_call(a);
         press(a, "d");
     }),
+    ("served-list-long-name", |a| {
+        let vanilla = typescript(a, "src/vanilla.ts", VANILLA);
+        typescript(a, "src/middleware/redux.ts", REDUX);
+        let place = |line: usize| {
+            let at = serde_json::json!({ "line": line, "character": 16 });
+            serde_json::json!({ "uri": format!("file://{}", vanilla.display()),
+                "range": { "start": at, "end": at } })
+        };
+        let places = [0, 1, 2].map(place);
+        let on = serde_json::json!({ "textDocument/definition": [{ "result": places }] });
+        served_as(a, &on, TYPESCRIPT_SERVER);
+        at(a, "src/middleware/redux.ts", 4, "createStore");
+        press(a, "d");
+        let gives_up = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while a.picker.is_none() && std::time::Instant::now() < gives_up {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.tick();
+        }
+    }),
+    ("served-loading-long-name", |a| {
+        let file = "src/middleware/subscribeWithSelector.ts";
+        typescript(a, file, REDUX);
+        let silent = serde_json::json!({ "initialize": [{ "silent": true }] });
+        served_as(a, &silent, TYPESCRIPT_SERVER);
+        at(a, file, 4, "createStore");
+        press(a, "d");
+    }),
     ("recorded-list", |a| {
         a.recorded = Some(crate::tutor::recorded());
         at(a, "cli.py", 24, "render");
@@ -258,10 +285,36 @@ const STATES: &[State] = &[
 ];
 
 fn served(a: &mut App, on: &serde_json::Value) {
+    served_as(a, on, ("python", "pyright-langserver"));
+}
+
+const TYPESCRIPT_SERVER: (&str, &str) = ("typescript", "typescript-language-server");
+const VANILLA: &str = "export function createStore<T>(): StoreApi<T>
+export function createStore<T>(init: T): StoreApi<T>
+export function createStore<T>(init?: T) {
+  return api(init)
+}
+";
+const REDUX: &str = "import { createStore } from '../vanilla'
+
+export const redux = (reducer, initial) => {
+  const store = createStore(initial)
+  return store
+}
+";
+
+fn served_as(a: &mut App, on: &serde_json::Value, server: (&str, &str)) {
     let bin = a.root.with_extension("bin");
-    let (machine, _) = crate::lsp::tests::stand_in::as_pyright(&bin, on);
+    let (machine, _) = crate::lsp::tests::stand_in::as_server(&bin, on, server);
     let servers = crate::app::served::Servers::new(a.root.clone(), machine, bin.join("log"));
     a.background.servers = Some(servers);
+}
+
+fn typescript(a: &App, file: &str, text: &str) -> PathBuf {
+    let path = a.root.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    std::fs::canonicalize(path).unwrap()
 }
 
 fn at(a: &mut App, file: &str, line: usize, word: &str) {
@@ -548,6 +601,8 @@ snapshots! {
     snapshot_definition_jump: "definition-jump",
     snapshot_served_list: "served-list",
     snapshot_served_loading: "served-loading",
+    snapshot_served_list_long_name: "served-list-long-name",
+    snapshot_served_loading_long_name: "served-loading-long-name",
     snapshot_recorded_list: "recorded-list",
     snapshot_recorded_jump: "recorded-jump",
     snapshot_themes: "themes",

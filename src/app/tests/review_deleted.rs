@@ -1515,3 +1515,301 @@ fn v_over_a_function_with_deleted_lines_goes_on_to_the_class_body() {
         "{text}"
     );
 }
+
+const EDGE_BASE: &str = "import old\nimport os\n\n\ndef f():\n    a = 1\n    b = 2\n    return a\n\n\ndef g():\n    return os.sep\n# old tail\n";
+const EDGE: &str =
+    "import os\n\n\ndef f():\n    a = 1\n    return a\n\n\ndef g():\n    return os.sep";
+
+const NONE: KeyModifiers = KeyModifiers::NONE;
+const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+const CTRL: KeyModifiers = KeyModifiers::CONTROL;
+const CTRL_SHIFT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::SHIFT);
+
+fn copy_review(tag: &str, base: &str, branch: &str, name: &str) -> (PathBuf, App) {
+    let (dir, mut a) = repo_review(tag, &[(name, base)], &[(name, Some(branch))]);
+    a.jump_to(&dir.join(name), 1);
+    (dir, a)
+}
+
+fn copied(a: &mut App, keys: &[(KeyCode, KeyModifiers)]) -> (Option<String>, String) {
+    press(a, KeyCode::Esc, NONE);
+    for &(code, m) in keys {
+        press(a, code, m);
+    }
+    press(a, KeyCode::Char('c'), CTRL);
+    (a.clipboard.take(), a.message.clone())
+}
+
+fn branch_file(text: &str, n: usize) -> (Option<String>, String) {
+    (Some(text.to_owned()), format!("copied {n} lines"))
+}
+
+#[test]
+fn a_whole_file_selection_copies_the_branch_s_file_however_it_was_made() {
+    let (dir, mut a) = copy_review("copy-whole", EDGE_BASE, &format!("{EDGE}\n"), "edge.py");
+    assert_eq!(
+        (a.first_line(), a.last_line(), a.deleted_at(5)),
+        (Deleted(0, 0), Deleted(10, 0), 1),
+        "red rows above line 1, between the lines and below the last line"
+    );
+    let v = (KeyCode::Char('v'), NONE);
+    let ends = (File(9), "    return os.sep".len());
+    for (keys, span, how) in [
+        (
+            vec![(KeyCode::Char('a'), CTRL)],
+            ((Deleted(0, 0), 0), (Deleted(10, 0), 10)),
+            "Ctrl+A",
+        ),
+        (
+            vec![(KeyCode::Home, CTRL), (KeyCode::End, CTRL_SHIFT)],
+            ((Deleted(0, 0), 0), (Deleted(10, 0), 10)),
+            "Ctrl+Home, Ctrl+Shift+End",
+        ),
+        (
+            [
+                vec![(KeyCode::Home, CTRL), (KeyCode::Down, NONE)],
+                vec![v; 8],
+            ]
+            .concat(),
+            ((File(0), 0), ends),
+            "v grown from line 1 stops at line 1 and the last line",
+        ),
+        (
+            [vec![(KeyCode::Home, CTRL)], vec![v; 8]].concat(),
+            ((Deleted(0, 0), 0), (Deleted(10, 0), 10)),
+            "v grown from a red row takes the outer red rows",
+        ),
+        (
+            [
+                vec![(KeyCode::Home, CTRL), (KeyCode::Down, NONE)],
+                vec![(KeyCode::Down, SHIFT); 11],
+                vec![(KeyCode::Up, SHIFT), (KeyCode::End, SHIFT)],
+            ]
+            .concat(),
+            ((File(0), 0), ends),
+            "Shift+arrows from line 1 to the end of the last line",
+        ),
+        (
+            vec![
+                (KeyCode::Home, CTRL),
+                (KeyCode::Down, NONE),
+                (KeyCode::End, CTRL_SHIFT),
+            ],
+            ((File(0), 0), (Deleted(10, 0), 10)),
+            "line 1 to the end of the last red row",
+        ),
+        (
+            [
+                vec![(KeyCode::Home, CTRL)],
+                vec![(KeyCode::Down, SHIFT); 11],
+                vec![(KeyCode::End, SHIFT)],
+            ]
+            .concat(),
+            ((Deleted(0, 0), 0), ends),
+            "the first red row to the end of the last line",
+        ),
+    ] {
+        let got = copied(&mut a, &keys);
+        assert_eq!(a.selection(), Some(span), "{how}");
+        assert_eq!(got, branch_file(EDGE, 10), "{how}");
+    }
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_whole_file_selection_leaves_out_the_red_rows_inside_a_fold() {
+    let (dir, mut a) = copy_review("copy-fold", EDGE_BASE, &format!("{EDGE}\n"), "edge.py");
+    while a.line_str() != "def f():" {
+        press(&mut a, KeyCode::Down, NONE);
+    }
+    press(&mut a, KeyCode::Char('f'), NONE);
+    assert!(a.hidden(5), "f folds the function, its red row with it");
+    assert_eq!(
+        copied(&mut a, &[(KeyCode::Char('a'), CTRL)]),
+        branch_file(EDGE, 10)
+    );
+    press(&mut a, KeyCode::Home, CTRL);
+    while a.line_str() != "def f():" {
+        press(&mut a, KeyCode::Down, NONE);
+    }
+    assert_eq!(
+        copied(&mut a, &[(KeyCode::Down, SHIFT)]),
+        branch_file("def f():\n    a = 1\n    b = 2\n    return a\n", 4),
+        "short of the whole file, a fold is copied with its red row, as before"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_selection_from_partway_through_the_outer_red_rows_keeps_every_row() {
+    let base = "alpha\nbeta\none\ntwo\nold\nolder\n";
+    let (dir, mut a) = copy_review("copy-part", base, "one\ntwo\n", "part.txt");
+    assert_eq!(
+        (a.first_line(), a.last_line()),
+        (Deleted(0, 0), Deleted(2, 1))
+    );
+    let home = (KeyCode::Home, CTRL);
+    let to_end = (KeyCode::End, CTRL_SHIFT);
+    assert_eq!(
+        copied(&mut a, &[home, (KeyCode::Down, NONE), to_end]),
+        branch_file("beta\none\ntwo\nold\nolder", 5),
+        "from the second red row above line 1"
+    );
+    assert_eq!(
+        copied(&mut a, &[home, (KeyCode::Right, NONE), to_end]),
+        branch_file("lpha\nbeta\none\ntwo\nold\nolder", 6),
+        "from the middle of the first red row"
+    );
+    assert_eq!(
+        copied(
+            &mut a,
+            &[
+                home,
+                (KeyCode::Down, SHIFT),
+                (KeyCode::Down, SHIFT),
+                (KeyCode::Down, SHIFT),
+                (KeyCode::Down, SHIFT),
+                (KeyCode::End, SHIFT)
+            ]
+        ),
+        branch_file("alpha\nbeta\none\ntwo\nold", 5),
+        "to the first of the two red rows below the last line"
+    );
+    assert_eq!(
+        copied(&mut a, &[home, to_end, (KeyCode::Left, SHIFT)]),
+        branch_file("alpha\nbeta\none\ntwo\nold\nolde", 6),
+        "to the middle of the last red row"
+    );
+    assert_eq!(
+        copied(&mut a, &[home, to_end]),
+        branch_file("one\ntwo", 2),
+        "and the whole file is the branch's"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_selection_a_column_short_of_line_1_or_the_last_line_keeps_every_row() {
+    let base = "alpha\nbeta\none\ntwo\nold\nolder\n";
+    let (dir, mut a) = copy_review("copy-column", base, "one\ntwo\n", "part.txt");
+    let home = (KeyCode::Home, CTRL);
+    let down = (KeyCode::Down, NONE);
+    let grow = (KeyCode::Down, SHIFT);
+    assert_eq!(
+        copied(
+            &mut a,
+            &[
+                home,
+                down,
+                down,
+                (KeyCode::Right, NONE),
+                (KeyCode::End, CTRL_SHIFT)
+            ]
+        ),
+        branch_file("ne\ntwo\nold\nolder", 4),
+        "from line 1's second column to the end of the last red row"
+    );
+    assert_eq!(
+        copied(
+            &mut a,
+            &[
+                home,
+                grow,
+                grow,
+                grow,
+                (KeyCode::End, SHIFT),
+                (KeyCode::Left, SHIFT)
+            ]
+        ),
+        branch_file("alpha\nbeta\none\ntw", 4),
+        "from the first red row to a column short of the last line's end"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_line_that_replaces_three_is_copied_alone_only_by_a_whole_file_selection() {
+    let (dir, mut a) = copy_review("copy-one", "a\nb\nc\n", "z\n", "one.txt");
+    assert_eq!(
+        copied(&mut a, &[(KeyCode::Char('a'), CTRL)]),
+        (Some("z".to_owned()), "copied".to_owned())
+    );
+    assert_eq!(
+        copied(
+            &mut a,
+            &[
+                (KeyCode::Home, CTRL),
+                (KeyCode::Down, NONE),
+                (KeyCode::End, CTRL_SHIFT)
+            ]
+        ),
+        branch_file("b\nc\nz", 3),
+        "the last two red rows and the line"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_file_with_no_text_on_the_branch_still_copies_its_old_lines() {
+    for (tag, branch) in [("copy-empty", ""), ("copy-newline", "\n")] {
+        let (dir, mut a) = copy_review(tag, "x\ny\n", branch, "gone.txt");
+        assert_eq!(a.buf.lines, [""], "{tag}");
+        assert_eq!(
+            copied(&mut a, &[(KeyCode::Char('a'), CTRL)]),
+            branch_file("x\ny\n", 2),
+            "{tag}: Ctrl+A"
+        );
+        let v = (KeyCode::Char('v'), NONE);
+        assert_eq!(
+            copied(&mut a, &[(KeyCode::Home, CTRL), v, v, v, v]),
+            branch_file("x\ny\n", 2),
+            "{tag}: v grown from a red row"
+        );
+        drop(std::fs::remove_dir_all(dir));
+    }
+}
+
+#[test]
+fn a_file_deleted_on_the_branch_still_copies_its_old_text() {
+    let (dir, mut a) = repo_review(
+        "copy-gone",
+        &[("gone.txt", "k\nl\n")],
+        &[("gone.txt", None)],
+    );
+    a.jump_to(&dir.join("gone.txt"), 1);
+    assert_eq!(a.buf.lines, ["k", "l"]);
+    assert!(
+        a.diff.ghosts.is_empty(),
+        "the old text is the file, with no red rows"
+    );
+    assert_eq!(
+        copied(&mut a, &[(KeyCode::Char('a'), CTRL)]),
+        branch_file("k\nl", 2)
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn ctrl_x_over_the_whole_file_with_red_rows_still_cuts_nothing() {
+    let (dir, mut a) = copy_review("copy-cut", EDGE_BASE, &format!("{EDGE}\n"), "edge.py");
+    let file = a.buf.lines.clone();
+    press(&mut a, KeyCode::Enter, NONE);
+    assert_eq!(a.mode, Mode::Edit);
+    press(&mut a, KeyCode::Char('a'), CTRL);
+    assert_eq!(
+        a.selection(),
+        Some(((Deleted(0, 0), 0), (Deleted(10, 0), 10)))
+    );
+    press(&mut a, KeyCode::Char('x'), CTRL);
+    assert_eq!(
+        (a.clipboard.take(), a.message.as_str(), &a.buf.lines),
+        (None, "deleted", &file)
+    );
+    press(&mut a, KeyCode::Char('c'), CTRL);
+    assert_eq!(
+        (a.clipboard.take(), a.message.clone()),
+        branch_file(EDGE, 10),
+        "Ctrl+C in edit mode copies the branch's file too"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}

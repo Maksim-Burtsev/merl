@@ -545,6 +545,7 @@ impl Worker {
         let result = match method {
             "workspace/configuration" => (params["items"].as_array().into_iter().flatten())
                 .map(|item| match item["section"].as_str() {
+                    Some("") => self.settings.clone(),
                     Some(section) => (section.split('.'))
                         .fold(&self.settings, |v, k| &v[k])
                         .clone(),

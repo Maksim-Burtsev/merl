@@ -9,7 +9,11 @@ use serde_json::{Value, json};
 const B: &str = "def make():\n    return 1\n\n\ndef make():\n    return 2\n";
 
 fn serve(a: &mut App, on: &Value) -> PathBuf {
-    let (machine, log) = stand_in::as_pyright(&a.root.with_extension("bin"), on);
+    serve_as(a, on, ("python", "pyright-langserver"))
+}
+
+fn serve_as(a: &mut App, on: &Value, server: (&str, &str)) -> PathBuf {
+    let (machine, log) = stand_in::as_server(&a.root.with_extension("bin"), on, server);
     let servers_log = log.with_file_name("servers.log");
     a.background.servers = Some(Servers::new(a.root.clone(), machine, servers_log));
     log
@@ -1053,4 +1057,180 @@ fn a_python_script_with_no_extension_and_a_pyw_go_to_their_project_s_server() {
         .collect();
     assert_eq!(roots, [uri(&dir.join("pkg"))], "one server, at the project");
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"; 2]);
+}
+
+const TYPESCRIPT_SERVER: (&str, &str) = ("typescript", "typescript-language-server");
+
+#[test]
+fn typescript_and_javascript_of_one_project_go_to_one_server_launched_for_typescript() {
+    let (dir, mut a) = project_app(
+        "served-ts",
+        &[
+            ("package.json", "{}\n"),
+            ("src/vanilla.ts", "export const createStore = () => 1\n"),
+            (
+                "src/react.tsx",
+                "import { createStore } from './vanilla'\n\nexport const store = createStore()\n",
+            ),
+            ("rollup.config.mjs", "export default {}\n"),
+            ("bin/cli", "#!/usr/bin/env node\nrequire('../src/react')\n"),
+        ],
+    );
+    a.no_external();
+    let vanilla = dir.join("src/vanilla.ts");
+    let items = json!({ "items": [{ "section": "python" }, { "section": "" }] });
+    let ask = json!({ "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": items });
+    let on = json!({
+        "initialized": [{ "send": [ask] }],
+        "textDocument/definition": [{ "result": at_(&uri(&vanilla), 0, 13) }],
+    });
+    let log = serve_as(&mut a, &on, TYPESCRIPT_SERVER);
+    for file in ["rollup.config.mjs", "bin/cli", "src/vanilla.ts"] {
+        shown_once(&mut a, &log, &dir.join(file));
+    }
+    d_on(&mut a, "src/react.tsx", "store = createStore");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((vanilla, 0), "createStore: via typescript-language-server")
+    );
+    assert_eq!(a.message_name, Some((a.message.clone(), 17..43)));
+    assert_eq!(pids(&log).len(), 1, "one server for both languages");
+    let ids: Vec<(String, String)> = (got(&log).iter())
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .map(|m| &m["params"]["textDocument"])
+        .map(|doc| {
+            let uri = doc["uri"].as_str().unwrap();
+            let name = uri.rsplit('/').next().unwrap().to_owned();
+            (name, doc["languageId"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    let id = |name: &str, id: &str| (name.to_owned(), id.to_owned());
+    assert_eq!(
+        ids,
+        [
+            id("rollup.config.mjs", "javascript"),
+            id("cli", "javascript"),
+            id("vanilla.ts", "typescript"),
+            id("react.tsx", "typescriptreact"),
+        ]
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    let options = &initialize["params"]["initializationOptions"];
+    assert_eq!(options["tsserver"]["useSyntaxServer"], "never");
+    assert_eq!(options["disableAutomaticTypingAcquisition"], true);
+    let reply = all
+        .iter()
+        .find(|m| m["id"] == "c" && m.get("method").is_none());
+    let reply = &reply.unwrap()["result"];
+    assert_eq!(reply[0], Value::Null, "no Python settings");
+    assert_eq!(
+        (
+            &reply[1]["typescript"]["tsserver"]["useSyntaxServer"],
+            &reply[1]["vtsls"]["autoUseWorkspaceTsdk"]
+        ),
+        (&json!("never"), &json!(true)),
+        "all of them for the empty section, as vtsls asks"
+    );
+    assert_eq!(
+        counted(&mut a),
+        ["jump/TypeScript/typescript-language-server/waited"]
+    );
+}
+
+#[test]
+fn the_name_of_a_loading_server_is_marked_for_the_status_line_to_shorten() {
+    let (_, mut a) = project_app(
+        "served-ts-loading",
+        &[
+            ("package.json", "{}\n"),
+            ("src/redux.ts", "export const x = createStore()\n"),
+        ],
+    );
+    a.no_external();
+    let silent = json!({ "initialize": [{ "silent": true }] });
+    serve_as(&mut a, &silent, TYPESCRIPT_SERVER);
+    d_on(&mut a, "src/redux.ts", "x = createStore");
+    let loading = "searching\u{2026} typescript-language-server is loading";
+    assert_eq!(a.message, loading);
+    assert_eq!(a.message_name, Some((loading.to_owned(), 13..39)));
+}
+
+#[test]
+fn with_no_typescript_server_d_names_the_language_of_the_file() {
+    let (dir, mut a) = project_app(
+        "served-no-ts",
+        &[
+            ("app.ts", "export const a = 1\n"),
+            ("menu.js", "export const b = 2\n"),
+        ],
+    );
+    a.no_external();
+    let machine = Machine {
+        home: None,
+        env: Vec::new(),
+        toolchains: Vec::new(),
+        config: HashMap::new(),
+    };
+    a.background.servers = Some(Servers::new(dir.clone(), machine, dir.join("servers.log")));
+    d_on(&mut a, "app.ts", "const a");
+    assert_eq!(a.message, "no language server for TypeScript");
+    d_on(&mut a, "menu.js", "const b");
+    assert_eq!(a.message, "no language server for JavaScript");
+    assert_eq!(
+        counted(&mut a),
+        ["no server/TypeScript//-", "no server/JavaScript//-"]
+    );
+}
+
+#[test]
+fn rust_analyzer_is_asked_only_once_it_says_it_is_quiescent() {
+    let (dir, mut a) = project_app(
+        "served-rust",
+        &[
+            ("Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("src/main.rs", "fn main() {\n    run();\n}\n\nfn run() {}\n"),
+        ],
+    );
+    a.no_external();
+    let main = dir.join("src/main.rs");
+    let on = definition(&at_(&uri(&main), 4, 3));
+    let log = serve_as(&mut a, &on, ("rust", "rust-analyzer"));
+    d_on(&mut a, "src/main.rs", "run|();");
+    std::thread::sleep(Duration::from_millis(300));
+    a.tick();
+    assert_eq!(a.message, "searching\u{2026} rust-analyzer is loading");
+    assert!(
+        !methods(&log).contains(&"textDocument/definition".to_owned()),
+        "asked before it reported itself quiescent"
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    let experimental = &initialize["params"]["capabilities"]["experimental"];
+    assert_eq!(experimental["serverStatusNotification"], true);
+}
+
+#[test]
+fn python_s_server_is_told_the_project_s_interpreter() {
+    let (dir, mut a) = project_app(
+        "served-venv",
+        &[
+            ("pyproject.toml", ""),
+            ("m.py", "x = 1\n"),
+            (".venv/bin/python", ""),
+        ],
+    );
+    a.no_external();
+    let items = json!({ "items": [{ "section": "python" }] });
+    let ask = json!({ "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration", "params": items });
+    let log = serve(&mut a, &json!({ "initialized": [{ "send": [ask] }] }));
+    a.jump_to(&dir.join("m.py"), 1);
+    a.tick();
+    let the_reply = |m: &Value| m["id"] == "c" && m.get("method").is_none();
+    until(|| got(&log).iter().any(the_reply));
+    let reply = got(&log).into_iter().find(the_reply).unwrap();
+    let python = dir.join(".venv/bin/python");
+    assert_eq!(reply["result"], json!([{ "pythonPath": python }]));
 }

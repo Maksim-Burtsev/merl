@@ -1464,3 +1464,98 @@ fn a_definition_row_too_long_to_wrap_clips_its_code_and_keeps_its_class_and_reas
         (0..120).map(|c| buf[(c, y)].symbol()).collect::<String>()
     );
 }
+
+fn classes_drawn(theme: &crate::theme::Theme, query: &str) -> Terminal<TestBackend> {
+    let root = std::env::temp_dir().join(format!("merl-classes-{}", std::process::id()));
+    let mut app = App::new(root, Tree::default(), Vec::new(), Buffer::empty(), None);
+    let item = |class: &str, line: usize| {
+        let head = format!("{class}  app/repos.py:{line}: ");
+        crate::picker::PickItem {
+            label: format!("{head}def find_by_customer(self):"),
+            path: PathBuf::from("app/repos.py"),
+            line,
+            col: 0,
+            code_at: Some(head.len()),
+            path_at: Some(class.len() + 2..class.len() + 2 + "app/repos.py".len()),
+            deleted: false,
+        }
+    };
+    let items = vec![item("OrderRepo", 14), item("FakeRepo", 43)];
+    app.show_picker(crate::app::PickerKind::Definitions, items);
+    for c in query.chars() {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    app.picker.as_mut().unwrap().settle();
+    let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+    terminal.draw(|f| super::draw(f, &mut app, theme)).unwrap();
+    terminal
+}
+
+const DIM_ON_THE_SELECTED_ROW: [(&str, u32); 3] = [
+    ("miasma", 0x22_22_22),
+    ("papercolor-light", 0xff_ff_f0),
+    (crate::theme::DEFAULT, 0x7d_84_9f),
+];
+
+#[test]
+fn a_list_s_selected_row_draws_its_number_and_class_in_the_theme_s_selected_text_colour() {
+    for (name, fg) in DIM_ON_THE_SELECTED_ROW {
+        let theme = crate::theme::load(name).unwrap();
+        let on = (Color::from_u32(fg), theme.selection);
+        let off = (theme.ghost_fg, theme.bg);
+        let terminal = classes_drawn(&theme, "");
+        for (text, want) in [
+            ("14  def", on),
+            ("OrderRepo", on),
+            ("43  def", off),
+            ("FakeRepo", off),
+        ] {
+            let c = cell(&terminal, text);
+            assert_eq!((c.fg, c.bg), want, "{name}: {text}");
+        }
+        for (query, text) in [("Fake", "FakeRepo"), ("43", "43  def")] {
+            let c = cell(&classes_drawn(&theme, query), text);
+            assert_eq!((c.fg, c.bg), on, "{name}: {text} matched");
+            assert!(c.modifier.contains(Modifier::BOLD), "{name}: {text} bold");
+        }
+    }
+}
+
+#[test]
+fn the_files_picker_s_tag_on_its_selected_row_takes_the_theme_s_selected_text_colour() {
+    let dir = std::env::temp_dir().join(format!("merl-ui-tags-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    for f in ["src/aa.txt", "src/bb.txt", "cc.txt", "dd.txt"] {
+        std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(f), "x\n").unwrap();
+    }
+    for (name, fg) in DIM_ON_THE_SELECTED_ROW {
+        let theme = crate::theme::load(name).unwrap();
+        let (tree, files) = crate::tree::build(&dir, false);
+        let mut app = App::new(dir.clone(), tree, files, Buffer::empty(), None);
+        for f in ["dd.txt", "src/bb.txt"] {
+            app.jump_to(&dir.join(f), 1);
+        }
+        app.open_files_picker();
+        for c in "txt".chars() {
+            app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.picker.as_mut().unwrap().settle();
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let mut tags = |app: &mut App| {
+            terminal.draw(|f| super::draw(f, app, &theme)).unwrap();
+            ["recently opened", "file results"].map(|t| {
+                let c = cell(&terminal, t);
+                (c.fg, c.bg)
+            })
+        };
+        let on = (Color::from_u32(fg), theme.selection);
+        let off = (theme.ghost_fg, theme.bg);
+        assert_eq!(tags(&mut app), [on, off], "{name}");
+        for _ in 0..2 {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        assert_eq!(tags(&mut app), [off, on], "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
