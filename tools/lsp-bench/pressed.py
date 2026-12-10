@@ -288,8 +288,12 @@ def selftest():
         assert (at, want, got["places"]) == (("src/b.py", 2, 4), [("src/r.rs", 1, 3, (1, 4))], [[r, 1, 3]]), \
             "the file d lands in gets a line above its first before d, and the place moves with it"
         assert open(r).read() == "fn r() {}\n", "and is written back after"
-        assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == "b.py", \
-            "the file of the one place merl keeps"
+        assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == ("b.py", 1, 4), \
+            "the one place merl keeps"
+        firsts = [(("a.py", 4, 0), [("b.py", 0, 0)]), (("a.py", 5, 0), [("a.py", 0, 0)])]
+        own, other = (("a.py", 6, 0), [("a.py", 2, 4)]), (("a.py", 7, 0), [("b.py", 3, 0)])
+        assert editable(firsts + [own, other, (("a.py", 8, 0), [("/lib/c.pyi", 3, 0)])]) == ([own], [other]), \
+            "a place on a file's first line may be the file itself, which no line above moves; one outside is not ours"
     with tempfile.TemporaryDirectory() as d:
         main = os.path.join(os.path.realpath(d), "main")
         git = ["git", "-c", "user.name=b", "-c", "user.email=b@b", "-c", "commit.gpgsign=false", "-C", main]
@@ -617,7 +621,7 @@ def moved(places, file):
 
 
 def target(cursor, want):
-    return by_merl_s_rule(want, cursor)[0][0][0]
+    return by_merl_s_rule(want, cursor)[0][0]
 
 
 def reload(pane):
@@ -646,7 +650,7 @@ def inserted(pane, top, cursor, want):
 
 
 def rewritten(pane, top, cursor, want):
-    there = target(cursor, want)
+    there = target(cursor, want)[0]
     path = os.path.join(top, there)
     text = open(path, "rb").read()
     with open(path, "wb") as f:
@@ -659,10 +663,15 @@ def rewritten(pane, top, cursor, want):
     return cursor, moved(want, there), got
 
 
+def editable(agreed):
+    movable = [(a, target(*a)) for a in agreed if target(*a)[1]]
+    own = [a for a, (file, _, _) in movable if file == a[0][0]][:3]
+    return own, [a for a, (file, _, _) in movable if file != a[0][0] and not os.path.isabs(file)][:3]
+
+
 def edited(job, lang, merl, home, meter, agreed):
     top, rows = job["top"], []
-    own = [a for a in agreed if target(*a) == a[0][0]][:3]
-    other = [a for a in agreed if target(*a) != a[0][0] and not os.path.isabs(target(*a))][:3]
+    own, other = editable(agreed)
     edits = [("a line inserted unsaved", inserted, a) for a in own] + [
         ("a file rewritten on disk", rewritten, a) for a in other]
     with session(job, lang, merl, home, meter) as (pane, _, _, left):
