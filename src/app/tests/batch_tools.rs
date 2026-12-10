@@ -197,6 +197,89 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
 }
 
 #[cfg(target_os = "macos")]
+fn watch(name: &str, reply: &Value, args: &[&str]) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("merl-watch-{name}-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::fs::create_dir_all(dir.join("tasks")).unwrap();
+    std::fs::write(dir.join("reply.json"), reply.to_string()).unwrap();
+    let token = json!({"claudeAiOauth": {"accessToken": "t"}});
+    for (tool, says) in [
+        ("security", format!("echo '{token}'")),
+        ("curl", format!("cat '{}'", dir.join("reply.json").display())),
+    ] {
+        let path = dir.join("bin").join(tool);
+        std::fs::write(&path, format!("#!/bin/sh\n{says}\n")).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let run = std::process::Command::new("zsh")
+        .arg(root.join(".claude/skills/batch/bin/watch"))
+        .arg("100")
+        .arg(dir.join("tasks"))
+        .args(args)
+        .env("PATH", path)
+        .env("WATCH_SECONDS", "0")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8_lossy(&run.stdout).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn watch_stops_on_the_precise_week_or_the_run_s_model_cap_whichever_binds_first() {
+    let week = json!({"kind": "weekly_all", "is_active": false, "percent_precise": 99.1});
+    let fable = json!({"kind": "weekly_scoped", "is_active": true, "percent_precise": 100,
+        "scope": {"model": {"display_name": "Fable"}}});
+    let both = json!({"seven_day": {"utilization": 100}, "limits": [week, fable]});
+    let out = watch("both", &both, &[]);
+    assert!(
+        out.starts_with("USAGE Fable 100 (week 99.1, Fable 100), stop at 100\n"),
+        "{out}"
+    );
+    assert_eq!(
+        watch("fable", &both, &["Fable"]),
+        out,
+        "a run on Fable stops on its cap"
+    );
+    for (name, reply, args) in [
+        (
+            "week",
+            json!({"seven_day": {"utilization": 100}, "limits": [week]}),
+            &[][..],
+        ),
+        ("opus", both, &["Opus"][..]),
+    ] {
+        let out = watch(name, &reply, args);
+        assert!(
+            !out.contains("USAGE") && out.contains("TICK usage week 99.1"),
+            "{name}: {out}"
+        );
+    }
+    let out = watch(
+        "rate-limited",
+        &json!({"error": {"type": "rate_limit_error"}}),
+        &[],
+    );
+    assert!(
+        out.starts_with("UNREAD usage, endpoint gave error rate_limit_error\n"),
+        "{out}"
+    );
+    assert!(!out.contains("USAGE"), "{out}");
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn stuck_counts_an_agent_stopped_with_task_stop_as_finished() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
