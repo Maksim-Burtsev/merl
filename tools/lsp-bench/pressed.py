@@ -273,6 +273,22 @@ def selftest():
             "d is pressed once merl shows the cursor it was started on, at its delay after start"
         assert pressed_after(Scripted("x\nsrc/b.py  1:1  [code]\n"), top, ("src/b.py", 3, 5, ""), 0, 0) == {
             "said": "the status line showed another line"}, "a start that never shows the cursor presses nothing"
+        b, r = os.path.join(top, "src", "b.py"), os.path.join(top, "src", "r.rs")
+        pane = Scripted("x\nsrc/b.py ●  4:5  [code]\n", "x\nsrc/b.py ●  2:1  [code]  get: via pyright\n",
+                        "x\nsrc/b.py  2:1  [code]  reloaded\n", "x\nsrc/b.py  2:1  [code]  reloaded\n")
+        at, want, got = inserted(pane, top, ("src/b.py", 2, 4), [("src/b.py", 0, 0, (0, 1))])
+        assert (at, want, got["places"], pane.sent[:5]) == (
+            ("src/b.py", 3, 4), [("src/b.py", 1, 0, (1, 1))], [[b, 1, 0]],
+            [(":",), ("1",), ("Enter", "Enter", "Enter", "Escape"), (":",), ("4",)]), \
+            "a line goes in above the file's first and d is pressed on the moved cursor, for the moved place"
+        assert open(b).read() == "x\n\ny = get(1)\n" and os.access(b, os.W_OK), "the file is left as it was"
+        pane = Scripted("x\nsrc/r.rs  2:4  [code]  r: via rust-analyzer\n")
+        at, want, got = rewritten(pane, top, ("src/b.py", 2, 4), [("src/r.rs", 0, 3, (0, 4))])
+        assert (at, want, got["places"]) == (("src/b.py", 2, 4), [("src/r.rs", 1, 3, (1, 4))], [[r, 1, 3]]), \
+            "the file d lands in gets a line above its first before d, and the place moves with it"
+        assert open(r).read() == "fn r() {}\n", "and is written back after"
+        assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == "b.py", \
+            "the file of the one place merl keeps"
     row = {"file": "a.py", "line": 4, "col": 0, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
@@ -577,4 +593,69 @@ def early(job, lang, merl, home, meter, agreed):
     return rows, job["top"], left
 
 
-PLAYS = {"early": early}
+def moved(places, file):
+    return [(f, l + 1, c, *[(e[0] + 1, e[1]) for e in end]) if f == file else (f, l, c, *end)
+            for f, l, c, *end in places]
+
+
+def target(cursor, want):
+    return by_merl_s_rule(want, cursor)[0][0][0]
+
+
+def reload(pane):
+    pane.keys("Escape", "C-r")
+    pane.until(lambda s, _: s and "reloaded" in s[3], 5)
+
+
+def inserted(pane, top, cursor, want):
+    file, line, _ = cursor
+    path = os.path.join(top, file)
+    mode, text = os.stat(path).st_mode, open(path, "rb").read()
+    os.chmod(path, 0o444)
+    pane.keys(":")
+    pane.type("1")
+    pane.keys("Enter", "Enter", "Enter", "Escape")
+    why = goto(pane, file, line + 2, ahead(top, cursor))
+    got = {"said": why} if why else {**press(pane, top), "placed": True}
+    reload(pane)
+    os.chmod(path, mode)
+    reload(pane)
+    if open(path, "rb").read() != text:
+        got = {"said": "merl saved the line, unsaved no more"}
+        with open(path, "wb") as f:
+            f.write(text)
+    return (file, line + 1, cursor[2]), moved(want, file), got
+
+
+def rewritten(pane, top, cursor, want):
+    there = target(cursor, want)
+    path = os.path.join(top, there)
+    text = open(path, "rb").read()
+    with open(path, "wb") as f:
+        f.write(b"\n" + text)
+    time.sleep(1)
+    got = {**press(pane, top), "placed": True}
+    with open(path, "wb") as f:
+        f.write(text)
+    time.sleep(1)
+    return cursor, moved(want, there), got
+
+
+def edited(job, lang, merl, home, meter, agreed):
+    top, rows = job["top"], []
+    own = [a for a in agreed if target(*a) == a[0][0]][:3]
+    other = [a for a in agreed if target(*a) != a[0][0] and not os.path.isabs(target(*a))][:3]
+    edits = [("a line inserted unsaved", inserted, a) for a in own] + [
+        ("a file rewritten on disk", rewritten, a) for a in other]
+    with session(job, lang, merl, home, meter) as (pane, _, _, left):
+        for label, edit, (cursor, want) in edits:
+            why = place(pane, top, cursor)
+            if not why:
+                press(pane, top)
+                why = place(pane, top, cursor)
+            at, want, got = (cursor, want, {"said": why}) if why else edit(pane, top, cursor, want)
+            rows.append({"play": label, "file": at[0], "line": at[1], "col": at[2], "want": want, **got})
+    return rows, top, left
+
+
+PLAYS = {"early": early, "edited": edited}

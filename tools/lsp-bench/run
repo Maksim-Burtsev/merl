@@ -670,7 +670,8 @@ def judged_plays(name, rows, top, left, rows_shown):
         for row, kind, cause in mine:
             if kind != "same" and rows_shown:
                 print(f"      {row['file']}:{row['line'] + 1}:{row['col'] + 1} {kind}: {cause}; merl said "
-                      f"{row.get('said') or '-'}")
+                      f"{row.get('said') or '-'}; merl {', '.join(map(at, places(row, top))) or '-'}; "
+                      f"bare {', '.join(map(at, row['want'])) or '-'}")
         wrong = sum(1 for v in mine if v[1] in pressed.WRONG)
         if wrong:
             failed.append(f"{name}: {label}: {wrong} wrong jumps")
