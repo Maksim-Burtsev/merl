@@ -429,6 +429,14 @@ def selftest():
             "click: d 0.2 s after start: 1 wrong jumps", "click: 1 processes of merl's servers outlived a play, killed"]
     assert printed.getvalue() == ("  play d 0.2 s after start: same 1, both answer, elsewhere 1, only the referee "
                                   "answers 1; pressed 0.25-0.25 s after start\n"), "a wrong jump fails a play, waiting does not"
+    with tempfile.TemporaryDirectory() as d:
+        env = server_env(d)
+        with redirect_stdout(StringIO()) as printed:
+            assert [no_venv("p", {"top": d, "env": env}, lang) for lang in ("rust", "python")] == [[], []]
+        assert "no .venv or venv" in printed.getvalue(), "a Python project with no venv says the main rows are its play"
+        os.makedirs(os.path.join(d, ".venv"))
+        assert no_venv("p", {"top": d, "env": env + [["VIRTUAL_ENV", "/v"]]}, "python") == [
+            "p: the play with no venv has .venv, VIRTUAL_ENV"], "a project with a venv is no such play"
     jump, died = (("jump", [["/p/a.py", 1, 4]]), ("died", []))
     kills = lambda *turns: [{"play": f"server killed: {t}", "file": "b.py", "line": 0, "col": 0, "placed": True,
                              "outcome": o, "places": p, "want": [("a.py", 1, 4)], "killed": 2} for t, (o, p) in zip(
@@ -662,11 +670,25 @@ def agreed_jumps(verdicts):
 
 
 def play_one(name, what, job, home, lang, agreed, a, rows_shown):
+    if what == "novenv":
+        return no_venv(name, job, lang)
     if not agreed:
         print(f"  play {what}: not played, merl and bare agree on no jump")
         return []
     rows, top, left = pressed.PLAYS[what](job, lang, os.path.abspath(a.merl), home, Meter, agreed)
     return judged_plays(name, rows, top, left, rows_shown)
+
+
+def no_venv(name, job, lang):
+    if lang != "python":
+        return []
+    venvs = [v for v in (".venv", "venv") if os.path.isdir(os.path.join(job["top"], v))]
+    venvs += ["VIRTUAL_ENV"] if "VIRTUAL_ENV" in dict(job["env"]) else []
+    if venvs:
+        return [f"{name}: the play with no venv has {', '.join(venvs)}"]
+    print("  play with no venv: the project has no .venv or venv and merl runs with no VIRTUAL_ENV, so merl's "
+          "rows against bare above are this play's")
+    return []
 
 
 def judged_plays(name, rows, top, left, rows_shown):
@@ -728,9 +750,9 @@ def main():
     ap.add_argument("--minutes", type=int, default=20, help="Neovim and the client are killed after this long, and "
                                                              "merl presses no cursor after it")
     ap.add_argument("--cursors", type=int, help="fewer cursors than pinned.tsv says, for a quick look")
-    ap.add_argument("--plays", default=",".join(pressed.PLAYS),
+    ap.add_argument("--plays", default=",".join([*pressed.PLAYS, "novenv"]),
                     help="what merl is put through after its own run, on cursors where it jumped where bare did "
-                         f"(default and choices: {','.join(pressed.PLAYS)}; empty for none)")
+                         "(default: all; empty for none)")
     a = ap.parse_args()
     if a.selftest:
         return selftest()

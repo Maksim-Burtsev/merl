@@ -28,6 +28,7 @@ OUT_OF_REACH = "the bench places a cursor only after printable ASCII"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
 WRONG = ("both answer, elsewhere", "only merl answers")
 DELAYS = (0.2, 0.5, 1, 2)
+IN_WORKTREE = 20
 
 
 def status(screen):
@@ -289,6 +290,19 @@ def selftest():
         assert open(r).read() == "fn r() {}\n", "and is written back after"
         assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == "b.py", \
             "the file of the one place merl keeps"
+    with tempfile.TemporaryDirectory() as d:
+        main = os.path.join(os.path.realpath(d), "main")
+        git = ["git", "-c", "user.name=b", "-c", "user.email=b@b", "-c", "commit.gpgsign=false", "-C", main]
+        os.makedirs(main)
+        subprocess.run([*git, "init", "-q"], check=True)
+        with open(os.path.join(main, "a.py"), "w") as f:
+            f.write("x = 1\n")
+        subprocess.run([*git, "add", "a.py"], check=True)
+        subprocess.run([*git, "commit", "-q", "--no-verify", "-m", "a"], check=True)
+        for _ in range(2):
+            top = fresh_worktree(main)
+        assert top == main + "-worktree" and os.path.isfile(os.path.join(top, ".git")) and open(
+            os.path.join(top, "a.py")).read() == "x = 1\n", "a worktree of the project's head, made anew each run"
     tree = subprocess.Popen(["sh", "-c", "sleep 30 & sleep 30 & wait"], stderr=subprocess.DEVNULL)
     time.sleep(0.2)
     assert kill_below(tree.pid) == 2 and tree.wait(5) == 0, "every process below merl is killed, merl is not"
@@ -694,4 +708,19 @@ def killed(job, lang, merl, home, meter, agreed):
     return rows, top, left
 
 
-PLAYS = {"early": early, "edited": edited, "killed": killed}
+def fresh_worktree(main):
+    top = main + "-worktree"
+    shutil.rmtree(top, ignore_errors=True)
+    subprocess.run(["git", "-C", main, "worktree", "prune"], check=True)
+    subprocess.run(["git", "-C", main, "worktree", "add", "-q", "--detach", top], check=True, capture_output=True)
+    return os.path.realpath(top)
+
+
+def worktree(job, lang, merl, home, meter, agreed):
+    top = fresh_worktree(job["top"])
+    with session({**job, "top": top}, lang, merl, home, meter) as (pane, begun, _, left):
+        rows, _ = pressing(pane, top, [c for c, _ in agreed[:IN_WORKTREE]], begun, begun + 600)
+    return [{**r, "play": "a fresh git worktree", "want": want} for r, (_, want) in zip(rows, agreed)], top, left
+
+
+PLAYS = {"early": early, "edited": edited, "killed": killed, "worktree": worktree}
