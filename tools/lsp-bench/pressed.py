@@ -59,13 +59,14 @@ def at_column(line, column):
 
 def cells(screen, title):
     lines = screen.split("\n")
-    at = next(((i, width(l[:m.start()])) for i, l in enumerate(lines) if (m := title.search(l))), None)
+    at = next(((i, width(l[:m.start()]), width(l[:l.find("\u2510", m.start())])) for i, l in enumerate(lines)
+               if (m := title.search(l)) and "\u2510" in l[m.start():]), None)
     out = []
     for l in lines[at[0] + 1:] if at else []:
         x = at_column(l, at[1])
         if l[x:x + 1] != "\u2502":
             break
-        out.append(l[x + 1:].rstrip().removesuffix("\u2502").rstrip())
+        out.append(l[x + 1:at_column(l, at[2])].rstrip())
     return out
 
 
@@ -211,16 +212,11 @@ def selftest():
             "pyright exited": "died", "get: pyright failed": "failed", "no language server for Go": "no server",
             "no word": "no word", "saved": "unread"}
     assert {s: outcome(s) for s in said} == said, "what merl said names the outcome its count file names"
-    picker = ("│ tree │13 ┌get: via pyright, 3 declarations (3/3)─┐\n"
-              "│ tree │14 │>                    │\n"
-              "│ tree │15 │src/a.py             │\n"
-              "│ tree │16 │   7  def get(self): │\n"
-              "│ tree │17 │  19  def get(a, b,  │\n"
-              "│ tree │18 │          c):        │\n"
-              "│ tree │19 │/lib/b.pyi           │\n"
-              "│ tree │20 │   3  def get(): ... │\n"
-              "│ tree │21 └──┘\n"
-              "│ tree │22   12  not a row\n")
+    rows = (">", "src/a.py", "   7  def get(self):", "  19  def get(a, b,", "          c):", "/lib/b.pyi",
+            "   3  def get(): ...")
+    picker = ("│ tree │13 ┌get: via pyright, 3 declarations (3/3)┐\n"
+              + "".join(f"│ tree │{14 + i} │{r:<38}│\n" for i, r in enumerate(rows))
+              + "│ tree │21 └" + "─" * 38 + "┘\n│ tree │22   12  not a row\n")
     assert listed(picker) == [("src/a.py", 6), ("src/a.py", 18), ("/lib/b.pyi", 2)], \
         "merl right-aligns a list's line numbers and indents a wrapped line: neither is a file"
     assert listed(picker.replace("│ tree │18 ", "│ 😀ee │18 ")) == listed(picker), \
@@ -234,6 +230,14 @@ def selftest():
              "│ tree │  └────────────────────────────────┘\n")
     assert offered(files, "src/r.rs") == ["src/rust.rs", "src/r.rs", "src/razor.rs"], "the rows of the files picker"
     assert offered(files, "src/r.r") == [], "rows drawn before the whole path is typed are not read"
+    long = ("│ tree │13066     exitFullscreen(): Promise<void>;\n"
+            "│ tree │13067 ┌Files (2/101)───────────────────┐ requests that the element\n"
+            "│ tree │13068 │> src/r.rs                      │ring the screen.\n"
+            "│ tree │      │src/rust.rs     recently opened │ previous call.\n"
+            "│ tree │13069 │src/r.rs           file results │\n"
+            "│ tree │13070 └────────────────────────────────┘ */\n")
+    assert offered(long, "src/r.rs") == ["src/rust.rs", "src/r.rs"], \
+        "a row ends at the box's border, whatever code a 5-digit gutter and a long line draw beside it (#1768)"
     with tempfile.TemporaryDirectory() as top:
         os.makedirs(os.path.join(top, "src"))
         for name, text in (("r.rs", "fn r() {}\n"), ("b.py", "x\n\ny = get(1)\n")):
