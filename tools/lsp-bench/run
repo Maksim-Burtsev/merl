@@ -219,7 +219,7 @@ class Bare:
         until = time.time() + timeout
         while (m := self.read(until)) is not None:
             if m.get("id") == rid and "method" not in m:
-                return m.get("result")
+                return {"error": m["error"]} if "error" in m else m.get("result")
             self.handle(m)
         return None
 
@@ -371,6 +371,10 @@ def selftest():
     unplaced = [{"file": "b/c.rs", "line": 0, "col": 0, "said": "the picker did not show the file"}]
     assert [v[1:3] for v in judged(unplaced, "/p", bare[:1], "/q", {"b/c.rs"})] == [
         ("not placed", "the picker did not show the file")], "a cursor merl was not pressed on keeps its own cause"
+    failed = [{"file": "c.rs", "line": 0, "col": 0, "placed": True, "outcome": "failed", "places": []}]
+    erred = {"file": "c.rs", "line": 0, "col": 0, "result": {"error": {"code": 0, "message": "no package metadata"}}}
+    assert [judged(failed, "/p", [r], "/q")[0][1] for r in (erred, bare[1])] == ["same", "another outcome"], \
+        "merl saying the server failed is the same as the referee's error reply, never as its empty one"
     for shown in (True, False):
         with redirect_stdout(StringIO()) as printed:
             print_judged(verdicts, "bare", shown)
@@ -511,8 +515,9 @@ def copy(src, dst):
 
 def server_named(servers, spec):
     program = os.path.join(servers, spec["cmd"][0])
-    version = subprocess.run([program, "--version"], capture_output=True, text=True,
-                             env=dict(server_env(os.path.expanduser("~")))).stdout.strip().split("\n")[0]
+    asked = lambda arg: subprocess.run([program, arg], capture_output=True, text=True,
+                                       env=dict(server_env(os.path.expanduser("~")))).stdout.strip()
+    version = (asked("--version") or asked("version")).split("\n")[0]
     return f"{os.path.realpath(program)} {version}"
 
 
@@ -523,6 +528,8 @@ def judged(rows, top, ref_rows, ref_top, below=frozenset()):
         row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
         got, want = places(row, top), places(ref, ref_top, ends=True)
         kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"], "col": ref["col"]}, got, want)
+        if row.get("outcome") == "failed" and "error" in (ref.get("result") or {}) and not want:
+            kind, cause = "same", "both failed"
         if ref["file"] in below and kind not in ("same", "not placed", *pressed.UNSCORED):
             cause = ROOTED
         out.append((ref, kind, cause, got, want))
