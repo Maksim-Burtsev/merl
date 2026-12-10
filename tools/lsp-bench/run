@@ -428,7 +428,8 @@ def selftest():
         assert judged_plays("click", rows, "/p", [9], False) == [
             "click: d 0.2 s after start: 1 wrong jumps", "click: 1 processes of merl's servers outlived a play, killed"]
     assert printed.getvalue() == ("  play d 0.2 s after start: same 1, both answer, elsewhere 1, only the referee "
-                                  "answers 1; pressed 0.25-0.25 s after start\n"), "a wrong jump fails a play, waiting does not"
+                                  "answers 1; pressed 0.25-0.25 s after start\n"), \
+        "a wrong jump fails a play, waiting does not"
     with tempfile.TemporaryDirectory() as d:
         env = server_env(d)
         with redirect_stdout(StringIO()) as printed:

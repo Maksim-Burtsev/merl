@@ -605,7 +605,8 @@ def early(job, lang, merl, home, meter, agreed):
             at = (file, line + 1, len(ahead(job["top"], (file, line, col))) + 1, "")
             with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{at[2]}") as (pane, begun, _, gone):
                 got = pressed_after(pane, job["top"], at, begun, delay)
-            rows.append({"play": f"d {delay} s after start", "file": file, "line": line, "col": col, "want": want, **got})
+            rows.append({"play": f"d {delay} s after start", "file": file, "line": line, "col": col, "want": want,
+                         **got})
             left += gone
     return rows, job["top"], left
 
