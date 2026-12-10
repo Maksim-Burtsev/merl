@@ -417,6 +417,18 @@ def selftest():
         assert d[0]["url"] != d[1]["url"] and all(p["url"].startswith(p["lang"]) for p in d), "two of its language"
         assert all(150 <= p["cursors"] <= 300 for p in d), "150 to 300 cursors each"
     assert week(datetime.date(2026, 12, 7)) == "2026-W50" and week(datetime.date(2027, 1, 3)) == "2026-W53"
+    ref, one = {"file": "b.py", "line": 0, "col": 0}, [("a.py", 1, 4)]
+    assert agreed_jumps([(ref, "same", "", [], one), (ref, "same", "", [], one + [("c.py", 2, 0)]),
+                         (ref, "only merl answers", "", one, [])]) == [(("b.py", 0, 0), one)], \
+        "a play takes the cursors where merl jumped to bare's one place"
+    rows = [{"play": "d 0.2 s after start", "file": "b.py", "line": 0, "col": 0, "placed": True, "outcome": o,
+             "places": p, "want": [("a.py", 1, 4, (1, 7))], "pressed_s": 0.25}
+            for o, p in (("jump", [["/p/a.py", 1, 4]]), ("jump", [["/p/a.py", 2, 4]]), ("died", []))]
+    with redirect_stdout(StringIO()) as printed:
+        assert judged_plays("click", rows, "/p", [9], False) == [
+            "click: d 0.2 s after start: 1 wrong jumps", "click: 1 processes of merl's servers outlived a play, killed"]
+    assert printed.getvalue() == ("  play d 0.2 s after start: same 1, both answer, elsewhere 1, only the referee "
+                                  "answers 1; pressed 0.25-0.25 s after start\n"), "a wrong jump fails a play, waiting does not"
     print("selftest ok")
 
 
@@ -620,6 +632,50 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
                 failed.append(f"{name}: merl pressed same as {ref} {same}/{len(scored)} < {limits[key]}")
         if "bare" in results and not m["witness"]:
             failed += slower(name, "merl pressed", summary(m_rows, m_top), summary(*results["bare"][:2]), limits)
+        if "bare" in results and a.plays:
+            agreed = agreed_jumps(judged(m_rows, m_top, *results["bare"][:2], below))
+            top = copy(clone, os.path.join(cache, "play", f"{name}-plays"))
+            home = os.path.join(cache, "home", f"{name}-plays")
+            job = job_for(spec, a.servers, top, [], os.devnull, os.path.join(cache, "out", f"{name}-plays.log"), home)
+            for what in a.plays.split(","):
+                failed += play_one(name, what, job, home, lang, agreed, a, rows_shown)
+    return failed
+
+
+def agreed_jumps(verdicts):
+    out = []
+    for ref, kind, _, _, want in verdicts:
+        cursor = (ref["file"], ref["line"], ref["col"])
+        if kind == "same" and len(pressed.by_merl_s_rule(want, cursor)[0]) == 1:
+            out.append((cursor, want))
+    return out
+
+
+def play_one(name, what, job, home, lang, agreed, a, rows_shown):
+    if not agreed:
+        print(f"  play {what}: not played, merl and bare agree on no jump")
+        return []
+    rows, top, left = pressed.PLAYS[what](job, lang, os.path.abspath(a.merl), home, Meter, agreed)
+    return judged_plays(name, rows, top, left, rows_shown)
+
+
+def judged_plays(name, rows, top, left, rows_shown):
+    failed, verdicts = [], [(r, *pressed.compare(r, places(r, top), r["want"])) for r in rows]
+    for label in dict.fromkeys(r["play"] for r in rows):
+        mine = [v for v in verdicts if v[0]["play"] == label]
+        kinds = {k: sum(1 for v in mine if v[1] == k) for k in dict.fromkeys(v[1] for v in mine)}
+        at = sorted(v[0]["pressed_s"] for v in mine if "pressed_s" in v[0])
+        print(f"  play {label}: " + ", ".join(f"{k} {n}" for k, n in kinds.items())
+              + (f"; pressed {at[0]:.2f}-{at[-1]:.2f} s after start" if at else ""))
+        for row, kind, cause in mine:
+            if kind != "same" and rows_shown:
+                print(f"      {row['file']}:{row['line'] + 1}:{row['col'] + 1} {kind}: {cause}; merl said "
+                      f"{row.get('said') or '-'}")
+        wrong = sum(1 for v in mine if v[1] in pressed.WRONG)
+        if wrong:
+            failed.append(f"{name}: {label}: {wrong} wrong jumps")
+    if left:
+        failed.append(f"{name}: {len(left)} processes of merl's servers outlived a play, killed")
     return failed
 
 
@@ -646,6 +702,9 @@ def main():
     ap.add_argument("--minutes", type=int, default=20, help="Neovim and the client are killed after this long, and "
                                                              "merl presses no cursor after it")
     ap.add_argument("--cursors", type=int, help="fewer cursors than pinned.tsv says, for a quick look")
+    ap.add_argument("--plays", default=",".join(pressed.PLAYS),
+                    help="what merl is put through after its own run, on cursors where it jumped where bare did "
+                         f"(default and choices: {','.join(pressed.PLAYS)}; empty for none)")
     a = ap.parse_args()
     if a.selftest:
         return selftest()

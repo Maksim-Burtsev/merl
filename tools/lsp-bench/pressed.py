@@ -1,7 +1,9 @@
+import contextlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -24,6 +26,8 @@ SAID = (("no definition", "no answer"), ("no language server", "no server"), (" 
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "dropped", "died")
 OUT_OF_REACH = "the bench places a cursor only after printable ASCII"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
+WRONG = ("both answer, elsewhere", "only merl answers")
+DELAYS = (0.2, 0.5, 1, 2)
 
 
 def status(screen):
@@ -246,7 +250,7 @@ def selftest():
         at = "fn r() {}\nsrc/r.rs  1:4  [code]\n"
         pane = Scripted(files, at)
         assert place(pane, top, ("src/r.rs", 0, 3)) == "" and pane.sent[2:] == [
-            ("-N", "1", "Down"), ("Enter", ":"), ("1",), ("Enter",), ("-N", "3", "Right")], \
+            ("-N", "1", "Down"), ("Enter",), (":",), ("1",), ("Enter",), ("-N", "3", "Right")], \
             "nucleo ranks src/rust.rs above the typed src/r.rs: the bench goes down to it, then to the line and column"
         first = files.replace("│ tree │  │src/rust.rs     recently opened │\n", "")
         pane = Scripted([first, files, files, files], at)
@@ -263,6 +267,12 @@ def selftest():
         assert (got["outcome"], got["listed"], len(got["places"]), pane.sent[-1]) == ("list", 3, 3, ("Escape",)), \
             "a list is read off its rows and closed"
         assert pressing(Scripted(), top, [("src/r.rs", 0, 3)], 0, -1) == ([], []), "a cursor after the deadline"
+        pane = Scripted("x\nsrc/b.py  3:5  [code]\n", "x\nsrc/b.py  3:5  [code]  get: via pyright\n")
+        got = pressed_after(pane, top, ("src/b.py", 3, 5, ""), time.monotonic() - 0.1, 0.3)
+        assert got["outcome"] == "jump" and 0.3 <= got["pressed_s"] < 1 and pane.sent == [("d",)], \
+            "d is pressed once merl shows the cursor it was started on, at its delay after start"
+        assert pressed_after(Scripted("x\nsrc/b.py  1:1  [code]\n"), top, ("src/b.py", 3, 5, ""), 0, 0) == {
+            "said": "the status line showed another line"}, "a start that never shows the cursor presses nothing"
     row = {"file": "a.py", "line": 4, "col": 0, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
@@ -369,13 +379,17 @@ class Pane:
         subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", "kill-server"], capture_output=True)
 
 
+def ahead(top, cursor):
+    text = source_line(os.path.join(top, cursor[0]), cursor[1])
+    before = None if text is None else text.encode()[:cursor[2]].decode(errors="ignore")
+    return before if before is not None and plain(before) and plain(cursor[0]) else None
+
+
 def place(pane, top, cursor):
-    file, line, col = cursor
-    text = source_line(os.path.join(top, file), line)
-    before = None if text is None else text.encode()[:col].decode(errors="ignore")
-    if before is None or not plain(before) or not plain(file):
+    file, line, _ = cursor
+    before = ahead(top, cursor)
+    if before is None:
         return OUT_OF_REACH
-    want = (file, line + 1, len(before) + 1, "")
     pane.keys("o")
     pane.type(file)
     seen = []
@@ -389,8 +403,14 @@ def place(pane, top, cursor):
         return "the picker did not show the file"
     if seen[-1].index(file):
         pane.keys("-N", str(seen[-1].index(file)), "Down")
-    pane.keys("Enter", ":")
-    pane.type(str(line + 1))
+    pane.keys("Enter")
+    return goto(pane, file, line + 1, before)
+
+
+def goto(pane, file, line, before):
+    want = (file, line, len(before) + 1, "")
+    pane.keys(":")
+    pane.type(str(line))
     pane.keys("Enter")
     if before:
         pane.keys("-N", str(len(before)), "Right")
@@ -474,6 +494,7 @@ def outlived(below):
 
 
 def config(job, lang, home):
+    shutil.rmtree(home, ignore_errors=True)
     os.makedirs(os.path.join(home, ".config", "merl"))
     os.makedirs(os.path.join(home, "bin"))
     with open(os.path.join(home, ".config", "merl", "config.toml"), "w") as f:
@@ -495,22 +516,21 @@ def serves(merl, env, job):
     return job["cmd"][0] in done.stdout.split()
 
 
-def play(job, lang, merl, home, meter, minutes):
+@contextlib.contextmanager
+def session(job, lang, merl, home, meter, *args):
     env = config(job, lang, home)
-    if not serves(merl, env, job):
-        return None
     pane = Pane(f"lspbench{os.getpid()}")
     command = "exec env -i %s %s 2>>%s" % (" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()),
-                                           shlex.quote(merl), shlex.quote(job["log"]))
+                                           shlex.join([merl, *args]), shlex.quote(job["log"]))
     begun = time.monotonic()
-    meters, rows, presses = None, [], []
+    meters, left = None, []
     try:
         pane.tmux("start-server", ";", "set", "-g", "remain-on-exit", "on", ";", "set", "-g", "status", "off", ";",
                   "set", "-g", "default-shell", "/bin/sh", ";", "new-session", "-d", "-x", str(SIZE[0]), "-y",
                   str(SIZE[1]), "-c", job["top"], command)
         meters = meter(int(pane.tmux("display", "-p", "-t", "0", "#{pane_pid}")))
         pane.until(lambda _, screen: "┌" in screen, 30)
-        rows, presses = pressing(pane, job["top"], job["cursors"], begun, begun + minutes * 60)
+        yield pane, begun, meters, left
         for _ in range(3):
             pane.keys("Escape")
             pane.keys("q")
@@ -521,10 +541,40 @@ def play(job, lang, merl, home, meter, minutes):
             meters.stop()
         pane.close()
     time.sleep(1)
-    left = outlived(meters.below)
+    left += outlived(meters.below)
+
+
+def play(job, lang, merl, home, meter, minutes):
+    if not serves(merl, config(job, lang, home), job):
+        return None
+    with session(job, lang, merl, home, meter) as (pane, begun, meters, left):
+        rows, presses = pressing(pane, job["top"], job["cursors"], begun, begun + minutes * 60)
     witness = witnessed(presses, counted(os.path.join(home, ".local", "state", "merl", "d.tsv")))
     with open(job["out"], "w") as out:
         for row in rows:
             out.write(json.dumps(timed(row)) + "\n")
     return {"servers_kb": meters.servers, "client_kb": meters.client, "servers": meters.most_servers,
             "witness": witness, "left": len(left)}
+
+
+def pressed_after(pane, top, at, begun, delay):
+    if not pane.until(lambda s, _: s == at, 10):
+        return {"said": "the status line showed " + misplaced(status(pane.screen()), at)}
+    time.sleep(max(0.0, begun + delay - time.monotonic()))
+    pressed_s = time.monotonic() - begun
+    return {**press(pane, top), "placed": True, "pressed_s": pressed_s}
+
+
+def early(job, lang, merl, home, meter, agreed):
+    rows, left = [], []
+    for delay in DELAYS:
+        for (file, line, col), want in agreed[:2]:
+            at = (file, line + 1, len(ahead(job["top"], (file, line, col))) + 1, "")
+            with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{at[2]}") as (pane, begun, _, gone):
+                got = pressed_after(pane, job["top"], at, begun, delay)
+            rows.append({"play": f"d {delay} s after start", "file": file, "line": line, "col": col, "want": want, **got})
+            left += gone
+    return rows, job["top"], left
+
+
+PLAYS = {"early": early}
