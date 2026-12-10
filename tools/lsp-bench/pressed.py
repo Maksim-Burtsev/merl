@@ -22,8 +22,8 @@ FILES = re.compile(r"\u250cFiles \(")
 TAG = re.compile(r"\s*(recently opened|file results)$")
 ROW = re.compile(r"^ +(\d+)  ")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
-        (" failed", "failed"), ("no word", "no word"))
-COUNTED = ("jump", "list", "no answer", "failed", "no server", "dropped", "died")
+        (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
+COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
 OUT_OF_REACH = "the bench places a cursor only after printable ASCII"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
 WRONG = ("both answer, elsewhere", "only merl answers")
@@ -216,7 +216,7 @@ def selftest():
     assert status("code\n\n") is None, "a screen with no status line"
     said = {"get: via pyright": "jump", "get: via pyright, 4 declarations": "list", "get: no definition": "no answer",
             "pyright exited": "died", "get: pyright failed": "failed", "no language server for Go": "no server",
-            "no word": "no word", "saved": "unread"}
+            "no word": "no word", "deleted": "deleted", "saved": "unread"}
     assert {s: outcome(s) for s in said} == said, "what merl said names the outcome its count file names"
     rows = (">", "src/a.py", "   7  def get(self):", "  19  def get(a, b,", "          c):", "/lib/b.pyi",
             "   3  def get(): ...")
@@ -368,7 +368,9 @@ def selftest():
     assert witnessed(presses, rows[::2]) == "" and presses[1] == {"outcome": "unread"}, "one it did not count"
     assert witnessed(presses, rows[:1]) == "the count file has 1 rows for 2 presses seen on screen"
     here = os.path.dirname(os.path.abspath(__file__))
-    head = re.search(r'const HEAD: &str = "(.*)";', open(os.path.join(here, "..", "..", "src", "d_count.rs")).read())
+    d_count = open(os.path.join(here, "..", "..", "src", "d_count.rs")).read()
+    assert tuple(re.findall(r'Self::\w+ => "([^"]+)",', d_count)) == COUNTED, "the bench counts merl's outcomes"
+    head = re.search(r'const HEAD: &str = "(.*)";', d_count)
     with tempfile.TemporaryDirectory() as d:
         for name, columns in (("merl", head.group(1).split("\\t")), ("moved", ["more", *head.group(1).split("\\t")])):
             with open(os.path.join(d, name), "w") as f:
