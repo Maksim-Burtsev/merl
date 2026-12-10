@@ -366,13 +366,9 @@ impl App {
     }
 
     fn served_item(&self, p: &crate::lsp::Place) -> PickItem {
-        let text = if self.buf.path.as_deref() == Some(p.path.as_path()) {
-            self.buf.lines.get(p.line).cloned()
-        } else {
-            (std::fs::read_to_string(&p.path).ok())
-                .and_then(|t| t.lines().nth(p.line).map(str::to_owned))
-        };
         let shown = p.path.strip_prefix(&self.root).unwrap_or(&p.path);
+        let text = (self.file_text(shown))
+            .and_then(|t| t.lines().nth(p.line).map(str::to_owned));
         item_at(shown, p.line + 1, p.col, &text.unwrap_or_default())
     }
 
