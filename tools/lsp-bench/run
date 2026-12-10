@@ -471,6 +471,14 @@ def selftest():
             "a play that pressed nothing fails"
     assert agreed_jumps([(ref, "both answer, elsewhere", "", [("a.py", 2, 4)], one)]) == [], \
         "a cursor merl got wrong in its own run is no play's"
+    with tempfile.TemporaryDirectory() as d, redirect_stdout(StringIO()):
+        pressed.PLAYS["broke"] = lambda *_: broke()
+        try:
+            assert play_one("click", "broke", {"log": os.path.join(d, "click-plays.log")}, d, "python", [ref],
+                            argparse.Namespace(merl="merl"), True) == ["click-broke: broke"] and os.path.exists(
+                os.path.join(d, "click-broke.traceback")), "a play that raises is one failure; the others still play"
+        finally:
+            del pressed.PLAYS["broke"]
     print("selftest ok")
 
 
@@ -549,7 +557,7 @@ def guarded(name, quiet, out, work):
     except Exception:
         with open(os.path.join(out, f"{name}.traceback"), "w") as f:
             traceback.print_exc(file=f)
-        print(f"\n{name}: broke; its traceback stays in the draw's cache")
+        print(f"\n{name}: broke; its traceback stays in {out}")
         return [f"{name}: broke"]
 
 
@@ -699,14 +707,8 @@ def play_one(name, what, job, home, lang, agreed, a, rows_shown):
     if not agreed:
         print(f"  play {what}: not played, merl and bare agree on no jump")
         return []
-    try:
-        rows, top, left = pressed.PLAYS[what](job, lang, os.path.abspath(a.merl), home, Meter, agreed)
-    except Exception:
-        with open(os.path.join(os.path.dirname(job["log"]), f"{name}-{what}.traceback"), "w") as f:
-            traceback.print_exc(file=f)
-        print(f"  play {what}: broke; its traceback stays in the cache's out/")
-        return [f"{name}: play {what} broke"]
-    return judged_plays(name, rows, top, left, rows_shown)
+    return guarded(f"{name}-{what}", True, os.path.dirname(job["log"]), lambda: judged_plays(
+        name, *pressed.PLAYS[what](job, lang, os.path.abspath(a.merl), home, Meter, agreed), rows_shown))
 
 
 def no_venv(name, job, lang):
