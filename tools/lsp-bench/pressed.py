@@ -1,7 +1,9 @@
+import contextlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -24,6 +26,10 @@ SAID = (("no definition", "no answer"), ("no language server", "no server"), (" 
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
 OUT_OF_REACH = "the bench places a cursor only after printable ASCII and tabs"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
+WRONG = ("both answer, elsewhere", "only merl answers")
+DELAYS = (0.2, 0.5, 1, 2)
+IN_WORKTREE = 20
+KILL_TURNS = ("before the kill", "the next d", "d again")
 
 
 def status(screen):
@@ -59,16 +65,14 @@ def at_column(line, column):
 
 def cells(screen, title):
     lines = screen.split("\n")
-    at = next(((i, width(l[:m.start()]), width(l[:l.find("\u2510", m.start())]))
-               for i, l in enumerate(lines) if (m := title.search(l))), None)
+    at = next(((i, width(l[:m.start()]), width(l[:l.find("\u2510", m.start())])) for i, l in enumerate(lines)
+               if (m := title.search(l)) and "\u2510" in l[m.start():]), None)
     out = []
     for l in lines[at[0] + 1:] if at else []:
         x = at_column(l, at[1])
         if l[x:x + 1] != "\u2502":
             break
-        end = at_column(l, at[2])
-        row = l[x + 1:end] if l[end:end + 1] == "│" else l[x + 1:].rstrip().removesuffix("│")
-        out.append(row.rstrip())
+        out.append(l[x + 1:at_column(l, at[2])].rstrip())
     return out
 
 
@@ -222,16 +226,11 @@ def selftest():
             "pyright exited": "died", "get: pyright failed": "failed", "no language server for Go": "no server",
             "no word": "no word", "deleted": "deleted", "saved": "unread"}
     assert {s: outcome(s) for s in said} == said, "what merl said names the outcome its count file names"
-    picker = ("│ tree │13 ┌get: via pyright, 3 declarations (3/3)─┐\n"
-              "│ tree │14 │>                    │\n"
-              "│ tree │15 │src/a.py             │\n"
-              "│ tree │16 │   7  def get(self): │\n"
-              "│ tree │17 │  19  def get(a, b,  │\n"
-              "│ tree │18 │          c):        │\n"
-              "│ tree │19 │/lib/b.pyi           │\n"
-              "│ tree │20 │   3  def get(): ... │\n"
-              "│ tree │21 └──┘\n"
-              "│ tree │22   12  not a row\n")
+    rows = (">", "src/a.py", "   7  def get(self):", "  19  def get(a, b,", "          c):", "/lib/b.pyi",
+            "   3  def get(): ...")
+    picker = ("│ tree │13 ┌get: via pyright, 3 declarations (3/3)┐\n"
+              + "".join(f"│ tree │{14 + i} │{r:<38}│\n" for i, r in enumerate(rows))
+              + "│ tree │21 └" + "─" * 38 + "┘\n│ tree │22   12  not a row\n")
     assert listed(picker) == [("src/a.py", 6), ("src/a.py", 18), ("/lib/b.pyi", 2)], \
         "merl right-aligns a list's line numbers and indents a wrapped line: neither is a file"
     assert listed(picker.replace("│ tree │18 ", "│ 😀ee │18 ")) == listed(picker), \
@@ -245,8 +244,14 @@ def selftest():
              "│ tree │  └────────────────────────────────┘\n")
     assert offered(files, "src/r.rs") == ["src/rust.rs", "src/r.rs", "src/razor.rs"], "the rows of the files picker"
     assert offered(files, "src/r.r") == [], "rows drawn before the whole path is typed are not read"
-    assert offered(files.replace("file results │\n", "file results │Class) int,\n"), "src/r.rs") == offered(
-        files, "src/r.rs"), "a long line of code drawn right of the box is not part of its row"
+    long = ("│ tree │13066     exitFullscreen(): Promise<void>;\n"
+            "│ tree │13067 ┌Files (2/101)───────────────────┐ requests that the element\n"
+            "│ tree │13068 │> src/r.rs                      │ring the screen.\n"
+            "│ tree │      │src/rust.rs     recently opened │ previous call.\n"
+            "│ tree │13069 │src/r.rs           file results │\n"
+            "│ tree │13070 └────────────────────────────────┘ */\n")
+    assert offered(long, "src/r.rs") == ["src/rust.rs", "src/r.rs"], \
+        "a row ends at the box's border, whatever code a 5-digit gutter and a long line draw beside it (#1768)"
     with tempfile.TemporaryDirectory() as top:
         os.makedirs(os.path.join(top, "src"))
         for name, text in (("r.rs", "fn r() {}\n"), ("b.py", "x\n\ny = get(1)\n"), ("t.go", "\tx := r()\n")):
@@ -255,7 +260,7 @@ def selftest():
         at = "fn r() {}\nsrc/r.rs  1:4  [code]\n"
         pane = Scripted(files, at)
         assert place(pane, top, ("src/r.rs", 0, 3)) == "" and pane.sent[2:] == [
-            ("-N", "1", "Down"), ("Enter", ":"), ("1",), ("Enter",), ("-N", "3", "Right")], \
+            ("-N", "1", "Down"), ("Enter",), (":",), ("1",), ("Enter",), ("-N", "3", "Right")], \
             "nucleo ranks src/rust.rs above the typed src/r.rs: the bench goes down to it, then to the line and column"
         first = files.replace("│ tree │  │src/rust.rs     recently opened │\n", "")
         pane = Scripted([first, files, files, files], at)
@@ -280,6 +285,69 @@ def selftest():
         assert (got["outcome"], got["listed"], len(got["places"]), pane.sent[-1]) == ("list", 3, 3, ("Escape",)), \
             "a list is read off its rows and closed"
         assert pressing(Scripted(), top, [("src/r.rs", 0, 3)], 0, -1) == ([], []), "a cursor after the deadline"
+        pane = Scripted("x\nsrc/b.py  3:5  [code]\n", "x\nsrc/b.py  3:5  [code]  get: via pyright\n")
+        got = pressed_after(pane, top, ("src/b.py", 3, 5, ""), time.monotonic() - 0.1, 0.3)
+        assert got["outcome"] == "jump" and 0.3 <= got["pressed_s"] < 1 and pane.sent == [("d",)], \
+            "d is pressed once merl shows the cursor it was started on, at its delay after start"
+        assert pressed_after(Scripted("x\nsrc/b.py  1:1  [code]\n"), top, ("src/b.py", 3, 5, ""), 0, 0) == {
+            "said": "the status line showed another line"}, "a start that never shows the cursor presses nothing"
+        b, r = os.path.join(top, "src", "b.py"), os.path.join(top, "src", "r.rs")
+        pane = Scripted("x\nsrc/b.py ●  4:5  [code]\n", "x\nsrc/b.py ●  2:1  [code]  get: via pyright\n",
+                        "x\nsrc/b.py  2:1  [code]  reloaded\n", "x\nsrc/b.py  2:1  [code]  reloaded\n")
+        at, want, got = inserted(pane, top, ("src/b.py", 2, 4), [("src/b.py", 0, 0, (0, 1))])
+        assert (at, want, got["places"], pane.sent[:5]) == (
+            ("src/b.py", 3, 4), [("src/b.py", 1, 0, (1, 1))], [[b, 1, 0]],
+            [(":",), ("1",), ("Enter", "Enter", "Enter", "Escape"), (":",), ("4",)]), \
+            "a line goes in above the file's first and d is pressed on the moved cursor, for the moved place"
+        assert open(b).read() == "x\n\ny = get(1)\n" and os.access(b, os.W_OK), "the file is left as it was"
+        pane = Scripted("x\nsrc/b.py ●  4:5  [code]\n", "x\nsrc/b.py ●  2:1  [code]  get: via pyright\n",
+                        "x\nsrc/b.py  2:1  [code]  reloaded\n", "x\nsrc/b.py  2:1  [code]  reloaded\n")
+        until, pressing_now = pane.until, iter([False, True, False, False])
+
+        def saving(done, within):
+            if next(pressing_now):
+                os.chmod(b, 0o644)
+                with open(b, "w") as f:
+                    f.write("\nx\n\ny = get(1)\n")
+            return until(done, within)
+
+        pane.until = saving
+        assert inserted(pane, top, ("src/b.py", 2, 4), [("src/b.py", 0, 0)])[2] == {
+            "said": "merl saved the line, unsaved no more"} and open(b).read() == "x\n\ny = get(1)\n", \
+            "a line merl saved after all is no unsaved line, and the file is written back"
+        seen, pane = [], Scripted("x\nsrc/r.rs  2:4  [code]  r: via rust-analyzer\n")
+        until = pane.until
+        pane.until = lambda done, within: seen.append(open(r).read()) or until(done, within)
+        at, want, got = rewritten(pane, top, ("src/b.py", 2, 4),
+                                  [("src/b.py", 2, 0, (2, 5)), ("src/r.rs", 0, 3, (0, 4))])
+        assert (at, want, got["places"], seen) == (
+            ("src/b.py", 2, 4), [("src/b.py", 2, 0, (2, 5)), ("src/r.rs", 1, 3, (1, 4))], [[r, 1, 3]],
+            ["\nfn r() {}\n"]), "d is pressed while the file it lands in has a line above its first, and only " \
+                                "that file's places move"
+        assert open(r).read() == "fn r() {}\n", "and is written back after"
+        assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == ("b.py", 1, 4), \
+            "the one place merl keeps"
+        firsts = [(("a.py", 4, 0), [("b.py", 0, 0)]), (("a.py", 5, 0), [("a.py", 0, 0)])]
+        own, other = (("a.py", 6, 0), [("a.py", 2, 4)]), (("a.py", 7, 0), [("b.py", 3, 0)])
+        assert editable(firsts + [own, other, (("a.py", 8, 0), [("/lib/c.pyi", 3, 0)])]) == ([own], [other]), \
+            "a place on a file's first line may be the file itself, which no line above moves; one outside is not ours"
+    with tempfile.TemporaryDirectory() as d:
+        main = os.path.join(os.path.realpath(d), "main")
+        git = ["git", "-c", "user.name=b", "-c", "user.email=b@b", "-c", "commit.gpgsign=false", "-C", main]
+        os.makedirs(main)
+        subprocess.run([*git, "init", "-q"], check=True)
+        with open(os.path.join(main, "a.py"), "w") as f:
+            f.write("x = 1\n")
+        subprocess.run([*git, "add", "a.py"], check=True)
+        subprocess.run([*git, "commit", "-q", "--no-verify", "-m", "a"], check=True)
+        for _ in range(2):
+            top = fresh_worktree(main)
+        assert top == main + "-worktree" and os.path.isfile(os.path.join(top, ".git")) and open(
+            os.path.join(top, "a.py")).read() == "x = 1\n", "a worktree of the project's head, made anew each run"
+    tree = subprocess.Popen(["sh", "-c", "sleep 30 & sh -c 'sleep 30; :' & wait"], stderr=subprocess.DEVNULL)
+    time.sleep(0.2)
+    assert kill_below(tree.pid) == 3 and tree.wait(5) == 0, \
+        "every process below merl is killed, a server's own children too, merl is not"
     row = {"file": "a.py", "line": 4, "col": 0, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
@@ -388,13 +456,17 @@ class Pane:
         subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", "kill-server"], capture_output=True)
 
 
+def ahead(top, cursor):
+    text = source_line(os.path.join(top, cursor[0]), cursor[1])
+    before = None if text is None else text.encode()[:cursor[2]].decode(errors="ignore")
+    return before if before is not None and placeable(before) and plain(cursor[0]) else None
+
+
 def place(pane, top, cursor):
-    file, line, col = cursor
-    text = source_line(os.path.join(top, file), line)
-    before = None if text is None else text.encode()[:col].decode(errors="ignore")
-    if before is None or not placeable(before) or not plain(file):
+    file, line, _ = cursor
+    before = ahead(top, cursor)
+    if before is None:
         return OUT_OF_REACH
-    want = (file, line + 1, shown(before) + 1, "")
     pane.keys("o")
     pane.type(file)
     seen = []
@@ -408,8 +480,14 @@ def place(pane, top, cursor):
         return "the picker did not show the file"
     if seen[-1].index(file):
         pane.keys("-N", str(seen[-1].index(file)), "Down")
-    pane.keys("Enter", ":")
-    pane.type(str(line + 1))
+    pane.keys("Enter")
+    return goto(pane, file, line + 1, before)
+
+
+def goto(pane, file, line, before):
+    want = (file, line, shown(before) + 1, "")
+    pane.keys(":")
+    pane.type(str(line))
     pane.keys("Enter")
     if before:
         pane.keys("-N", str(len(before)), "Right")
@@ -441,9 +519,9 @@ def press(pane, top):
     if what == "jump":
         full = path if os.path.isabs(path) else os.path.join(top, path)
         text = source_line(full, line - 1)
-        ahead = None if text is None else next(
+        column = None if text is None else next(
             (i for i in range(len(text) + 1) if shown(text[:i]) == col - 1 and placeable(text[:i])), None)
-        places = [[full, line - 1, ahead]]
+        places = [[full, line - 1, column]]
     elif what == "list":
         rows = int(LISTED.search(said).group(1))
         places = [[f if os.path.isabs(f) else os.path.join(top, f), l, None] for f, l in listed(screen)]
@@ -494,6 +572,7 @@ def outlived(below):
 
 
 def config(job, lang, home):
+    shutil.rmtree(home, ignore_errors=True)
     os.makedirs(os.path.join(home, ".config", "merl"))
     os.makedirs(os.path.join(home, "bin"))
     with open(os.path.join(home, ".config", "merl", "config.toml"), "w") as f:
@@ -515,22 +594,21 @@ def serves(merl, env, job):
     return job["cmd"][0] in done.stdout.split()
 
 
-def play(job, lang, merl, home, meter, minutes):
+@contextlib.contextmanager
+def session(job, lang, merl, home, meter, *args):
     env = config(job, lang, home)
-    if not serves(merl, env, job):
-        return None
     pane = Pane(f"lspbench{os.getpid()}")
     command = "exec env -i %s %s 2>>%s" % (" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()),
-                                           shlex.quote(merl), shlex.quote(job["log"]))
+                                           shlex.join([merl, *args]), shlex.quote(job["log"]))
     begun = time.monotonic()
-    meters, rows, presses = None, [], []
+    meters, left = None, []
     try:
         pane.tmux("start-server", ";", "set", "-g", "remain-on-exit", "on", ";", "set", "-g", "status", "off", ";",
                   "set", "-g", "default-shell", "/bin/sh", ";", "new-session", "-d", "-x", str(SIZE[0]), "-y",
                   str(SIZE[1]), "-c", job["top"], command)
         meters = meter(int(pane.tmux("display", "-p", "-t", "0", "#{pane_pid}")))
         pane.until(lambda _, screen: "┌" in screen, 30)
-        rows, presses = pressing(pane, job["top"], job["cursors"], begun, begun + minutes * 60)
+        yield pane, begun, meters, left
         for _ in range(3):
             pane.keys("Escape")
             pane.keys("q")
@@ -540,11 +618,160 @@ def play(job, lang, merl, home, meter, minutes):
         if meters:
             meters.stop()
         pane.close()
-    time.sleep(1)
-    left = outlived(meters.below)
+        time.sleep(1)
+        left += outlived(meters.below if meters else {})
+
+
+def play(job, lang, merl, home, meter, minutes):
+    if not serves(merl, config(job, lang, home), job):
+        return None
+    with session(job, lang, merl, home, meter) as (pane, begun, meters, left):
+        rows, presses = pressing(pane, job["top"], job["cursors"], begun, begun + minutes * 60)
     witness = witnessed(presses, counted(os.path.join(home, ".local", "state", "merl", "d.tsv")))
     with open(job["out"], "w") as out:
         for row in rows:
             out.write(json.dumps(timed(row)) + "\n")
     return {"servers_kb": meters.servers, "client_kb": meters.client, "servers": meters.most_servers,
             "witness": witness, "left": len(left)}
+
+
+def pressed_after(pane, top, at, begun, delay):
+    if not pane.until(lambda s, _: s == at, 10):
+        return {"said": "the status line showed " + misplaced(status(pane.screen()), at)}
+    time.sleep(max(0.0, begun + delay - time.monotonic()))
+    pressed_s = time.monotonic() - begun
+    return {**press(pane, top), "placed": True, "pressed_s": pressed_s}
+
+
+def early(job, lang, merl, home, meter, agreed):
+    rows, left = [], []
+    for delay in DELAYS:
+        for (file, line, col), want in agreed[:2]:
+            at = (file, line + 1, shown(ahead(job["top"], (file, line, col))) + 1, "")
+            with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{at[2]}") as (pane, begun, _, gone):
+                got = pressed_after(pane, job["top"], at, begun, delay)
+            rows.append({"play": f"d {delay} s after start", "file": file, "line": line, "col": col, "want": want,
+                         **got})
+            left += gone
+    return rows, job["top"], left
+
+
+def moved(places, file):
+    return [(f, l + 1, c, *[(e[0] + 1, e[1]) for e in end]) if f == file else (f, l, c, *end)
+            for f, l, c, *end in places]
+
+
+def target(cursor, want):
+    return by_merl_s_rule(want, cursor)[0][0]
+
+
+def reload(pane):
+    pane.keys("Escape", "C-r")
+    pane.until(lambda s, _: s and "reloaded" in s[3], 5)
+
+
+def inserted(pane, top, cursor, want):
+    file, line, _ = cursor
+    path = os.path.join(top, file)
+    mode, text = os.stat(path).st_mode, open(path, "rb").read()
+    os.chmod(path, 0o444)
+    pane.keys(":")
+    pane.type("1")
+    pane.keys("Enter", "Enter", "Enter", "Escape")
+    why = goto(pane, file, line + 2, ahead(top, cursor))
+    got = {"said": why} if why else {**press(pane, top), "placed": True}
+    reload(pane)
+    os.chmod(path, mode)
+    reload(pane)
+    if open(path, "rb").read() != text:
+        got = {"said": "merl saved the line, unsaved no more"}
+        with open(path, "wb") as f:
+            f.write(text)
+    return (file, line + 1, cursor[2]), moved(want, file), got
+
+
+def rewritten(pane, top, cursor, want):
+    there = target(cursor, want)[0]
+    path = os.path.join(top, there)
+    text = open(path, "rb").read()
+    with open(path, "wb") as f:
+        f.write(b"\n" + text)
+    time.sleep(1)
+    got = {**press(pane, top), "placed": True}
+    with open(path, "wb") as f:
+        f.write(text)
+    time.sleep(1)
+    return cursor, moved(want, there), got
+
+
+def editable(agreed):
+    movable = [(a, target(*a)) for a in agreed if target(*a)[1]]
+    own = [a for a, (file, _, _) in movable if file == a[0][0]][:3]
+    return own, [a for a, (file, _, _) in movable if file != a[0][0] and not os.path.isabs(file)][:3]
+
+
+def edited(job, lang, merl, home, meter, agreed):
+    top, rows = job["top"], []
+    own, other = editable(agreed)
+    edits = [("a line inserted unsaved", inserted, a) for a in own] + [
+        ("a file rewritten on disk", rewritten, a) for a in other]
+    with session(job, lang, merl, home, meter) as (pane, _, _, left):
+        for label, edit, (cursor, want) in edits:
+            why = place(pane, top, cursor)
+            if not why:
+                press(pane, top)
+                why = place(pane, top, cursor)
+            at, want, got = (cursor, want, {"said": why}) if why else edit(pane, top, cursor, want)
+            rows.append({"play": label, "file": at[0], "line": at[1], "col": at[2], "want": want, **got})
+    return rows, top, left
+
+
+def kill_below(pid):
+    kids = {}
+    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True,
+                              text=True).stdout.strip().split("\n"):
+        p, parent, command = row.split(None, 2)
+        kids.setdefault(int(parent), []).append((int(p), os.path.basename(command)))
+    todo, killed = [pid], []
+    while todo:
+        for p, command in kids.get(todo.pop(), []):
+            todo.append(p)
+            if command != "git":
+                killed.append(p)
+    for p in killed:
+        with contextlib.suppress(OSError):
+            os.kill(p, 9)
+    return len(killed)
+
+
+def killed(job, lang, merl, home, meter, agreed):
+    (cursor, want), top, rows = agreed[0], job["top"], []
+    with session(job, lang, merl, home, meter) as (pane, _, meters, left):
+        for turn in KILL_TURNS:
+            row = {"play": f"server killed: {turn}", "turn": turn, "file": cursor[0], "line": cursor[1],
+                   "col": cursor[2], "want": want}
+            if turn == KILL_TURNS[1]:
+                row["killed"] = kill_below(meters.pid)
+                time.sleep(1)
+                row["alive"] = not pane.dead()
+            why = place(pane, top, cursor)
+            rows.append({**row, **({"said": why} if why else {**press(pane, top), "placed": True})})
+    return rows, top, left
+
+
+def fresh_worktree(main):
+    top = main + "-worktree"
+    shutil.rmtree(top, ignore_errors=True)
+    subprocess.run(["git", "-C", main, "worktree", "prune"], check=True)
+    subprocess.run(["git", "-C", main, "worktree", "add", "-q", "--detach", top], check=True, capture_output=True)
+    return os.path.realpath(top)
+
+
+def worktree(job, lang, merl, home, meter, agreed):
+    top = fresh_worktree(job["top"])
+    with session({**job, "top": top}, lang, merl, home, meter) as (pane, begun, _, left):
+        rows, _ = pressing(pane, top, [c for c, _ in agreed[:IN_WORKTREE]], begun, begun + 600)
+    return [{**r, "play": "a fresh git worktree", "want": want} for r, (_, want) in zip(rows, agreed)], top, left
+
+
+PLAYS = {"early": early, "edited": edited, "killed": killed, "worktree": worktree}

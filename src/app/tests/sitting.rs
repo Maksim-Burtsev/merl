@@ -291,7 +291,9 @@ fn a_close_that_cannot_save_is_refused_and_only_the_quit_drops_the_edit() {
     let file = a.app.root.join("a.py");
     press(&mut a.app, KeyCode::Enter, NONE);
     typed(&mut a.app, "z");
-    std::fs::write(&file, "written by somebody else\n").unwrap();
+    let theirs = xs.dir.join("theirs.py");
+    std::fs::write(&theirs, "written by somebody else\n").unwrap();
+    std::fs::rename(&theirs, &file).unwrap();
     let Err(mut a) = sitting.close(a, &mut Vec::new()) else {
         panic!("a close that cannot save went through");
     };
