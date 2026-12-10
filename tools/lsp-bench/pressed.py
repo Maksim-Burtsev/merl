@@ -273,6 +273,9 @@ def selftest():
             "merl draws a tab four wide: the status line counts it so, the cursor moves over it once"
         got = press(Scripted("x\nsrc/t.go  1:10  [code]  Tab  r: via gopls\n"), top)
         assert got["places"] == [[os.path.join(top, "src/t.go"), 0, 6]], "and a jump's column is read back so"
+        got = press(Scripted("x\nsrc/t.go  2:10  [code]  Tab  r: via gopls\n"), top, inserted="src/t.go")
+        assert got["places"] == [[os.path.join(top, "src/t.go"), 1, 6]], \
+            "from the line on disk, one up in a file with a line inserted unsaved at its top"
         got = press(Scripted("x\nnowhere/gone.go  3:5  [code]  r: via gopls\n"), top)
         assert got["places"] == [[os.path.join(top, "nowhere/gone.go"), 2, None]], \
             "a jump to a file the bench cannot read keeps its line and no column"
@@ -505,7 +508,7 @@ def misplaced(seen, want):
                  if seen[i] != want[i]), "the cursor too late")
 
 
-def press(pane, top):
+def press(pane, top, inserted=None):
     begun = time.monotonic()
     pane.keys("d")
     answered = lambda s, screen: s and s[3] and not s[3].startswith(SEARCHING) and (
@@ -518,7 +521,8 @@ def press(pane, top):
     what, places, rows = outcome(said), [], None
     if what == "jump":
         full = path if os.path.isabs(path) else os.path.join(top, path)
-        text = source_line(full, line - 1)
+        shift = int(inserted is not None and full == os.path.join(top, inserted))
+        text = "" if line - 1 < shift else source_line(full, line - 1 - shift)
         column = None if text is None else next(
             (i for i in range(len(text) + 1) if shown(text[:i]) == col - 1 and placeable(text[:i])), None)
         places = [[full, line - 1, column]]
@@ -647,8 +651,9 @@ def early(job, lang, merl, home, meter, agreed):
     rows, left = [], []
     for delay in DELAYS:
         for (file, line, col), want in agreed[:2]:
-            at = (file, line + 1, shown(ahead(job["top"], (file, line, col))) + 1, "")
-            with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{at[2]}") as (pane, begun, _, gone):
+            before = ahead(job["top"], (file, line, col))
+            at = (file, line + 1, shown(before) + 1, "")
+            with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{len(before) + 1}") as (pane, begun, _, gone):
                 got = pressed_after(pane, job["top"], at, begun, delay)
             rows.append({"play": f"d {delay} s after start", "file": file, "line": line, "col": col, "want": want,
                          **got})
@@ -679,7 +684,7 @@ def inserted(pane, top, cursor, want):
     pane.type("1")
     pane.keys("Enter", "Enter", "Enter", "Escape")
     why = goto(pane, file, line + 2, ahead(top, cursor))
-    got = {"said": why} if why else {**press(pane, top), "placed": True}
+    got = {"said": why} if why else {**press(pane, top, inserted=file), "placed": True}
     reload(pane)
     os.chmod(path, mode)
     reload(pane)
