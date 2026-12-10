@@ -268,6 +268,9 @@ def selftest():
             "merl draws a tab four wide: the status line counts it so, the cursor moves over it once"
         got = press(Scripted("x\nsrc/t.go  1:10  [code]  Tab  r: via gopls\n"), top)
         assert got["places"] == [[os.path.join(top, "src/t.go"), 0, 6]], "and a jump's column is read back so"
+        got = press(Scripted("x\nnowhere/gone.go  3:5  [code]  r: via gopls\n"), top)
+        assert got["places"] == [[os.path.join(top, "nowhere/gone.go"), 2, None]], \
+            "a jump to a file the bench cannot read keeps its line and no column"
         got = press(Scripted("x\nsrc/b.py  3:5  [code]  get: via pyright\n"), top)
         assert {k: got[k] for k in ("outcome", "said", "places", "listed")} == {"outcome": "jump", "said": (
             "get: via pyright"), "places": [[os.path.join(top, "src/b.py"), 2, 4]], "listed": None}, \
@@ -438,8 +441,8 @@ def press(pane, top):
     if what == "jump":
         full = path if os.path.isabs(path) else os.path.join(top, path)
         text = source_line(full, line - 1)
-        ahead = next((i for i in range(len(text or "") + 1)
-                      if shown(text[:i]) == col - 1 and placeable(text[:i])), None)
+        ahead = None if text is None else next(
+            (i for i in range(len(text) + 1) if shown(text[:i]) == col - 1 and placeable(text[:i])), None)
         places = [[full, line - 1, ahead]]
     elif what == "list":
         rows = int(LISTED.search(said).group(1))
