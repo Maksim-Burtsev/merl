@@ -430,6 +430,10 @@ def selftest():
     assert printed.getvalue() == ("  play d 0.2 s after start: same 1, both answer, elsewhere 1, only the referee "
                                   "answers 1; pressed 0.25-0.25 s after start\n"), \
         "a wrong jump fails a play, waiting does not"
+    with redirect_stdout(StringIO()) as printed:
+        judged_plays("click", rows[1:2], "/p", [], True)
+    assert "b.py:1:1 both answer, elsewhere: another line of the file; merl said -; merl a.py:3:5; bare a.py:2:5" \
+           in printed.getvalue(), "the pinned set prints where merl and bare land on a differing row"
     with tempfile.TemporaryDirectory() as d:
         env = server_env(d)
         with redirect_stdout(StringIO()) as printed:
@@ -697,9 +701,9 @@ def judged_plays(name, rows, top, left, rows_shown):
     for label in dict.fromkeys(r["play"] for r in rows):
         mine = [v for v in verdicts if v[0]["play"] == label]
         kinds = {k: sum(1 for v in mine if v[1] == k) for k in dict.fromkeys(v[1] for v in mine)}
-        at = sorted(v[0]["pressed_s"] for v in mine if "pressed_s" in v[0])
+        times = sorted(v[0]["pressed_s"] for v in mine if "pressed_s" in v[0])
         print(f"  play {label}: " + ", ".join(f"{k} {n}" for k, n in kinds.items())
-              + (f"; pressed {at[0]:.2f}-{at[-1]:.2f} s after start" if at else ""))
+              + (f"; pressed {times[0]:.2f}-{times[-1]:.2f} s after start" if times else ""))
         for row, kind, cause in mine:
             if kind != "same" and rows_shown:
                 print(f"      {row['file']}:{row['line'] + 1}:{row['col'] + 1} {kind}: {cause}; merl said "
