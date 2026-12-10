@@ -1234,3 +1234,44 @@ fn python_s_server_is_told_the_project_s_interpreter() {
     let python = dir.join(".venv/bin/python");
     assert_eq!(reply["result"], json!([{ "pythonPath": python }]));
 }
+
+#[test]
+fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-go",
+        &[
+            ("go.mod", "module example.com/app\n"),
+            ("tools/go.mod", "module example.com/tools\n"),
+            (
+                "tools/gen/main.go",
+                "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(1)\n}\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let goroot = external_root(
+        "served-go",
+        &[(
+            "src/fmt/print.go",
+            "package fmt\n\nfunc Println(a ...any) {}\n",
+        )],
+    );
+    let print = goroot.join("src/fmt/print.go");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&print), 2, 5)),
+        ("go", "gopls"),
+    );
+    d_on(&mut a, "tools/gen/main.go", "fmt.Println");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((print.canonicalize().unwrap(), 2), "Println: via gopls")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir.join("tools")));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "go");
+    assert_eq!(counted(&mut a), ["jump/Go/gopls/waited"]);
+}

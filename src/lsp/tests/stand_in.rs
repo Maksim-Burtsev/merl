@@ -74,6 +74,7 @@ pub fn as_server(bin: &Path, on: &Value, (key, program): (&str, &str)) -> (Machi
     let machine = Machine {
         home: None,
         env: std::env::vars_os()
+            .filter(|(k, _)| k != "PATH")
             .chain([(TABLE.into(), table.to_string().into())])
             .collect(),
         toolchains: Vec::new(),

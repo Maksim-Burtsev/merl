@@ -3,5 +3,6 @@
   "rust": { "cmd": ["rust-analyzer"], "quiescent": true, "options": {}, "ext": [".rs"] },
   "typescript": { "cmd": ["typescript-language-server", "--stdio"], "quiescent": false,
                   "options": { "tsserver": { "useSyntaxServer": "never" }, "disableAutomaticTypingAcquisition": true },
-                  "ext": [".ts", ".tsx"] }
+                  "ext": [".ts", ".tsx"] },
+  "go": { "cmd": ["gopls"], "quiescent": false, "options": {}, "ext": [".go"] }
 }

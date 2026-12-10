@@ -22,7 +22,7 @@ ROW = re.compile(r"^ +(\d+)  ")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
         (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
-OUT_OF_REACH = "the bench places a cursor only after printable ASCII"
+OUT_OF_REACH = "the bench places a cursor only after printable ASCII and tabs"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
 
 
@@ -59,13 +59,16 @@ def at_column(line, column):
 
 def cells(screen, title):
     lines = screen.split("\n")
-    at = next(((i, width(l[:m.start()])) for i, l in enumerate(lines) if (m := title.search(l))), None)
+    at = next(((i, width(l[:m.start()]), width(l[:l.find("\u2510", m.start())]))
+               for i, l in enumerate(lines) if (m := title.search(l))), None)
     out = []
     for l in lines[at[0] + 1:] if at else []:
         x = at_column(l, at[1])
         if l[x:x + 1] != "\u2502":
             break
-        out.append(l[x + 1:].rstrip().removesuffix("\u2502").rstrip())
+        end = at_column(l, at[2])
+        row = l[x + 1:end] if l[end:end + 1] == "│" else l[x + 1:].rstrip().removesuffix("│")
+        out.append(row.rstrip())
     return out
 
 
@@ -87,6 +90,14 @@ def offered(screen, query):
 
 def plain(text):
     return all(" " <= c <= "~" for c in text)
+
+
+def placeable(text):
+    return plain(text.replace("\t", " "))
+
+
+def shown(text):
+    return len(text) + 3 * text.count("\t")
 
 
 def source_line(path, line):
@@ -234,9 +245,11 @@ def selftest():
              "│ tree │  └────────────────────────────────┘\n")
     assert offered(files, "src/r.rs") == ["src/rust.rs", "src/r.rs", "src/razor.rs"], "the rows of the files picker"
     assert offered(files, "src/r.r") == [], "rows drawn before the whole path is typed are not read"
+    assert offered(files.replace("file results │\n", "file results │Class) int,\n"), "src/r.rs") == offered(
+        files, "src/r.rs"), "a long line of code drawn right of the box is not part of its row"
     with tempfile.TemporaryDirectory() as top:
         os.makedirs(os.path.join(top, "src"))
-        for name, text in (("r.rs", "fn r() {}\n"), ("b.py", "x\n\ny = get(1)\n")):
+        for name, text in (("r.rs", "fn r() {}\n"), ("b.py", "x\n\ny = get(1)\n"), ("t.go", "\tx := r()\n")):
             with open(os.path.join(top, "src", name), "w") as f:
                 f.write(text)
         at = "fn r() {}\nsrc/r.rs  1:4  [code]\n"
@@ -250,6 +263,11 @@ def selftest():
             "the rows are read once three polls agree"
         pane = Scripted(files.replace("src/r.rs           file", "src/rr.rs          file"))
         assert place(pane, top, ("src/r.rs", 0, 3)) == "the picker did not show the file"
+        pane = Scripted(files.replace("src/r.rs", "src/t.go"), "\tx := r()\nsrc/t.go  1:10  [code]  Tab\n")
+        assert place(pane, top, ("src/t.go", 0, 6)) == "" and pane.sent[-1] == ("-N", "6", "Right"), \
+            "merl draws a tab four wide: the status line counts it so, the cursor moves over it once"
+        got = press(Scripted("x\nsrc/t.go  1:10  [code]  Tab  r: via gopls\n"), top)
+        assert got["places"] == [[os.path.join(top, "src/t.go"), 0, 6]], "and a jump's column is read back so"
         got = press(Scripted("x\nsrc/b.py  3:5  [code]  get: via pyright\n"), top)
         assert {k: got[k] for k in ("outcome", "said", "places", "listed")} == {"outcome": "jump", "said": (
             "get: via pyright"), "places": [[os.path.join(top, "src/b.py"), 2, 4]], "listed": None}, \
@@ -371,9 +389,9 @@ def place(pane, top, cursor):
     file, line, col = cursor
     text = source_line(os.path.join(top, file), line)
     before = None if text is None else text.encode()[:col].decode(errors="ignore")
-    if before is None or not plain(before) or not plain(file):
+    if before is None or not placeable(before) or not plain(file):
         return OUT_OF_REACH
-    want = (file, line + 1, len(before) + 1, "")
+    want = (file, line + 1, shown(before) + 1, "")
     pane.keys("o")
     pane.type(file)
     seen = []
@@ -420,8 +438,9 @@ def press(pane, top):
     if what == "jump":
         full = path if os.path.isabs(path) else os.path.join(top, path)
         text = source_line(full, line - 1)
-        ahead = None if text is None else text[:col - 1]
-        places = [[full, line - 1, col - 1 if ahead is not None and plain(ahead) else None]]
+        ahead = next((i for i in range(len(text or "") + 1)
+                      if shown(text[:i]) == col - 1 and placeable(text[:i])), None)
+        places = [[full, line - 1, ahead]]
     elif what == "list":
         rows = int(LISTED.search(said).group(1))
         places = [[f if os.path.isabs(f) else os.path.join(top, f), l, None] for f, l in listed(screen)]

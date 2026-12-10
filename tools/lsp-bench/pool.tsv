@@ -28,3 +28,13 @@ typescript	https://github.com/pmndrs/valtio.git
 typescript	https://github.com/colinhacks/zod.git
 typescript	https://github.com/honojs/hono.git
 typescript	https://github.com/reduxjs/reselect.git
+go	https://github.com/spf13/cobra.git
+go	https://github.com/go-chi/chi.git
+go	https://github.com/gorilla/mux.git
+go	https://github.com/urfave/cli.git
+go	https://github.com/sirupsen/logrus.git
+go	https://github.com/stretchr/testify.git
+go	https://github.com/charmbracelet/bubbletea.git
+go	https://github.com/BurntSushi/toml.git
+go	https://github.com/fatih/color.git
+go	https://github.com/gin-gonic/gin.git
