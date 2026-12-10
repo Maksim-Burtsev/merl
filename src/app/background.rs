@@ -367,8 +367,8 @@ impl App {
 
     fn served_item(&self, p: &crate::lsp::Place) -> PickItem {
         let shown = p.path.strip_prefix(&self.root).unwrap_or(&p.path);
-        let text = (self.file_text(shown)).and_then(|t| t.lines().nth(p.line).map(str::to_owned));
-        item_at(shown, p.line + 1, p.col, &text.unwrap_or_default())
+        let text = self.file_line(shown, p.line).unwrap_or_default();
+        item_at(shown, p.line + 1, p.col, &text)
     }
 
     fn searching_says(&mut self) -> String {

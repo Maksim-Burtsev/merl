@@ -92,7 +92,10 @@ impl App {
 
     fn reads(&self, path: &str, line: usize) -> Option<String> {
         let n = line.checked_sub(1)?;
-        let text = self.file_text(Path::new(path))?;
+        if path == self.rel_path() {
+            return self.buf.lines.get(n).cloned();
+        }
+        let text = std::fs::read_to_string(self.root.join(path)).ok()?;
         text.lines().nth(n).map(str::to_owned)
     }
 }
