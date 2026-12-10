@@ -16,16 +16,18 @@ pub enum Outcome {
     NoAnswer,
     Failed,
     NoServer,
+    Deleted,
     Dropped,
     Died,
 }
 
-const OUTCOMES: [Outcome; 7] = [
+const OUTCOMES: [Outcome; 8] = [
     Outcome::Jump,
     Outcome::List,
     Outcome::NoAnswer,
     Outcome::Failed,
     Outcome::NoServer,
+    Outcome::Deleted,
     Outcome::Dropped,
     Outcome::Died,
 ];
@@ -38,6 +40,7 @@ impl Outcome {
             Self::NoAnswer => "no answer",
             Self::Failed => "failed",
             Self::NoServer => "no server",
+            Self::Deleted => "deleted",
             Self::Dropped => "dropped",
             Self::Died => "died",
         }
@@ -199,18 +202,20 @@ mod tests {
                  2026-12-07\tdropped\tPython\tpyright\t9000\tmain\n\
                  2026-12-07\tdied\tPython\tpyright\t7000\tmain\n\
                  2026-12-07\tno server\tGo\t-\t-\tmain\n\
+                 2026-12-07\tdeleted\tPython\t-\t-\tmain\n\
                  2026-12-07\tgone\tGo\t-\t-\tmain\n\
                  not a row\n";
         assert_eq!(
             summary(&text),
-            "\nd under language_servers: 16 presses\n\
-             \x20 jump          10   62%\n\
-             \x20 list           1    6%\n\
-             \x20 no answer      1    6%\n\
-             \x20 failed         1    6%\n\
-             \x20 no server      1    6%\n\
-             \x20 dropped        1    6%\n\
-             \x20 died           1    6%\n\
+            "\nd under language_servers: 17 presses\n\
+             \x20 jump          10   58%\n\
+             \x20 list           1    5%\n\
+             \x20 no answer      1    5%\n\
+             \x20 failed         1    5%\n\
+             \x20 no server      1    5%\n\
+             \x20 deleted        1    5%\n\
+             \x20 dropped        1    5%\n\
+             \x20 died           1    5%\n\
              \x20 Python: wait median 100 ms, p90 300 ms over 2 answers\n\
              \x20 Rust: wait median 500 ms, p90 900 ms over 10 answers\n"
         );

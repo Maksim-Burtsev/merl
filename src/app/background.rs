@@ -266,7 +266,7 @@ impl App {
 
     fn ask_server(&mut self) -> Result<Asking, Box<Told>> {
         if let Some(said) = self.said_on_a_deleted_line() {
-            return Err(Box::new(Told::served(Outcome::NoAnswer, "", said)));
+            return Err(Box::new(Told::served(Outcome::Deleted, "", said)));
         }
         let language = self.served_language().unwrap_or("this file").to_owned();
         let no_server = || {
