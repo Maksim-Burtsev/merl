@@ -61,3 +61,17 @@ key Escape o
 type models
 key S-Left S-Left S-Left
 wait > models
+# A list's selected row draws its line number and the class at its end in the theme's own
+# selected-text colour where the theme gives one, as it draws the row's code: miasma's dark text
+# on its selection, where they used to vanish. The Files picker's tags on its selected row too
+# (#1618).
+key Escape
+merl --theme miasma app/api.py
+wait A refund.patch
+key t /
+type find_by
+key Enter d
+wait find_by_customer: by name, 3 declarations (3/3)
+key Escape o
+type models
+wait > models
