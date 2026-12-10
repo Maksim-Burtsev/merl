@@ -443,15 +443,34 @@ def selftest():
         assert no_venv("p", {"top": d, "env": env + [["VIRTUAL_ENV", "/v"]]}, "python") == [
             "p: the play with no venv has .venv, VIRTUAL_ENV"], "a project with a venv is no such play"
     jump, died = (("jump", [["/p/a.py", 1, 4]]), ("died", []))
-    kills = lambda *turns: [{"play": f"server killed: {t}", "turn": t, "file": "b.py", "line": 0, "col": 0,
-                             "placed": True, "outcome": o, "places": p, "want": [("a.py", 1, 4)], "killed": 2}
-                            for t, (o, p) in zip(pressed.KILL_TURNS, turns)]
-    with redirect_stdout(StringIO()):
+    kills = lambda *turns, **more: [
+        {"play": f"server killed: {t}", "turn": t, "file": "b.py", "line": 0, "col": 0, "placed": True, "outcome": o,
+         "places": p, "want": [("a.py", 1, 4)], "said": "secret: via pyright", "killed": 2, "alive": True, **more}
+        for t, (o, p) in zip(pressed.KILL_TURNS, turns)]
+    silent = ("no answer", [])
+    with redirect_stdout(StringIO()) as printed:
         assert [judged_plays("click", kills(*turns), "/p", [], False) for turns in (
-            (jump, died, jump), (jump, jump, jump), (jump, died, died), (jump, ("no answer", []), jump))] == [
+            (jump, died, jump), (jump, jump, jump), (jump, died, died), (jump, silent, jump), (jump, jump, died),
+            (died, jump, jump))] == [
             [], [], ["click: d did not recover after the server was killed"],
-            ["click: the first d after the server was killed: only the referee answers, merl said -"]], \
-            "after a kill merl may say its server exited once, never answer otherwise, and answers on the next d"
+            ["click: the first d after the server was killed: only the referee answers"],
+            ["click: d did not recover after the server was killed"],
+            ["click: d before the server was killed: only the referee answers"]], \
+            "merl answers before the kill, may say its server exited once after it, and answers on the d after"
+        assert [judged_plays("click", kills(jump, jump, jump, **more), "/p", [], False) for more in (
+            {"killed": 0}, {"alive": False})] == [["click: the play found no process of merl's server to kill"],
+                                                  ["click: merl did not outlive its server"]], \
+            "a kill that hit nothing, or took merl down, fails"
+    assert "secret" not in printed.getvalue(), "the fresh draw prints no word of a played cursor"
+    with redirect_stdout(StringIO()) as printed:
+        assert judged_plays("click", kills(jump, silent, jump), "/p", [], True)[0].endswith(
+            "merl said secret: via pyright"), "the pinned set names what merl said"
+    with redirect_stdout(StringIO()):
+        assert judged_plays("click", [{**rows[0], "placed": False, "said": "the status line showed another line"}],
+                            "/p", [], False) == ["click: d 0.2 s after start: merl was not pressed on 1 cursors"], \
+            "a play that pressed nothing fails"
+    assert agreed_jumps([(ref, "both answer, elsewhere", "", [("a.py", 2, 4)], one)]) == [], \
+        "a cursor merl got wrong in its own run is no play's"
     print("selftest ok")
 
 
@@ -680,7 +699,13 @@ def play_one(name, what, job, home, lang, agreed, a, rows_shown):
     if not agreed:
         print(f"  play {what}: not played, merl and bare agree on no jump")
         return []
-    rows, top, left = pressed.PLAYS[what](job, lang, os.path.abspath(a.merl), home, Meter, agreed)
+    try:
+        rows, top, left = pressed.PLAYS[what](job, lang, os.path.abspath(a.merl), home, Meter, agreed)
+    except Exception:
+        with open(os.path.join(os.path.dirname(job["log"]), f"{name}-{what}.traceback"), "w") as f:
+            traceback.print_exc(file=f)
+        print(f"  play {what}: broke; its traceback stays in the cache's out/")
+        return [f"{name}: play {what} broke"]
     return judged_plays(name, rows, top, left, rows_shown)
 
 
@@ -712,22 +737,30 @@ def judged_plays(name, rows, top, left, rows_shown):
         wrong = sum(1 for v in mine if v[1] in pressed.WRONG)
         if wrong:
             failed.append(f"{name}: {label}: {wrong} wrong jumps")
+        unpressed = sum(1 for v in mine if not v[0].get("placed"))
+        if unpressed:
+            failed.append(f"{name}: {label}: merl was not pressed on {unpressed} cursors")
     if left:
         failed.append(f"{name}: {len(left)} processes of merl's servers outlived a play, killed")
-    return failed + after_kill(name, verdicts)
+    return failed + after_kill(name, verdicts, rows_shown)
 
 
-def after_kill(name, verdicts):
-    by = {v[0]["turn"]: v for v in verdicts if "turn" in v[0]}
-    if not by:
+def after_kill(name, verdicts, rows_shown):
+    turns = {v[0]["turn"]: v[:2] for v in verdicts if "turn" in v[0]}
+    if not turns:
         return []
-    (row, kind, _), again = by[pressed.KILL_TURNS[1]], by[pressed.KILL_TURNS[2]][1]
-    print(f"  the server killed: {row.get('killed', 0)} processes; a second later the status line said "
-          f"{row.get('status') or 'nothing'}")
+    (_, before), (row, kind), (_, again) = (turns[t] for t in pressed.KILL_TURNS)
+    print(f"  the server killed: {row.get('killed', 0)} processes; merl "
+          f"{'kept running' if row.get('alive') else 'was gone'} a second later")
     failed = [] if row.get("killed") else [f"{name}: the play found no process of merl's server to kill"]
+    if not row.get("alive"):
+        failed.append(f"{name}: merl did not outlive its server")
+    if before != "same":
+        failed.append(f"{name}: d before the server was killed: {before}")
     if kind != "same" and row.get("outcome") != "died":
-        failed.append(f"{name}: the first d after the server was killed: {kind}, merl said {row.get('said') or '-'}")
-    if "same" not in (kind, again):
+        said = f", merl said {row.get('said') or '-'}" if rows_shown else ""
+        failed.append(f"{name}: the first d after the server was killed: {kind}{said}")
+    if again != "same":
         failed.append(f"{name}: d did not recover after the server was killed")
     return failed
 

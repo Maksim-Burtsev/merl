@@ -284,10 +284,30 @@ def selftest():
             [(":",), ("1",), ("Enter", "Enter", "Enter", "Escape"), (":",), ("4",)]), \
             "a line goes in above the file's first and d is pressed on the moved cursor, for the moved place"
         assert open(b).read() == "x\n\ny = get(1)\n" and os.access(b, os.W_OK), "the file is left as it was"
-        pane = Scripted("x\nsrc/r.rs  2:4  [code]  r: via rust-analyzer\n")
-        at, want, got = rewritten(pane, top, ("src/b.py", 2, 4), [("src/r.rs", 0, 3, (0, 4))])
-        assert (at, want, got["places"]) == (("src/b.py", 2, 4), [("src/r.rs", 1, 3, (1, 4))], [[r, 1, 3]]), \
-            "the file d lands in gets a line above its first before d, and the place moves with it"
+        pane = Scripted("x\nsrc/b.py ●  4:5  [code]\n", "x\nsrc/b.py ●  2:1  [code]  get: via pyright\n",
+                        "x\nsrc/b.py  2:1  [code]  reloaded\n", "x\nsrc/b.py  2:1  [code]  reloaded\n")
+        until, pressing_now = pane.until, iter([False, True, False, False])
+
+        def saving(done, within):
+            if next(pressing_now):
+                os.chmod(b, 0o644)
+                with open(b, "w") as f:
+                    f.write("\nx\n\ny = get(1)\n")
+            return until(done, within)
+
+        pane.until = saving
+        assert inserted(pane, top, ("src/b.py", 2, 4), [("src/b.py", 0, 0)])[2] == {
+            "said": "merl saved the line, unsaved no more"} and open(b).read() == "x\n\ny = get(1)\n", \
+            "a line merl saved after all is no unsaved line, and the file is written back"
+        seen, pane = [], Scripted("x\nsrc/r.rs  2:4  [code]  r: via rust-analyzer\n")
+        until = pane.until
+        pane.until = lambda done, within: seen.append(open(r).read()) or until(done, within)
+        at, want, got = rewritten(pane, top, ("src/b.py", 2, 4),
+                                  [("src/b.py", 2, 0, (2, 5)), ("src/r.rs", 0, 3, (0, 4))])
+        assert (at, want, got["places"], seen) == (
+            ("src/b.py", 2, 4), [("src/b.py", 2, 0, (2, 5)), ("src/r.rs", 1, 3, (1, 4))], [[r, 1, 3]],
+            ["\nfn r() {}\n"]), "d is pressed while the file it lands in has a line above its first, and only " \
+                                "that file's places move"
         assert open(r).read() == "fn r() {}\n", "and is written back after"
         assert target(("a.py", 4, 0), [("a.py", 4, 0, (4, 3)), ("b.py", 1, 4)]) == ("b.py", 1, 4), \
             "the one place merl keeps"
@@ -308,9 +328,10 @@ def selftest():
             top = fresh_worktree(main)
         assert top == main + "-worktree" and os.path.isfile(os.path.join(top, ".git")) and open(
             os.path.join(top, "a.py")).read() == "x = 1\n", "a worktree of the project's head, made anew each run"
-    tree = subprocess.Popen(["sh", "-c", "sleep 30 & sleep 30 & wait"], stderr=subprocess.DEVNULL)
+    tree = subprocess.Popen(["sh", "-c", "sleep 30 & sh -c 'sleep 30; :' & wait"], stderr=subprocess.DEVNULL)
     time.sleep(0.2)
-    assert kill_below(tree.pid) == 2 and tree.wait(5) == 0, "every process below merl is killed, merl is not"
+    assert kill_below(tree.pid) == 3 and tree.wait(5) == 0, \
+        "every process below merl is killed, a server's own children too, merl is not"
     row = {"file": "a.py", "line": 4, "col": 0, "placed": True, "outcome": "jump"}
     judge = lambda got, want, **more: compare({**row, **more}, got, want)
     assert judge([("b.py", 1, 4)], [("a.py", 4, 0), ("b.py", 1, 4), ("b.py", 1, 9)])[0] == "same", \
@@ -580,8 +601,8 @@ def session(job, lang, merl, home, meter, *args):
         if meters:
             meters.stop()
         pane.close()
-    time.sleep(1)
-    left += outlived(meters.below)
+        time.sleep(1)
+        left += outlived(meters.below if meters else {})
 
 
 def play(job, lang, merl, home, meter, minutes):
@@ -715,7 +736,7 @@ def killed(job, lang, merl, home, meter, agreed):
             if turn == KILL_TURNS[1]:
                 row["killed"] = kill_below(meters.pid)
                 time.sleep(1)
-                row["status"] = (status(pane.screen()) or ("", 0, 0, "no status line"))[3]
+                row["alive"] = not pane.dead()
             why = place(pane, top, cursor)
             rows.append({**row, **({"said": why} if why else {**press(pane, top), "placed": True})})
     return rows, top, left
