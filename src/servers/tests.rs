@@ -43,6 +43,7 @@ const RUST: &Language = &LANGUAGES[1];
 const JAVASCRIPT: &Language = &LANGUAGES[3];
 const GO: &Language = &LANGUAGES[4];
 const LUA: &Language = &LANGUAGES[5];
+const BASH: &Language = &LANGUAGES[6];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -303,6 +304,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "typescript-language-server",
         "gopls",
         "lua-language-server",
+        "bash-language-server",
     ] {
         program(&dir.join("bin").join(name));
     }
@@ -357,17 +359,25 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         ("lua-language-server", &[][..], Value::Null, Value::Null),
         "lua-language-server as it comes, with no workspace library: what was measured"
     );
+    let bash = server(find(BASH, &project, &m));
+    assert_eq!(
+        (bash.args, bash.options, bash.settings),
+        (vec![OsString::from("start")], Value::Null, Value::Null),
+        "bash-language-server as it comes, as the bench's referees start it"
+    );
     assert_eq!(
         (
             PYTHON.ready,
             RUST.ready,
             TYPESCRIPT.ready,
             GO.ready,
-            LUA.ready
+            LUA.ready,
+            BASH.ready
         ),
         (
             Ready::Initialized,
             Ready::Quiescent,
+            Ready::Initialized,
             Ready::Initialized,
             Ready::Initialized,
             Ready::Initialized
@@ -434,7 +444,7 @@ fn typescript_and_javascript_are_two_names_for_one_server() {
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, LUA] {
+    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH] {
         let spec = &bench[lang.key];
         let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
             .filter_map(Value::as_str)
@@ -657,7 +667,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, Go or Lua files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, Lua or Bash files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -756,6 +766,16 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
             dir.join("toolchain/gopls").display()
         ),
         "gopls where `go install` puts it, off PATH"
+    );
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(dir.join("scripts/install.sh"), "\n").unwrap();
+    program(&dir.join("bin/bash-language-server"));
+    assert_eq!(
+        listing(&dir.join("scripts"), false, &m),
+        format!(
+            "Bash       bash-language-server  {}\n",
+            dir.join("bin/bash-language-server").display()
+        )
     );
     std::fs::create_dir_all(dir.join("nvim/lua")).unwrap();
     std::fs::write(dir.join("nvim/lua/init.lua"), "\n").unwrap();
