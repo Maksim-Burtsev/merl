@@ -56,9 +56,9 @@ impl Watched {
     }
 
     pub fn heard(&mut self, paths: Vec<PathBuf>, appeared: bool, now: Instant) {
-        let in_git = |p: &Path| p.components().any(|c| c.as_os_str() == ".git");
+        let in_store = |p: &Path| (p.components()).any(|c| crate::tree::is_store(c.as_os_str()));
         for path in paths {
-            if !in_git(&path) && self.kinds(&path) != 0 {
+            if !in_store(&path) && self.kinds(&path) != 0 {
                 *self.changes.entry(path).or_default() |= appeared;
                 self.burst.touch(now);
             }
