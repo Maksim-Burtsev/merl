@@ -68,7 +68,7 @@ pub const LANGUAGES: &[Language] = &[
         ids: &["rust"],
         programs: &[("rust-analyzer", &[])],
         ready: Ready::Quiescent,
-        options: || Value::Null,
+        options: || json!({ "files": { "watcher": "server" } }),
         settings: |_| Value::Null,
     },
     TYPESCRIPT,

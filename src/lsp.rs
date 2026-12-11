@@ -1,5 +1,6 @@
 #[cfg(test)]
 pub mod tests;
+mod watched;
 mod wire;
 mod worker;
 
@@ -115,6 +116,10 @@ impl Server {
         if self.tell(Event::Close(path.to_path_buf())).is_err() {
             drop(self.parked.close(path));
         }
+    }
+
+    pub fn on_disk(&mut self, paths: &[PathBuf], appeared: bool) {
+        drop(self.tell(Event::OnDisk(paths.to_vec(), appeared)));
     }
 
     fn tell(&mut self, event: Event) -> Result<(), Event> {

@@ -1,3 +1,4 @@
+use super::watched::Watched;
 use super::wire::{self, Encoding};
 use super::{Failed, Launch, Place, Ready, State};
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ pub enum Event {
     Closed,
     Open(PathBuf, String),
     Close(PathBuf),
+    OnDisk(Vec<PathBuf>, bool),
     Ask(Ask),
     Cancel(u64),
     Stop(Instant),
@@ -171,6 +173,7 @@ pub struct Worker {
     stderr_done: Receiver<()>,
     state: Arc<Mutex<State>>,
     docs: Docs,
+    watched: Watched,
     encoding: Encoding,
     capabilities: Value,
     initialized: Option<Instant>,
@@ -243,6 +246,7 @@ pub fn spawn(
         stderr_done,
         state: Arc::clone(state),
         docs,
+        watched: Watched::new(&paths.real_root),
         encoding: Encoding::Utf16,
         capabilities: Value::Null,
         initialized: None,
@@ -339,7 +343,14 @@ impl Worker {
                         "implementation": { "linkSupport": true },
                     },
                     "window": { "workDoneProgress": true },
-                    "workspace": { "configuration": true, "workspaceFolders": true },
+                    "workspace": {
+                        "configuration": true,
+                        "workspaceFolders": true,
+                        "didChangeWatchedFiles": {
+                            "dynamicRegistration": true,
+                            "relativePatternSupport": true,
+                        },
+                    },
                     "experimental": { "serverStatusNotification": self.ready_when == Ready::Quiescent },
                 },
             },
@@ -348,13 +359,12 @@ impl Worker {
 
     fn run(mut self, inbox: &Receiver<Event>) -> Ended {
         loop {
-            let waits_for_word = self.silent_until().filter(|_| !self.waiting.is_empty());
-            let event = match self.stopping.or(waits_for_word) {
+            let event = match self.due() {
                 Some(by) => inbox.recv_timeout(by.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match event {
-                Err(RecvTimeoutError::Timeout) if self.stopping.is_none() => self.ask_again(),
+                Err(RecvTimeoutError::Timeout) if self.stopping.is_none() => self.on_due(),
                 Err(_) | Ok(Event::Closed) => break,
                 Ok(Event::Stop(by)) => {
                     if self.stopping.is_none() {
@@ -367,6 +377,9 @@ impl Worker {
                 Ok(Event::Message(m)) => self.message(&m),
                 Ok(Event::Open(path, text)) => self.open(path, text),
                 Ok(Event::Close(path)) => self.close(&path),
+                Ok(Event::OnDisk(paths, appeared)) => {
+                    self.watched.heard(paths, appeared, Instant::now());
+                }
                 Ok(Event::Ask(ask)) => self.ask(ask),
                 Ok(Event::Cancel(id)) => self.cancel(id),
             }
@@ -374,6 +387,21 @@ impl Worker {
             set(&self.state, self.showing());
         }
         self.end(inbox)
+    }
+
+    fn due(&self) -> Option<Instant> {
+        let waits_for_word = self.silent_until().filter(|_| !self.waiting.is_empty());
+        let timers = [waits_for_word, self.watched.due_at()];
+        self.stopping.or_else(|| timers.into_iter().flatten().min())
+    }
+
+    fn on_due(&mut self) {
+        if !self.reading() {
+            self.ask_again();
+        }
+        if let Some(changes) = self.watched.due(Instant::now()) {
+            self.notify("workspace/didChangeWatchedFiles", &changes);
+        }
     }
 
     fn end(mut self, inbox: &Receiver<Event>) -> Ended {
@@ -582,10 +610,15 @@ impl Worker {
                 let uri = wire::uri(&self.paths.real_root);
                 json!([{ "uri": uri, "name": "" }])
             }
-            "window/workDoneProgress/create"
-            | "client/registerCapability"
-            | "client/unregisterCapability"
-            | "window/showMessageRequest" => Value::Null,
+            "client/registerCapability" => {
+                self.watched.register(params);
+                Value::Null
+            }
+            "client/unregisterCapability" => {
+                self.watched.unregister(params);
+                Value::Null
+            }
+            "window/workDoneProgress/create" | "window/showMessageRequest" => Value::Null,
             _ => {
                 self.write(&json!({
                     "jsonrpc": "2.0",

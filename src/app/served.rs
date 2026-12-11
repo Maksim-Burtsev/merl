@@ -1,3 +1,5 @@
+use notify::EventKind;
+use notify::event::ModifyKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -69,6 +71,15 @@ impl Servers {
     pub fn close(&mut self, path: &Path) {
         for r in &mut self.running {
             r.server.close(path);
+        }
+    }
+
+    pub fn on_disk(&mut self, ev: &notify::Event) {
+        let Some(appeared) = appeared(ev.kind) else {
+            return;
+        };
+        for r in &mut self.running {
+            r.server.on_disk(&ev.paths, appeared);
         }
     }
 
@@ -208,6 +219,14 @@ impl Asking {
         (self.borrowed.as_ref())
             .and_then(|b| b.in_worktree(&path))
             .unwrap_or(path)
+    }
+}
+
+pub fn appeared(kind: EventKind) -> Option<bool> {
+    match kind {
+        EventKind::Access(_) => None,
+        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)) => Some(true),
+        _ => Some(false),
     }
 }
 
