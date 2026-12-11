@@ -46,6 +46,7 @@ const LUA: &Language = &LANGUAGES[5];
 const BASH: &Language = &LANGUAGES[6];
 const SWIFT: &Language = &LANGUAGES[7];
 const PHP: &Language = &LANGUAGES[8];
+const JAVA: &Language = &LANGUAGES[9];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -309,6 +310,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "bash-language-server",
         "sourcekit-lsp",
         "intelephense",
+        "jdtls",
     ] {
         program(&dir.join("bin").join(name));
     }
@@ -345,6 +347,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         (GO, "gopls"),
         (LUA, "lua-language-server"),
         (SWIFT, "sourcekit-lsp"),
+        (JAVA, "jdtls"),
     ] {
         let s = server(find(lang, &project, &m));
         assert_eq!(
@@ -366,8 +369,9 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "intelephense as it comes, with no licence key and no storage path: what was measured"
     );
     assert_eq!(
-        [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP].map(|l| l.ready == Ready::Quiescent),
-        [false, true, false, false, false, false, false, false],
+        [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP, JAVA]
+            .map(|l| l.ready == Ready::Quiescent),
+        [false, true, false, false, false, false, false, false, false],
         "rust-analyzer alone is asked once quiescent, the others once initialized"
     );
     let not_utf8: &OsStr =
@@ -431,7 +435,7 @@ fn typescript_and_javascript_are_two_names_for_one_server() {
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP] {
+    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP, JAVA] {
         let spec = &bench[lang.key];
         let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
             .filter_map(Value::as_str)
@@ -654,7 +658,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift or PHP files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP or Java files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -792,6 +796,13 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
             "PHP        intelephense  {}\n",
             dir.join("bin/intelephense").display()
         )
+    );
+    std::fs::create_dir_all(dir.join("app/src/main/java")).unwrap();
+    std::fs::write(dir.join("app/src/main/java/App.java"), "class App {}\n").unwrap();
+    program(&dir.join("bin/jdtls"));
+    assert_eq!(
+        listing(&dir.join("app"), false, &m),
+        format!("Java       jdtls  {}\n", dir.join("bin/jdtls").display())
     );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),

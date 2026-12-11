@@ -49,9 +49,14 @@ KEYWORDS = {
                  "init inout internal is lazy let mutating nil nonmutating open operator override private "
                  "protocol public repeat rethrows return self Self some static struct subscript super switch "
                  "throw throws true try typealias var weak where while".split()),
+    "java": set("abstract assert boolean break byte case catch char class const continue default do double else "
+                "enum extends false final finally float for goto if implements import instanceof int interface "
+                "long native new null package private protected public record return short static strictfp super "
+                "switch synchronized this throw throws transient true try var void volatile while yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
-               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php"}
+               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
+               ".java": "java"}
 COMMENT = {"python": "#", "lua": "--"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 

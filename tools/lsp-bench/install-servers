@@ -6,15 +6,22 @@ B=$D/lsp-bench
 RUST_ANALYZER=2026-11-30
 GOPLS=v0.24.0
 LUA_LS=3.19.2
+# jdtls 1.64 needs a Java 25 runtime (its launcher still checks for 21 only).
+JDTLS=1.64.0 JDTLS_BUILD=202612071418 JDTLS_SUM=3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd
+JDK=25.0.5.1_2
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a
-    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f ;;
+    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f
+    jdk=aarch64_mac jdksum=248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b jdkhome=Contents/Home ;;
   Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41
-    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc ;;
+    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc
+    jdk=x64_mac jdksum=b4b96fb7b9babd1b4faab1238e1835d0d7dd77b0690d220643c749a9ac00db36 jdkhome=Contents/Home ;;
   Linux-x86_64) target=x86_64-unknown-linux-gnu sum=15adb90cfe2abc96b96806de31f644e3230cc47e632c3da9af1912d0f53f1ba7
-    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947 ;;
+    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947
+    jdk=x64_linux jdksum=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0 jdkhome=. ;;
   Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7
-    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2 ;;
+    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2
+    jdk=aarch64_linux jdksum=c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984 jdkhome=. ;;
   *) echo "install-servers: no rust-analyzer is pinned for $(uname -sm)" >&2; exit 1 ;;
 esac
 mkdir -p "$B" "$D/path"
@@ -33,11 +40,29 @@ curl -fsSL "https://github.com/LuaLS/lua-language-server/releases/download/$LUA_
 echo "$luasum  $B/lua-language-server.tar.gz" | shasum -a 256 -c -
 mkdir -p "$B/lua-language-server"
 tar -xzf "$B/lua-language-server.tar.gz" -C "$B/lua-language-server"
+curl -fsSL "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${JDK/_/%2B}/OpenJDK25U-jdk_${jdk}_hotspot_$JDK.tar.gz" \
+  -o "$B/jdk.tar.gz"
+echo "$jdksum  $B/jdk.tar.gz" | shasum -a 256 -c -
+rm -rf "$B/jdk"
+mkdir -p "$B/jdk"
+tar -xzf "$B/jdk.tar.gz" -C "$B/jdk" --strip-components 1
+curl -fsSL "https://download.eclipse.org/jdtls/milestones/$JDTLS/jdt-language-server-$JDTLS-$JDTLS_BUILD.tar.gz" \
+  -o "$B/jdtls.tar.gz"
+echo "$JDTLS_SUM  $B/jdtls.tar.gz" | shasum -a 256 -c -
+rm -rf "$B/jdtls"
+mkdir -p "$B/jdtls"
+tar -xzf "$B/jdtls.tar.gz" -C "$B/jdtls"
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
 ln -sfn ../lsp-bench/gopls "$D/path/gopls"
 rm -f "$D/path/lua-language-server"
 printf '#!/bin/sh\nexec "%s/lua-language-server/bin/lua-language-server" "$@"\n' "$B" > "$D/path/lua-language-server"
 chmod +x "$D/path/lua-language-server"
+# jdtls has no --version, and Java takes user.home from the password file, not HOME: without the
+# flag, Maven and Gradle fill the real ~/.m2 and ~/.gradle whatever HOME the bench gives.
+rm -f "$D/path/jdtls"
+printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "jdtls %s-%s on Temurin %s"; exit; fi\nJAVA_HOME="%s" exec "%s/jdtls/bin/jdtls" "--jvm-arg=-Duser.home=$HOME" "$@"\n' \
+  "$JDTLS" "$JDTLS_BUILD" "$JDK" "$B/jdk/$jdkhome" "$B" > "$D/path/jdtls"
+chmod +x "$D/path/jdtls"
 ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
 ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"

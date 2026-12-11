@@ -7,3 +7,5 @@ telescope	lua	https://github.com/nvim-telescope/telescope.nvim.git	1e1bab730218e
 asdf	bash	https://github.com/asdf-vm/asdf.git	31e8c93004abd76253d186b8896785895069749b	1661	60
 swift-argument-parser	swift	https://github.com/apple/swift-argument-parser.git	309a47b2b1d9b5e991f36961c983ecec72275be3	1661	60
 composer	php	https://github.com/composer/composer.git	39ee8baff8e97a1b657bbfcd6a236ff93a5efbb2	1661	60
+jsoup	java	https://github.com/jhy/jsoup.git	d90d57521d931db7bf7ee464a4c0a1a9293db088	1661	60
+jcommander	java	https://github.com/cbeust/jcommander.git	6b60c67640698fcfed90cf90da7736e309a820b4	1661	60
