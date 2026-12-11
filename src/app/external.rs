@@ -1044,11 +1044,22 @@ impl App {
 
     pub(super) fn file_text(&self, path: &Path) -> Option<String> {
         search::stop_if_dropped();
-        if self.rel_current().as_deref() == Some(path) {
+        if self.is_open(path) {
             Some(self.buf.lines.join("\n"))
         } else {
             std::fs::read_to_string(self.root.join(path)).ok()
         }
+    }
+
+    pub(super) fn file_line(&self, path: &Path, n: usize) -> Option<String> {
+        if self.is_open(path) {
+            return self.buf.lines.get(n).cloned();
+        }
+        self.file_text(path)?.lines().nth(n).map(str::to_owned)
+    }
+
+    fn is_open(&self, path: &Path) -> bool {
+        self.rel_current().as_deref() == Some(path)
     }
 
     pub(super) fn hit_text(&self, h: &Hit) -> Option<String> {
