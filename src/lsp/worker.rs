@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ const INITIALIZE: u64 = 0;
 const SHUTDOWN: u64 = 1;
 pub const FIRST_REQUEST: u64 = SHUTDOWN + 1;
 const REAP_AFTER_DEATH: Duration = Duration::from_secs(2);
+pub const REPORTS_WORK_WITHIN: Duration = Duration::from_secs(2);
 const CONTENT_MODIFIED: i64 = -32801;
 const CANCELLED: i64 = -32800;
 const SERVER_CANCELLED: i64 = -32802;
@@ -172,10 +173,12 @@ pub struct Worker {
     docs: Docs,
     encoding: Encoding,
     capabilities: Value,
-    initialized: bool,
+    initialized: Option<Instant>,
     quiescent: bool,
     progress: HashSet<String>,
+    progress_seen: bool,
     held: Vec<Request>,
+    waiting: Vec<Request>,
     pending: HashMap<u64, Request>,
     stopping: Option<Instant>,
     log: PathBuf,
@@ -242,10 +245,12 @@ pub fn spawn(
         docs,
         encoding: Encoding::Utf16,
         capabilities: Value::Null,
-        initialized: false,
+        initialized: None,
         quiescent: false,
         progress: HashSet::new(),
+        progress_seen: false,
         held: Vec::new(),
+        waiting: Vec::new(),
         pending: HashMap::new(),
         stopping: None,
         log: log.to_path_buf(),
@@ -343,15 +348,15 @@ impl Worker {
 
     fn run(mut self, inbox: &Receiver<Event>) -> Ended {
         loop {
-            let event = match self.stopping {
-                Some(by) => inbox
-                    .recv_timeout(by.saturating_duration_since(Instant::now()))
-                    .ok(),
-                None => inbox.recv().ok(),
+            let waits_for_word = self.silent_until().filter(|_| !self.waiting.is_empty());
+            let event = match self.stopping.or(waits_for_word) {
+                Some(by) => inbox.recv_timeout(by.saturating_duration_since(Instant::now())),
+                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match event {
-                None | Some(Event::Closed) => break,
-                Some(Event::Stop(by)) => {
+                Err(RecvTimeoutError::Timeout) if self.stopping.is_none() => self.ask_again(),
+                Err(_) | Ok(Event::Closed) => break,
+                Ok(Event::Stop(by)) => {
                     if self.stopping.is_none() {
                         self.stopping = Some(by);
                         self.write(
@@ -359,11 +364,11 @@ impl Worker {
                         );
                     }
                 }
-                Some(Event::Message(m)) => self.message(&m),
-                Some(Event::Open(path, text)) => self.open(path, text),
-                Some(Event::Close(path)) => self.close(&path),
-                Some(Event::Ask(ask)) => self.ask(ask),
-                Some(Event::Cancel(id)) => self.cancel(id),
+                Ok(Event::Message(m)) => self.message(&m),
+                Ok(Event::Open(path, text)) => self.open(path, text),
+                Ok(Event::Close(path)) => self.close(&path),
+                Ok(Event::Ask(ask)) => self.ask(ask),
+                Ok(Event::Cancel(id)) => self.cancel(id),
             }
             self.release();
             set(&self.state, self.showing());
@@ -411,7 +416,7 @@ impl Worker {
     }
 
     fn showing(&self) -> State {
-        if self.ready() && self.progress.is_empty() {
+        if self.ready() && self.progress.is_empty() && self.waiting.is_empty() {
             State::Ready
         } else {
             State::Loading
@@ -419,7 +424,20 @@ impl Worker {
     }
 
     fn ready(&self) -> bool {
-        self.initialized && (self.ready_when == Ready::Initialized || self.quiescent)
+        self.initialized.is_some() && (self.ready_when == Ready::Initialized || self.quiescent)
+    }
+
+    fn silent_until(&self) -> Option<Instant> {
+        let until = self.initialized? + REPORTS_WORK_WITHIN;
+        (!self.progress_seen && Instant::now() < until).then_some(until)
+    }
+
+    fn reading(&self) -> bool {
+        !self.progress.is_empty() || self.silent_until().is_some()
+    }
+
+    fn ask_again(&mut self) {
+        self.held.append(&mut self.waiting);
     }
 
     fn release(&mut self) {
@@ -458,7 +476,7 @@ impl Worker {
         for doc in closed {
             self.sync_close(&doc);
         }
-        let Some(doc) = self.docs.last().filter(|_| self.initialized) else {
+        let Some(doc) = self.docs.last().filter(|_| self.initialized.is_some()) else {
             return;
         };
         match shown {
@@ -487,7 +505,7 @@ impl Worker {
     }
 
     fn sync_close(&self, doc: &Doc) {
-        if self.initialized {
+        if self.initialized.is_some() {
             self.notify(
                 "textDocument/didClose",
                 &json!({ "textDocument": { "uri": doc.uri } }),
@@ -522,6 +540,7 @@ impl Worker {
 
     fn cancel(&mut self, id: u64) {
         self.held.retain(|r| r.id != id);
+        self.waiting.retain(|r| r.id != id);
         if self.pending.remove(&id).is_some() {
             self.notify("$/cancelRequest", &json!({ "id": id }));
         }
@@ -582,9 +601,11 @@ impl Worker {
     fn notified(&mut self, method: &str, params: &Value) {
         match method {
             "$/progress" => {
+                self.ask_again();
                 let token = params["token"].to_string();
                 match params["value"]["kind"].as_str() {
                     Some("begin") => {
+                        self.progress_seen = true;
                         self.progress.insert(token);
                     }
                     Some("end") => {
@@ -610,7 +631,7 @@ impl Worker {
         self.encoding = Encoding::of(capabilities);
         self.capabilities = capabilities.clone();
         self.notify("initialized", &json!({}));
-        self.initialized = true;
+        self.initialized = Some(Instant::now());
         for doc in &self.docs.open {
             self.sync_open(doc);
         }
@@ -626,14 +647,17 @@ impl Worker {
                 Some(CONTENT_MODIFIED | CANCELLED | SERVER_CANCELLED)
             )
         });
-        let unconfigured = request.before_configuration
-            && m.get("error").is_none()
-            && locations(&m["result"]).next().is_none();
+        let empty = m.get("error").is_none() && locations(&m["result"]).next().is_none();
+        let unconfigured = request.before_configuration && empty;
         let same_text =
             (self.docs.open.iter()).any(|d| d.uri == request.uri && d.version == request.version);
         if (outdated || unconfigured) && same_text && !request.asked_again {
             request.asked_again = true;
             self.held.push(request);
+            return;
+        }
+        if empty && same_text && self.reading() {
+            self.waiting.push(request);
             return;
         }
         if let Some(error) = m.get("error") {

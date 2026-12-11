@@ -893,6 +893,71 @@ fn a_move_drops_a_press_held_while_the_server_loads() {
 }
 
 #[test]
+fn an_empty_answer_in_the_server_s_first_seconds_waits_saying_it_loads_then_lands() {
+    let (dir, mut a, _) = served("reading-grace", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on = json!({ "textDocument/definition": [{ "result": null }, { "result": at_(&b, 4, 4) }] });
+    serve(&mut a, &on);
+    d_on(&mut a, "a.py", "value = make");
+    let mut said = vec![a.message.clone()];
+    while a.searching() {
+        std::thread::sleep(Duration::from_millis(5));
+        a.tick();
+        if said.last() != Some(&a.message) {
+            said.push(a.message.clone());
+        }
+    }
+    assert!(said.contains(&"searching… pyright is loading".to_owned()), "{said:?}");
+    assert!(!said.iter().any(|m| m.contains("no definition")), "{said:?}");
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 4), "make: via pyright")
+    );
+}
+
+#[test]
+fn esc_or_a_move_drops_a_press_waiting_for_the_server_to_read_the_project() {
+    let progress = |kind: &str| {
+        json!({ "jsonrpc": "2.0", "method": "$/progress",
+            "params": { "token": "index", "value": { "kind": kind } } })
+    };
+    for (tag, key) in [("esc", KeyCode::Esc), ("move", KeyCode::Down)] {
+        let (dir, mut a, _) = served(&format!("reading-{tag}"), &json!({}));
+        let log = serve(
+            &mut a,
+            &json!({
+                "initialized": [{ "send": [progress("begin")] }],
+                "textDocument/didClose": [{ "send": [progress("report")] }],
+                "textDocument/definition": [{ "result": null }],
+            }),
+        );
+        let asks = || {
+            (methods(&log).into_iter())
+                .filter(|m| m == "textDocument/definition")
+                .count()
+        };
+        d_on(&mut a, "a.py", "value = make");
+        until(|| asks() == 1);
+        for _ in 0..30 {
+            a.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(a.searching(), "{tag}");
+        assert_eq!(a.message, "searching… pyright is loading", "{tag}");
+        press(&mut a, key, KeyModifiers::NONE);
+        a.tick();
+        assert!(!a.searching(), "{tag}");
+        assert!(!a.message.starts_with("searching"), "{tag}: {}", a.message);
+        a.jump_to(&dir.join("b.py"), 1);
+        a.tick();
+        until(|| methods(&log).contains(&"textDocument/didClose".to_owned()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(asks(), 1, "{tag}: the dropped press is not asked again");
+        assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"], "{tag}");
+    }
+}
+
+#[test]
 fn edits_made_before_a_press_held_on_a_server_are_still_autosaved() {
     let (dir, mut a, _) = served("autosave", &json!({}));
     let b = uri(&dir.join("b.py"));
