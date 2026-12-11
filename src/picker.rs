@@ -185,7 +185,7 @@ impl Picker {
             if let Some(at) = at.filter(|&at| at > 0) {
                 let row = order.remove(at);
                 order.insert(0, row);
-                if k > 0 && at >= k {
+                if at >= k {
                     for (row, _) in &mut self.labels {
                         *row += 1;
                     }
@@ -513,6 +513,56 @@ mod tests {
         assert_eq!(p.selected, 3);
         p.key(KeyCode::PageUp.into());
         assert_eq!(p.selected, 0);
+    }
+
+    fn listed(p: &mut Picker, query: &str) -> Vec<(String, &'static str)> {
+        for c in query.chars() {
+            p.key(KeyCode::Char(c).into());
+        }
+        p.settle();
+        let labels = p.labels.clone();
+        let tag = |i: usize| labels.iter().find(|t| t.0 == i).map_or("", |t| t.1);
+        let rows = p.window(10).0.into_iter().enumerate();
+        rows.map(|(i, r)| (r.item.label, tag(i))).collect()
+    }
+
+    #[test]
+    fn a_whole_path_typed_with_no_recent_match_leads_unlabelled() {
+        let mut p = picker(&["src/R.rs", "src/r.rs", "other.txt"]);
+        p.lead_with_history(vec![2], false);
+        assert_eq!(
+            listed(&mut p, "src/r.rs"),
+            [
+                ("src/r.rs".to_owned(), ""),
+                ("src/R.rs".to_owned(), "file results"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_whole_path_typed_that_was_opened_leads_the_recent_files() {
+        let mut p = picker(&["src/c/stock.c", "src/c/stock.cc"]);
+        p.lead_with_history(vec![1, 0], false);
+        assert_eq!(
+            listed(&mut p, "src/c/stock.c"),
+            [
+                ("src/c/stock.c".to_owned(), "recently opened"),
+                ("src/c/stock.cc".to_owned(), ""),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_without_a_slash_is_not_lifted_even_when_a_file_bears_it() {
+        let mut p = picker(&["r.rs", "src/rust_rebound.rs"]);
+        p.lead_with_history(vec![1], false);
+        assert_eq!(
+            listed(&mut p, "r.rs"),
+            [
+                ("src/rust_rebound.rs".to_owned(), "recently opened"),
+                ("r.rs".to_owned(), "file results"),
+            ]
+        );
     }
 
     #[test]
