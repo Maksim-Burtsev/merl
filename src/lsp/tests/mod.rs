@@ -43,6 +43,7 @@ fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
     let python = "#!/usr/bin/env python3\n";
     assert_eq!(language_id(Path::new("gui.pyw"), ""), "python");
     assert_eq!(language_id(Path::new("build.rs"), python), "rust");
+    assert_eq!(language_id(Path::new("deploy.sh"), python), "shellscript");
     assert_eq!(language_id(Path::new("notes.txt"), ""), "txt");
     assert_eq!(language_id(Path::new("notes.txt"), python), "python");
     assert_eq!(known_language_id(Path::new("notes.rust"), ""), None);
