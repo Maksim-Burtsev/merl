@@ -1306,7 +1306,7 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
 
 #[test]
 fn a_swift_file_goes_to_sourcekit_lsp_at_its_package_and_a_jump_into_a_generated_interface_opens_it()
-{
+ {
     let (dir, mut a) = project_app(
         "served-swift",
         &[
@@ -1336,13 +1336,19 @@ fn a_swift_file_goes_to_sourcekit_lsp_at_its_package_and_a_jump_into_a_generated
     answered(&mut a);
     assert_eq!(
         (at(&a), a.message.as_str()),
-        ((string.canonicalize().unwrap(), 2), "String: via sourcekit-lsp")
+        (
+            (string.canonicalize().unwrap(), 2),
+            "String: via sourcekit-lsp"
+        )
     );
     let all = got(&log);
     let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
     assert_eq!(initialize["params"]["rootUri"], uri(&dir.join("Examples")));
     let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
-    assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "swift");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "swift"
+    );
     assert_eq!(counted(&mut a), ["jump/Swift/sourcekit-lsp/waited"]);
 }
 

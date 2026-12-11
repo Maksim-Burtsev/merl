@@ -337,39 +337,18 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         }),
         "vtsls's the same, and no pythonPath beside the project's venv"
     );
-    let go = server(find(GO, &project, &m));
-    assert_eq!(
-        (
-            go.name.as_str(),
-            go.args.as_slice(),
-            go.options,
-            go.settings
-        ),
-        ("gopls", &[][..], Value::Null, Value::Null),
-        "gopls as it comes: its defaults are what was measured"
-    );
-    let lua = server(find(LUA, &project, &m));
-    assert_eq!(
-        (
-            lua.name.as_str(),
-            lua.args.as_slice(),
-            lua.options,
-            lua.settings
-        ),
-        ("lua-language-server", &[][..], Value::Null, Value::Null),
-        "lua-language-server as it comes, with no workspace library: what was measured"
-    );
-    let swift = server(find(SWIFT, &project, &m));
-    assert_eq!(
-        (
-            swift.name.as_str(),
-            swift.args.as_slice(),
-            swift.options,
-            swift.settings
-        ),
-        ("sourcekit-lsp", &[][..], Value::Null, Value::Null),
-        "sourcekit-lsp as it comes, its background index on: what was measured"
-    );
+    for (lang, name) in [
+        (GO, "gopls"),
+        (LUA, "lua-language-server"),
+        (SWIFT, "sourcekit-lsp"),
+    ] {
+        let s = server(find(lang, &project, &m));
+        assert_eq!(
+            (s.name.as_str(), s.args.as_slice(), s.options, s.settings),
+            (name, &[][..], Value::Null, Value::Null),
+            "{name} as it comes: its defaults are what was measured"
+        );
+    }
     assert_eq!(
         (
             PYTHON.ready,
