@@ -115,9 +115,10 @@ def code(line, lang):
     return line if cut < 0 else line[:cut]
 
 
-BASH = re.compile(r"""\$'([^'\\]|\\.)*'|'[^']*'|"([^"\\$]|\\.|\$\([^()]*\)|\$(?!\())*"|`[^`]*`"""
-                  r"""|(^|(?<=[\s;|&()<>]))#.*""")
-QUOTED = re.compile(r"\\.|\$\(([^()]*)\)|\$\{[#!]?[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*")
+SUBSTITUTION = r"\$\(((?:[^()]|\([^()]*\))*)\)"
+BASH = re.compile(rf"""\$'([^'\\]|\\.)*'|'[^']*'|(?P<quoted>"([^"\\$]|\\.|{SUBSTITUTION}|\$(?!\())*")"""
+                  r"""|"([^"\\]|\\.)*"|`[^`]*`|(^|(?<=[\s;|&()<>]))#.*""")
+QUOTED = re.compile(rf"\\.|{SUBSTITUTION}|\$\{{[#!]?[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*")
 
 
 def bash_code(m):
@@ -125,7 +126,7 @@ def bash_code(m):
     if text.startswith("#"):
         return ""
     out = [" "] * len(text)
-    for e in QUOTED.finditer(text) if text.startswith('"') else ():
+    for e in QUOTED.finditer(text) if m.group("quoted") else ():
         inner = e.group(1)
         if e.group(0).startswith("$"):
             out[e.start():e.end()] = e.group(0) if inner is None else "$(" + code(inner, "bash").ljust(len(inner)) + ")"
@@ -419,6 +420,8 @@ def selftest():
                                      'x="$(sed \'s/a b/c/\' in_file)"', 'x="$(foo "a b" bar)"', 'echo "\\$HOME is\\n"')] == [
         ["x", "name"], ["x"], ["x", "in_file"], ["x", "foo", "bar"], []], \
         "a default, a pattern, a quote inside $(...) and an escaped $ are text"
+    assert [words(line) for line in ('echo "a_word $(f $(g)) b_word"', 'echo "c_word $(f $(g $(h))) d_word"')] == [
+        ["f", "g"], []], "a $(...) inside another is code; a string nested deeper than that is all text"
     assert words('echo "$file" "${type}" $id') == ["file", "type", "id"], "a parameter named like a command is drawn"
     assert words("n=$((total-count)) && my-fn") == ["n", "total", "count", "my", "fn"], \
         "only a - that starts a word is an option's"
