@@ -50,9 +50,10 @@ sleep 0.2
 wait the call inside NoteStore.
 # --servers lists the language server merl finds for each language of the folder and where it
 # is, here one named in [servers] in config.toml and the others turned off there, so the screen
-# is the same on every machine (#1658; TypeScript and JavaScript share `typescript`, Go is
-# listed for gopls and Bash, here bin/setup.sh, for bash-language-server, #1662).
-run mkdir -p bin && printf '#!/bin/sh\n' > bin/pylsp && chmod +x bin/pylsp && cp bin/pylsp bin/setup.sh && printf '[servers]\npython = "bin/pylsp"\nrust = false\ntypescript = false\ngo = false\nbash = false\n' >> "$HOME/.config/merl/config.toml"
+# is the same on every machine (#1658; TypeScript and JavaScript share `typescript`, and Go is
+# listed for gopls, Lua, from a script beside the stand-in pylsp, for lua-language-server, and
+# Bash, here bin/setup.sh, for bash-language-server, #1662).
+run mkdir -p bin && printf '#!/bin/sh\n' > bin/pylsp && chmod +x bin/pylsp && printf 'return {}\n' > bin/plugin.lua && cp bin/pylsp bin/setup.sh && printf '[servers]\npython = "bin/pylsp"\nrust = false\ntypescript = false\ngo = false\nlua = false\nbash = false\n' >> "$HOME/.config/merl/config.toml"
 merl --servers
 wait merl exited: 0
 # tmux writes `merl exited` on a new last row, which scrolls the first printed row off the
