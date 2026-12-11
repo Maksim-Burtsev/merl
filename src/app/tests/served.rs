@@ -1481,6 +1481,35 @@ fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_reposito
 }
 
 #[test]
+fn a_bashrc_goes_to_bash_language_server_by_its_name() {
+    let (dir, mut a) = project_app(
+        "served-bashrc",
+        &[(".bashrc", "greet() {\n  echo \"hi $1\"\n}\n\ngreet world\n")],
+    );
+    a.no_external();
+    let bashrc = dir.join(".bashrc");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&bashrc), 0, 0)),
+        ("bash", "bash-language-server"),
+    );
+    d_on(&mut a, ".bashrc", "^|greet world");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((bashrc, 0), "greet: via bash-language-server")
+    );
+    let open = got(&log)
+        .into_iter()
+        .find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "shellscript"
+    );
+    assert_eq!(counted(&mut a), ["jump/Bash/bash-language-server/waited"]);
+}
+
+#[test]
 fn a_lua_file_goes_to_lua_language_server_at_the_repository_and_a_jump_into_its_meta_opens_it() {
     let (dir, mut a) = project_app(
         "served-lua",
