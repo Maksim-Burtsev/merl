@@ -131,6 +131,15 @@ pub const LANGUAGES: &[Language] = &[
         options: || Value::Null,
         settings: |_| Value::Null,
     },
+    Language {
+        name: "Ruby",
+        key: "ruby",
+        ids: &["ruby"],
+        programs: &[("solargraph", &["stdio"])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];
