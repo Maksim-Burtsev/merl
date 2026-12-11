@@ -586,7 +586,7 @@ def copy(src, dst, prepare=""):
     if os.path.exists(dst):
         shutil.rmtree(dst)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    subprocess.run(["cp", "-cR", src, dst], check=True)
+    subprocess.run(["cp", "-cR" if sys.platform == "darwin" else "-R", src, dst], check=True)
     if prepare:
         subprocess.run(prepare, shell=True, cwd=dst, check=True, capture_output=True)
     return os.path.realpath(dst)
