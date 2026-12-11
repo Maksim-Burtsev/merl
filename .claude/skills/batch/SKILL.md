@@ -15,15 +15,21 @@ Ask nothing the repo already answers: invisible work merges when it is green
 (`docs/agents/merging.md`). In one message, ask only what the owner has not said in the session:
 
 - About how many hours of work to pick?
-- The budget: a share of the weekly limit, and until 2026-10-22 a token budget beside it (the
-  owner's form: "10 % of the week, or 4M"). The account's usage endpoint, undocumented and in
-  whole percents, gives the weekly percentage:
+- The budget: a share of the weekly limit, and a hard stop on the account's week (the owner's
+  form, 2026-12-11: "15 % of the week, stop at 80"). The share is the run's own spend, counted
+  by tokens, not the week's rise: other chats run beside the batch. Measure it as the week's
+  rise since the start times the run's part of the API-price cost of every Claude Code message
+  on this Mac since then (the run is the dispatcher's session with all its subagents). The
+  account's usage endpoint, undocumented, gives the week:
   `curl -s https://api.anthropic.com/api/oauth/usage -H "Authorization: Bearer $(security
   find-generic-password -s 'Claude Code-credentials' -w | jq -r .claudeAiOauth.accessToken)" -H
-  'anthropic-beta: oauth-2025-04-20' | jq .seven_day`. Read it at the start, into the ledger, and
-  on every wake: start no new agent once `utilization` has risen by the budget since the start,
-  or reads 95. When it does not answer, go by the token budget, counted as before. It counts the
-  whole account, other sessions included.
+  'anthropic-beta: oauth-2025-04-20' | jq .limits`. Read `percent_precise`, never the rounded-up
+  `percent` or `.seven_day.utilization` (99.1 reads 100): `weekly_all` is the whole account, and
+  a `weekly_scoped` limit caps one model (`scope.model.display_name`), whose agents die on HTTP
+  429 at its 100 while the week reads less. Read it at the start, into the ledger, and on every
+  wake: start no new agent once the run's share reaches the budget, or the week or the cap of
+  a model the run uses reaches the hard stop (95 when the owner names none). While it does not
+  answer, start no new agent; the running ones go on.
 - The kind of run, when the owner did not name it:
 
 | Kind | Shape |
@@ -246,13 +252,20 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   every 30 minutes, read the modification time of each running
   agent's output file: `.claude/skills/batch/bin/stuck [TASKS_DIR]` prints each running agent
   of this session with its silent minutes and last call, then the load and the time. What wakes
-  you is a Monitor (`timeout_ms` 1800000) on `.claude/skills/batch/bin/watch STOP_PERCENT`: every
-  5 minutes it runs `stuck` and reads the usage endpoint, prints `SILENT` for an agent silent over
-  20 minutes and `USAGE` once the week reaches the stop percentage, `UNREAD` when the endpoint gives no number in 20 seconds, and after ~25 minutes one
-  `TICK` with the agents, and ends; arm it again on each tick. A `sleep 1800` in the background
-  returned after about 4 minutes on 2026-11-19 and woke nobody. An agent silent for more than 20 minutes is named
-  in the chat with its last command; unblock it, or stop it and push its worktree's commits.
-  Judge by file times only, never by the machine's load.
+  you is a Monitor (`timeout_ms` 1800000) on `.claude/skills/batch/bin/watch STOP_PERCENT
+  [TASKS_DIR [MODEL...]]`, the models the run uses as the endpoint names them (`Fable`; none
+  counts every active scoped cap): every 5 minutes it runs `stuck` and reads the usage endpoint,
+  prints `SILENT` for an agent silent over 20 minutes, `USAGE` once the precise week or one of
+  those models' caps reaches the stop percentage (`USAGE Fable 100 (week 99.1, Fable 100), stop
+  at 100`), `UNREAD` when the endpoint gives no number in 20 seconds or an error, and after ~25
+  minutes one `TICK` with the agents, and ends; arm it again on each tick. A `sleep 1800` in the
+  background returned after about 4 minutes on 2026-11-19 and woke nobody. An agent silent for
+  more than 20 minutes is named in the chat with its last command; unblock it, or stop it and
+  push its worktree's commits. Judge by file times only, never by the machine's load.
+- **A cut agent.** An agent keeps the model it started on: after a model switch, or once it
+  died on its model's cap, `SendMessage` to it fails with the same 429 (2026-12-07). Resume
+  with `SendMessage` only an agent whose model has budget left; any other gets a fresh agent
+  from a takeover task file: the branch, its pushed head, and the issue's last comment.
 - A bug met on the way is filed with its three labels, not fixed in passing.
 
 ## 5. Left-over time
