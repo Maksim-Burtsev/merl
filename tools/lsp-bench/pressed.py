@@ -16,7 +16,7 @@ STATUS = re.compile(r"^(.*?)  (\d+):(\d+)  \[\w+\](.*)$")
 CLOCK = re.compile(r"\s+\d\d:\d\d\s*$")
 NOTES = {"read-only", "no auto-reload", "nowrap", "Tab", "Spaces: 4"}
 SEARCHING = "searching\u2026"
-LISTED = re.compile(r": via .*, (\d+) (?:declarations|implementations)$")
+LISTED = re.compile(r": via .*, (\d+) (?:declarations|implementations)(?:, no compile commands)?$")
 TITLE = re.compile(r"\u250c[^\u2500\u2510]*: via ")
 FILES = re.compile(r"\u250cFiles \(")
 TAG = re.compile(r"\s*(recently opened|file results)$")
@@ -215,6 +215,7 @@ def selftest():
     assert status("code\nsrc/a.py ●  1:1  [code]\n") == ("src/a.py", 1, 1, ""), "a bar with nothing said"
     assert status("code\n\n") is None, "a screen with no status line"
     said = {"get: via pyright": "jump", "get: via pyright, 4 declarations": "list", "get: no definition": "no answer",
+            "get: via clangd, 2 declarations, no compile commands": "list", "get: via clangd, no compile commands": "jump",
             "pyright exited": "died", "get: pyright failed": "failed", "no language server for Go": "no server",
             "no word": "no word", "deleted": "deleted", "saved": "unread"}
     assert {s: outcome(s) for s in said} == said, "what merl said names the outcome its count file names"

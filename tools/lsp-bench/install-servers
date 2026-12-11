@@ -20,12 +20,14 @@ echo "$sum  $B/rust-analyzer.new.gz" | shasum -a 256 -c -
 gunzip -f "$B/rust-analyzer.new.gz"
 chmod +x "$B/rust-analyzer.new"
 mv -f "$B/rust-analyzer.new" "$B/rust-analyzer"
+clangd=$(command -v clangd)
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
+ln -sfn "$clangd" "$D/path/clangd"
 ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
 ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
-for server in rust-analyzer typescript-language-server bash-language-server; do
+for server in rust-analyzer typescript-language-server bash-language-server clangd; do
   echo "$server: $("$D/path/$server" --version)"
 done
 for server in pyright basedpyright; do

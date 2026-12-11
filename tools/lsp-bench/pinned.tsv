@@ -1,4 +1,8 @@
-name	lang	url	commit	seed	cursors
+name	lang	url	commit	seed	cursors	prepare
 click	python	https://github.com/pallets/click.git	08b803cf32ceb2ae6a772c62d5da42757a897d44	1661	60
 ripgrep	rust	https://github.com/BurntSushi/ripgrep.git	3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f	1661	60
 zustand	typescript	https://github.com/pmndrs/zustand.git	e76346b36c1e29e4de747996748fda3b22cda6d9	1661	60
+libuv	c	https://github.com/libuv/libuv.git	770cd042402a3eab2a5da1d340748909ce71f5ee	1661	60
+libuv-commands	c	https://github.com/libuv/libuv.git	770cd042402a3eab2a5da1d340748909ce71f5ee	1661	60	cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+fmt	c	https://github.com/fmtlib/fmt.git	a73051dd322ae062303f81fbed53dea108e36800	1661	60
+fmt-commands	c	https://github.com/fmtlib/fmt.git	a73051dd322ae062303f81fbed53dea108e36800	1661	60	cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

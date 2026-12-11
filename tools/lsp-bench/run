@@ -32,8 +32,15 @@ KEYWORDS = {
                       "export extends false finally for from function if implements import in instanceof "
                       "interface let new null of private protected public readonly return static super switch "
                       "this throw true try type typeof undefined var void while yield".split()),
+    "c": set("alignas alignof auto bool break case catch char class const constexpr continue decltype default "
+             "define delete do double else elif endif enum explicit extern false float for friend goto if ifdef "
+             "ifndef include inline int long mutable namespace new noexcept nullptr operator private protected "
+             "public register restrict return short signed sizeof static struct switch template this throw true "
+             "try typedef typename union unsigned using virtual void volatile while".split()),
 }
-LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact"}
+LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".c": "c",
+               **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"), ".m": "objective-c",
+               ".mm": "objective-cpp"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -561,11 +568,13 @@ def guarded(name, quiet, out, work):
         return [f"{name}: broke"]
 
 
-def copy(src, dst):
+def copy(src, dst, prepare=""):
     if os.path.exists(dst):
         shutil.rmtree(dst)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     subprocess.run(["cp", "-cR", src, dst], check=True)
+    if prepare:
+        subprocess.run(prepare, shell=True, cwd=dst, check=True, capture_output=True)
     return os.path.realpath(dst)
 
 
@@ -610,14 +619,14 @@ def print_judged(verdicts, ref, rows_shown):
                   f"{', '.join(map(at, got)) or '-'}; {ref} {', '.join(map(at, want)) or '-'}")
 
 
-def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown):
+def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown, prepare=""):
     failed, results, home = [], {}, os.path.join(cache, "home", name)
     for player in a.players.split(","):
         needs = {"client": ("--client-bin", a.client_bin), "merl": ("--merl", a.merl)}.get(player)
         if needs and not needs[1]:
             print(f"  {player}: not played, no {needs[0]}")
             continue
-        top = copy(clone, os.path.join(cache, "play", f"{name}-{player}"))
+        top = copy(clone, os.path.join(cache, "play", f"{name}-{player}"), prepare)
         out = os.path.join(cache, "out", f"{name}-{player}.jsonl")
         job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"), home)
         job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
@@ -684,7 +693,7 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown)
             failed += slower(name, "merl pressed", summary(m_rows, m_top), summary(*results["bare"][:2]), limits)
         if "bare" in results and a.plays:
             agreed = agreed_jumps(judged(m_rows, m_top, *results["bare"][:2], below))
-            top = copy(clone, os.path.join(cache, "play", f"{name}-plays"))
+            top = copy(clone, os.path.join(cache, "play", f"{name}-plays"), prepare)
             home = os.path.join(cache, "home", f"{name}-plays")
             job = job_for(spec, a.servers, top, [], os.devnull, os.path.join(cache, "out", f"{name}-plays.log"), home)
             for what in a.plays.split(","):
@@ -779,7 +788,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript")
+    ap.add_argument("--lang", default="python,rust,typescript,c")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
@@ -818,7 +827,8 @@ def main():
             cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
             shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
             print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")
-            return play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, a.set == "pinned")
+            return play_project(p["name"], p["lang"], clone, cursors, spec, limits, a, cache, a.set == "pinned",
+                                p.get("prepare") or "")
 
         failed += guarded(p["name"], a.set == "fresh", os.path.join(cache, "out"), work)
     print("\n" + ("\n".join(["over the thresholds:"] + failed) if failed else "within the thresholds"))
