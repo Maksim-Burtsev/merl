@@ -9,3 +9,7 @@ fmt	c	https://github.com/fmtlib/fmt.git	a73051dd322ae062303f81fbed53dea108e36800
 fmt-commands	c	https://github.com/fmtlib/fmt.git	a73051dd322ae062303f81fbed53dea108e36800	1661	60	cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 telescope	lua	https://github.com/nvim-telescope/telescope.nvim.git	1e1bab730218eaf97fce743be3f56e51075928ac	1661	60
 asdf	bash	https://github.com/asdf-vm/asdf.git	31e8c93004abd76253d186b8896785895069749b	1661	60
+swift-argument-parser	swift	https://github.com/apple/swift-argument-parser.git	309a47b2b1d9b5e991f36961c983ecec72275be3	1661	60
+composer	php	https://github.com/composer/composer.git	39ee8baff8e97a1b657bbfcd6a236ff93a5efbb2	1661	60
+pub	dart	https://github.com/dart-lang/pub.git	7ce78044da310f91070906a78e1772c0eccc116c	1661	60
+thor	ruby	https://github.com/rails/thor.git	7028654e3a3a86f8f6833b8198fd893d2545e81d	1661	60

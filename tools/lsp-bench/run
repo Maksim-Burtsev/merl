@@ -38,6 +38,25 @@ KEYWORDS = {
                "true until while self".split()),
     "bash": set("if then else elif fi case esac for select while until do done in function time coproc declare "
                 "local export readonly typeset unset return".split()),
+    "php": set("abstract and array as break callable case catch class clone const continue declare default do echo "
+               "else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum extends false final "
+               "finally fn for foreach function global goto if implements include include_once instanceof "
+               "insteadof interface isset list match namespace new null or parent php print private protected "
+               "public readonly require require_once return self static switch this throw trait true try unset use "
+               "var while xor yield".split()),
+    "swift": set("actor any as associatedtype async await break case catch class continue default defer deinit do "
+                 "else enum extension fallthrough false fileprivate final for func guard if import in indirect "
+                 "init inout internal is lazy let mutating nil nonmutating open operator override private "
+                 "protocol public repeat rethrows return self Self some static struct subscript super switch "
+                 "throw throws true try typealias var weak where while".split()),
+    "dart": set("abstract as assert async await base break case catch class const continue covariant default "
+                "deferred do dynamic else enum export extends extension external factory false final finally for "
+                "get hide if implements import in interface is late library mixin new null of on operator part "
+                "required rethrow return sealed set show static super switch sync this throw true try typedef var "
+                "void when while with yield".split()),
+    "ruby": set("BEGIN END __ENCODING__ __FILE__ __LINE__ alias and begin break case class def defined do else "
+                "elsif end ensure false for if in module next nil not or redo rescue retry return self super then "
+                "true undef unless until when while yield".split()),
     "c": set("alignas alignof auto bool break case catch char class const constexpr continue decltype default "
              "define delete do double else elif endif enum explicit extern false float for friend goto if ifdef "
              "ifndef include inline int long mutable namespace new noexcept nullptr operator private protected "
@@ -45,9 +64,11 @@ KEYWORDS = {
              "try typedef typename union unsigned using virtual void volatile while".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
-               ".c": "c", **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"),
-               ".m": "objective-c", ".mm": "objective-cpp", ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript"}
-COMMENT = {"python": "#", "lua": "--"}
+               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
+               ".dart": "dart", ".rb": "ruby", ".c": "c",
+               **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"),
+               ".m": "objective-c", ".mm": "objective-cpp"}
+COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -123,7 +144,8 @@ def draw(root, lang, ext, seed, n):
 def server_env(home):
     real = os.path.expanduser("~")
     env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
-    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go")):
+    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go"),
+                        ("PUB_CACHE", ".pub-cache")):
         env[key] = os.environ.get(key, os.path.join(real, folder))
     return [[k, v] for k, v in {**env, "HOME": home}.items()]
 
@@ -137,6 +159,12 @@ def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
     return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
+
+
+def prepare(spec, servers, clone, home):
+    if "prepare" in spec:
+        subprocess.run([os.path.join(servers, spec["prepare"][0]), *spec["prepare"][1:]], cwd=clone,
+                       env=dict(server_env(home)), check=True, stdout=subprocess.DEVNULL)
 
 
 class Meter:
@@ -373,7 +401,10 @@ def selftest():
         assert [span(7), span(1)] == [[("é.rs", 0, 4, (0, 10))], [("é.rs", 0, 4, (0, 4))]], \
             "a place's end in bytes, never before its start, for merl's rule on the cursor's line"
     pressed.selftest()
-    one, two = [("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
+    interface = "/tmp/sourcekit-lsp/GeneratedInterfaces/{}/Swift.String.swiftinterface"
+    assert short(interface.format(4852), "/p") == short(interface.format(1907), "/p"), \
+        "a module's interface sourcekit-lsp generates in each session's own folder is one file"
+    one, two =[("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
     assert [why(got, want, False) for got, want in ((one, two), ([("b.rs", 1, 0)], one), ([("a.rs", 2, 0)], one),
                                                      ([("a.rs", 1, 4)], one), (two[::-1], two), ([], one))] == [
         "another number of places", "another file", "another line", "another column",
@@ -406,10 +437,27 @@ def selftest():
     nan, limits = float("nan"), {"again_p90_ms_over_bare": 50, "first_p90_ms_over_bare": 250}
     assert slower("p", "merl pressed", {"again_p90": nan, "first_p90": 3}, {"again_p90": 1, "first_p90": 3},
                   limits) == ["p: merl pressed again_p90 nan ms, bare 1 ms"], "no time where bare has one is a failure"
-    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH"} <= dict(
+    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH", "PUB_CACHE"} <= dict(
         server_env("/h")).keys(), "every player's servers see the bench's HOME and the real toolchains"
     assert [servers_path(e) for e in ({"MERL_LSP_SERVERS": "/s/path"}, {"MERL_LSP_SERVERS_HOME": "/s"})] == [
         "/s/path", "/s/path"], "run finds the installer's folder by the installer's variable"
+    with tempfile.TemporaryDirectory() as d:
+        clone, servers = os.path.join(d, "clone"), os.path.join(d, "servers")
+        os.makedirs(clone)
+        os.makedirs(servers)
+        with open(os.path.join(servers, "tool"), "w") as f:
+            f.write('#!/bin/sh\nprintf "%s %s %s" "$PWD" "$HOME" "$1" > got\ntest "$1" = ok\n')
+        os.chmod(os.path.join(servers, "tool"), 0o755)
+        prepare({"cmd": ["server"]}, servers, clone, "/h")
+        assert not os.path.exists(os.path.join(clone, "got")), "a row with no prepare runs nothing"
+        prepare({"prepare": ["tool", "ok"]}, servers, clone, "/h")
+        assert open(os.path.join(clone, "got")).read() == f"{os.path.realpath(clone)} /h ok", \
+            "prepare runs the servers folder's program in the clone, under the bench's HOME"
+        try:
+            prepare({"prepare": ["tool", "no"]}, servers, clone, "/h")
+            raise AssertionError("a failed prepare must stop the project")
+        except subprocess.CalledProcessError:
+            pass
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
@@ -518,7 +566,8 @@ def selftest():
 
 
 def short(path, top):
-    real = os.path.realpath(path)
+    real = re.sub(r"/sourcekit-lsp/GeneratedInterfaces/[^/]+/", "/sourcekit-lsp/GeneratedInterfaces/",
+                  os.path.realpath(path))
     return os.path.relpath(real, top) if real.startswith(top + "/") else real
 
 
@@ -610,7 +659,10 @@ def server_named(servers, spec):
     program = os.path.join(servers, spec["cmd"][0])
     asked = lambda arg: subprocess.run([program, arg], capture_output=True, text=True,
                                        env=dict(server_env(os.path.expanduser("~")))).stdout.strip()
-    version = (asked("--version") or asked("version")).split("\n")[0]
+    swift = os.path.join(os.path.dirname(os.path.realpath(program)), "swift")
+    toolchain = lambda: subprocess.run([swift, "--version"], capture_output=True, text=True).stdout \
+        if os.path.exists(swift) else ""
+    version = (asked("--version") or asked("version") or toolchain()).split("\n")[0]
     return f"{os.path.realpath(program)} {version}"
 
 
@@ -819,7 +871,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,c")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart,ruby,c")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
@@ -855,6 +907,7 @@ def main():
         def work():
             spec = specs[p["lang"]]
             clone = ensure(cache, p)
+            prepare(spec, a.servers, clone, os.path.join(cache, "home", "prepare"))
             cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
             shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
             print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")

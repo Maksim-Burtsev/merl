@@ -157,6 +157,7 @@ struct Request {
     before: String,
     reply: Sender<Result<Vec<Place>, Failed>>,
     asked_again: bool,
+    before_configuration: bool,
 }
 
 pub struct Worker {
@@ -515,6 +516,7 @@ impl Worker {
             before: wire::before(wire::nth_line(&doc.text, ask.line), ask.col).to_owned(),
             reply: ask.reply,
             asked_again: false,
+            before_configuration: false,
         });
     }
 
@@ -541,17 +543,22 @@ impl Worker {
         }
     }
 
-    fn answer_server(&self, method: &str, id: &Value, params: &Value) {
+    fn answer_server(&mut self, method: &str, id: &Value, params: &Value) {
         let result = match method {
-            "workspace/configuration" => (params["items"].as_array().into_iter().flatten())
-                .map(|item| match item["section"].as_str() {
-                    Some("") => self.settings.clone(),
-                    Some(section) => (section.split('.'))
-                        .fold(&self.settings, |v, k| &v[k])
-                        .clone(),
-                    None => Value::Null,
-                })
-                .collect(),
+            "workspace/configuration" => {
+                for request in self.pending.values_mut() {
+                    request.before_configuration = true;
+                }
+                (params["items"].as_array().into_iter().flatten())
+                    .map(|item| match item["section"].as_str() {
+                        Some("") => self.settings.clone(),
+                        Some(section) => (section.split('.'))
+                            .fold(&self.settings, |v, k| &v[k])
+                            .clone(),
+                        None => Value::Null,
+                    })
+                    .collect()
+            }
             "workspace/workspaceFolders" => {
                 let uri = wire::uri(&self.paths.real_root);
                 json!([{ "uri": uri, "name": "" }])
@@ -613,17 +620,24 @@ impl Worker {
         let Some(mut request) = self.pending.remove(&id) else {
             return;
         };
-        if let Some(error) = m.get("error") {
-            let outdated = matches!(
+        let outdated = m.get("error").is_some_and(|error| {
+            matches!(
                 error["code"].as_i64(),
                 Some(CONTENT_MODIFIED | CANCELLED | SERVER_CANCELLED)
-            );
-            let same_text = (self.docs.open.iter())
-                .any(|d| d.uri == request.uri && d.version == request.version);
-            if outdated && same_text && !request.asked_again {
-                request.asked_again = true;
-                self.held.push(request);
-            } else if outdated {
+            )
+        });
+        let unconfigured = request.before_configuration
+            && m.get("error").is_none()
+            && locations(&m["result"]).next().is_none();
+        let same_text =
+            (self.docs.open.iter()).any(|d| d.uri == request.uri && d.version == request.version);
+        if (outdated || unconfigured) && same_text && !request.asked_again {
+            request.asked_again = true;
+            self.held.push(request);
+            return;
+        }
+        if let Some(error) = m.get("error") {
+            if outdated {
                 drop(request.reply.send(Ok(Vec::new())));
             } else {
                 let what = format!(

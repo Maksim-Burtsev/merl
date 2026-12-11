@@ -1405,6 +1405,145 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
 }
 
 #[test]
+fn a_swift_file_goes_to_sourcekit_lsp_at_its_package_and_a_jump_into_a_generated_interface_opens_it()
+ {
+    let (dir, mut a) = project_app(
+        "served-swift",
+        &[
+            ("Package.swift", "// swift-tools-version:5.9\n"),
+            ("Examples/Package.swift", "// swift-tools-version:5.9\n"),
+            (
+                "Examples/Sources/Demo/main.swift",
+                "let name = String(\"demo\")\nprint(name)\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let generated = external_root(
+        "served-swift",
+        &[(
+            "sourcekit-lsp/GeneratedInterfaces/1/Swift.String.swiftinterface",
+            "import SwiftShims\n\n@frozen public struct String {\n}\n",
+        )],
+    );
+    let string = generated.join("sourcekit-lsp/GeneratedInterfaces/1/Swift.String.swiftinterface");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&string), 2, 22)),
+        ("swift", "sourcekit-lsp"),
+    );
+    d_on(&mut a, "Examples/Sources/Demo/main.swift", "= String");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        (
+            (string.canonicalize().unwrap(), 2),
+            "String: via sourcekit-lsp"
+        )
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir.join("Examples")));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "swift"
+    );
+    assert_eq!(counted(&mut a), ["jump/Swift/sourcekit-lsp/waited"]);
+}
+
+#[test]
+fn a_dart_file_goes_to_dart_at_its_package_and_a_jump_into_the_sdk_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-dart",
+        &[
+            ("pubspec.yaml", "name: workspace\n"),
+            ("pkgs/app/pubspec.yaml", "name: app\n"),
+            (
+                "pkgs/app/bin/app.dart",
+                "void main() {\n  print('app');\n}\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let sdk = external_root(
+        "served-dart",
+        &[(
+            "lib/core/print.dart",
+            "part of dart.core;\n\nvoid print(Object? object) {}\n",
+        )],
+    );
+    let print = sdk.join("lib/core/print.dart");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&print), 2, 5)),
+        ("dart", "dart"),
+    );
+    d_on(&mut a, "pkgs/app/bin/app.dart", "print");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((print.canonicalize().unwrap(), 2), "print: via dart")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir.join("pkgs/app")));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "dart"
+    );
+    assert_eq!(counted(&mut a), ["jump/Dart/dart/waited"]);
+}
+
+#[test]
+fn a_ruby_file_goes_to_solargraph_at_its_gemfile_and_a_jump_into_a_gem_s_signatures_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-ruby",
+        &[
+            ("Gemfile", "source \"https://rubygems.org\"\n"),
+            ("engines/billing/Gemfile", "gemspec\n"),
+            (
+                "engines/billing/lib/billing.rb",
+                "module Billing\n  TOTALS = {}.merge(a: 1)\nend\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let gems = external_root(
+        "served-ruby",
+        &[(
+            "gems/rbs-4.2.0/core/hash.rbs",
+            "class Hash[unchecked out K, unchecked out V]\n  def merge: () -> self\nend\n",
+        )],
+    );
+    let hash = gems.join("gems/rbs-4.2.0/core/hash.rbs");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&hash), 1, 6)),
+        ("ruby", "solargraph"),
+    );
+    d_on(&mut a, "engines/billing/lib/billing.rb", "merge");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((hash.canonicalize().unwrap(), 1), "merge: via solargraph")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(
+        initialize["params"]["rootUri"],
+        uri(&dir.join("engines/billing"))
+    );
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "ruby"
+    );
+    assert_eq!(counted(&mut a), ["jump/Ruby/solargraph/waited"]);
+}
+
+#[test]
 fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_repository() {
     let (dir, mut a) = project_app(
         "served-bash",
@@ -1479,4 +1618,48 @@ fn a_lua_file_goes_to_lua_language_server_at_the_repository_and_a_jump_into_its_
     let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "lua");
     assert_eq!(counted(&mut a), ["jump/Lua/lua-language-server/waited"]);
+}
+
+#[test]
+fn a_php_file_goes_to_intelephense_at_the_repository_and_a_jump_into_its_stubs_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-php",
+        &[
+            (".git/HEAD", "ref: refs/heads/master\n"),
+            ("packages/billing/composer.json", "{}\n"),
+            (
+                "packages/billing/src/Invoice.php",
+                "<?php\n\nfunction size(string $s): int\n{\n    return strlen($s);\n}\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let stubs = external_root(
+        "served-php",
+        &[(
+            "lib/stub/standard/standard_0.php",
+            "<?php\n\nfunction strlen(string $string): int {}\n",
+        )],
+    );
+    let standard = stubs.join("lib/stub/standard/standard_0.php");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&standard), 2, 9)),
+        ("php", "intelephense"),
+    );
+    d_on(&mut a, "packages/billing/src/Invoice.php", "strlen");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        (
+            (standard.canonicalize().unwrap(), 2),
+            "strlen: via intelephense"
+        )
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "php");
+    assert_eq!(counted(&mut a), ["jump/PHP/intelephense/waited"]);
 }

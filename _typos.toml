@@ -27,6 +27,7 @@ from_numer_denom_ms = "from_numer_denom_ms"
 numer_denom_ms = "numer_denom_ms"
 or_of_ands = "or_of_ands"
 adinNptu = "adinNptu"
+arm64_big_sur = "arm64_big_sur"
 
 [default.extend-words]
 ratatui = "ratatui"

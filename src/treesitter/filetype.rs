@@ -10,15 +10,10 @@ pub fn for_syntax(
     lines: &[String],
 ) -> Option<&'static Lang> {
     let astro = path.is_some_and(|p| p.extension().is_some_and(|e| e == "astro"));
-    if path.is_some_and(|p| p.extension().is_none()) {
-        let by_hashbang = lines.first().and_then(|l| hashbang(l)).and_then(|name| {
-            ["ruby", "php"]
-                .into_iter()
-                .find(|interpreter| name.contains(interpreter))
-        });
-        if let Some(name) = by_hashbang {
-            return lang(name);
-        }
+    if path.is_some_and(|p| p.extension().is_none())
+        && let Some(name) = lines.first().and_then(|l| interpreter(l))
+    {
+        return lang(name);
     }
     match syntect_name {
         "Bourne Again Shell (bash)" if !path.is_some_and(zsh) => lang("bash"),
@@ -244,7 +239,14 @@ fn sql(path: &Path) -> bool {
             .is_some_and(|e| EXTENSIONS.contains(&e))
 }
 
-fn php(path: &Path) -> bool {
+pub fn interpreter(first: &str) -> Option<&'static str> {
+    let name = hashbang(first)?;
+    ["ruby", "php"]
+        .into_iter()
+        .find(|interpreter| name.contains(interpreter))
+}
+
+pub fn php(path: &Path) -> bool {
     const EXTENSIONS: &[&str] = &["php", "phtml", "phpt", "php3", "php4", "php5", "php7"];
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     !name.ends_with(".blade.php")
@@ -254,7 +256,7 @@ fn php(path: &Path) -> bool {
             .is_some_and(|e| EXTENSIONS.contains(&e))
 }
 
-fn ruby(path: &Path) -> bool {
+pub fn ruby(path: &Path) -> bool {
     const EXTENSIONS: &[&str] = &["rb", "rbi", "rjs", "ru", "gemspec", "rake"];
     const NAMES: &[&str] = &[
         "Brewfile",

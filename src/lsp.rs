@@ -326,6 +326,9 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
             &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
         }
         "go" => &[&["go.mod"]],
+        "swift" => &[&["Package.swift"]],
+        "dart" => &[&["pubspec.yaml"]],
+        "ruby" => &[&["Gemfile", "gems.rb"]],
         "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
@@ -356,16 +359,23 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "jsx" => "javascriptreact",
         "go" => "go",
         "lua" => "lua",
+        "swift" => "swift",
+        "dart" => "dart",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
         "m" if crate::search::objc_m(text) => "objective-c",
         "mm" => "objective-cpp",
+        _ if crate::treesitter::php(path) => "php",
+        _ if crate::treesitter::ruby(path) => "ruby",
         _ if text.lines().next().is_some_and(python) => "python",
         _ => match text.lines().next().and_then(crate::treesitter::hashbang) {
             Some("node") => "javascript",
             Some("sh" | "bash") if path.extension().is_none() => "shellscript",
-            _ => return None,
+            _ => match text.lines().next().and_then(crate::treesitter::interpreter) {
+                Some(id) if path.extension().is_none() => id,
+                _ => return None,
+            },
         },
     })
 }
