@@ -349,12 +349,8 @@ fn each_language_s_server_is_launched_as_its_row_says() {
     let bash = server(find(BASH, &project, &m));
     assert_eq!(
         (bash.args, bash.options, bash.settings),
-        (
-            vec![OsString::from("start")],
-            Value::Null,
-            json!({ "bashIde": { "shellcheckPath": "" } })
-        ),
-        "no ShellCheck run on every open and edit for diagnostics merl never reads"
+        (vec![OsString::from("start")], Value::Null, Value::Null),
+        "bash-language-server as it comes, as the bench's referees start it"
     );
     assert_eq!(
         (

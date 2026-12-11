@@ -93,7 +93,7 @@ pub const LANGUAGES: &[Language] = &[
         programs: &[("bash-language-server", &["start"])],
         ready: Ready::Initialized,
         options: || Value::Null,
-        settings: |_| json!({ "bashIde": { "shellcheckPath": "" } }),
+        settings: |_| Value::Null,
     },
 ];
 
