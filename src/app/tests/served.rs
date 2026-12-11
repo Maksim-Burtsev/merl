@@ -180,6 +180,34 @@ fn several_places_open_the_list_once_a_line_without_the_place_under_the_cursor()
 }
 
 #[test]
+fn a_served_row_in_the_open_file_shows_its_unsaved_text() {
+    let (dir, mut a, _) = served("unsaved-row", &json!({}));
+    let (a_py, b) = (uri(&dir.join("a.py")), uri(&dir.join("b.py")));
+    serve(
+        &mut a,
+        &definition(&json!([at_(&b, 0, 4), at_(&a_py, 3, 0)])),
+    );
+    a.jump_to(&dir.join("a.py"), 4);
+    press(&mut a, KeyCode::End, KeyModifiers::NONE);
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    typed(&mut a, "  # mine");
+    let theirs = "from b import make\n\nvalue = make()\nprint(value)\n# theirs\n";
+    std::fs::write(dir.join("a.py"), theirs).unwrap();
+    press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(a.conflict, "the edit is left unsaved: {}", a.message);
+    d_on(&mut a, "a.py", "value = make");
+    answered(&mut a);
+    let p = a.picker.as_mut().expect("the list");
+    p.settle();
+    let rows: Vec<String> = (p.window(9).0.into_iter()).map(|r| r.item.label).collect();
+    assert_eq!(
+        rows,
+        ["b.py:1: def make():", "a.py:4: print(value)  # mine"]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn d_on_the_definition_itself_asks_the_server_for_implementations() {
     let (dir, mut a, log) = served("itself", &json!({}));
     let b = uri(&dir.join("b.py"));
