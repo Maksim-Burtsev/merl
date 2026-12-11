@@ -326,6 +326,7 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
             &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
         }
         "go" => &[&["go.mod"]],
+        "swift" => &[&["Package.swift"]],
         "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
@@ -356,6 +357,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "jsx" => "javascriptreact",
         "go" => "go",
         "lua" => "lua",
+        "swift" => "swift",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
