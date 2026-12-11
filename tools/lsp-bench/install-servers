@@ -65,13 +65,15 @@ curl -fsSL "https://api.nuget.org/v3-flatcontainer/csharp-ls/$CSHARP_LS/csharp-l
   -o "$B/csharp-ls-package/csharp-ls.$CSHARP_LS.nupkg"
 echo "461bf3070d9656254d1f881f648450289178ea07b262f5aa39ef0e744e91c543  $B/csharp-ls-package/csharp-ls.$CSHARP_LS.nupkg" |
   shasum -a 256 -c -
+printf 'B="%s"\nexport DOTNET_ROOT="$B/dotnet" DOTNET_CLI_HOME="$B/dotnet-home" %s %s\n' "$B" \
+  'XDG_DATA_HOME="$B/dotnet-home/.local/share" NUGET_PACKAGES="$B/nuget"' \
+  'DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 PATH="$B/dotnet:$PATH"' > "$B/dotnet.env"
 rm -f "$D/path/csharp-ls"
-printf '#!/bin/sh\nB="%s"\nexport DOTNET_ROOT="$B/dotnet" DOTNET_CLI_HOME="$B/dotnet-home" NUGET_PACKAGES="$B/nuget" %s\nexec "$B/csharp-ls/csharp-ls" "$@"\n' \
-  "$B" 'DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 PATH="$B/dotnet:$PATH"' > "$D/path/csharp-ls"
+printf '#!/bin/sh\n. "%s/dotnet.env"\nexec "$B/csharp-ls/csharp-ls" "$@"\n' "$B" > "$D/path/csharp-ls"
 chmod +x "$D/path/csharp-ls"
 (
   cd "$B"
-  export DOTNET_ROOT="$B/dotnet" DOTNET_CLI_HOME="$B/dotnet-home" NUGET_PACKAGES="$B/nuget" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+  . "$B/dotnet.env"
   "$B/dotnet/dotnet" tool uninstall csharp-ls --tool-path "$B/csharp-ls" >/dev/null 2>&1 || true
   "$B/dotnet/dotnet" tool install csharp-ls --version "$CSHARP_LS" --tool-path "$B/csharp-ls" \
     --add-source "$B/csharp-ls-package"
