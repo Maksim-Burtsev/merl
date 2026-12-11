@@ -55,16 +55,16 @@ rm -rf "$B/ruby"
 mkdir -p "$B/ruby"
 tar -xzf "$B/ruby.tar.gz" -C "$B/ruby"
 cp "$HERE/servers/Gemfile" "$HERE/servers/Gemfile.lock" "$B/"
-ruby_env="GEM_HOME=$B/ruby-gems GEM_PATH=$B/ruby-gems GEM_SPEC_CACHE=$B/ruby-gems/specs BUNDLE_USER_HOME=$B/ruby-bundle SOLARGRAPH_CACHE=$B/solargraph-cache"
-ruby_path="$B/ruby-gems/bin:$B/ruby/portable-ruby/$RUBY/bin"
-env $ruby_env BUNDLE_GEMFILE="$B/Gemfile" BUNDLE_FROZEN=true PATH="$ruby_path:$PATH" bundle install --quiet
+ruby_env=$(printf 'export GEM_HOME="%s/ruby-gems" GEM_PATH="%s/ruby-gems" GEM_SPEC_CACHE="%s/ruby-gems/specs" BUNDLE_USER_HOME="%s/ruby-bundle" SOLARGRAPH_CACHE="%s/solargraph-cache" PATH="%s/ruby-gems/bin:%s/ruby/portable-ruby/%s/bin:$PATH"' \
+  "$B" "$B" "$B" "$B" "$B" "$B" "$B" "$RUBY")
+(eval "$ruby_env" && BUNDLE_GEMFILE="$B/Gemfile" BUNDLE_FROZEN=true bundle install --quiet)
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
 ln -sfn ../lsp-bench/gopls "$D/path/gopls"
 ln -sfn ../lsp-bench/dart-sdk/bin/dart "$D/path/dart"
 rm -f "$D/path/lua-language-server"
 printf '#!/bin/sh\nexec "%s/lua-language-server/bin/lua-language-server" "$@"\n' "$B" > "$D/path/lua-language-server"
 chmod +x "$D/path/lua-language-server"
-printf '#!/bin/sh\nexport %s PATH="%s:$PATH"\nexec solargraph "$@"\n' "$ruby_env" "$ruby_path" > "$D/path/solargraph"
+printf '#!/bin/sh\n%s\nexec solargraph "$@"\n' "$ruby_env" > "$D/path/solargraph"
 chmod +x "$D/path/solargraph"
 ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
