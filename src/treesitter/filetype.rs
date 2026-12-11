@@ -256,7 +256,7 @@ pub fn php(path: &Path) -> bool {
             .is_some_and(|e| EXTENSIONS.contains(&e))
 }
 
-fn ruby(path: &Path) -> bool {
+pub fn ruby(path: &Path) -> bool {
     const EXTENSIONS: &[&str] = &["rb", "rbi", "rjs", "ru", "gemspec", "rake"];
     const NAMES: &[&str] = &[
         "Brewfile",

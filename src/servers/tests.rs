@@ -47,6 +47,7 @@ const BASH: &Language = &LANGUAGES[6];
 const SWIFT: &Language = &LANGUAGES[7];
 const PHP: &Language = &LANGUAGES[8];
 const DART: &Language = &LANGUAGES[9];
+const RUBY: &Language = &LANGUAGES[10];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -311,6 +312,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "sourcekit-lsp",
         "intelephense",
         "dart",
+        "solargraph",
     ] {
         program(&dir.join("bin").join(name));
     }
@@ -350,6 +352,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         (BASH, "bash-language-server", &["start"]),
         (PHP, "intelephense", &["--stdio"]),
         (DART, "dart", &["language-server"]),
+        (RUBY, "solargraph", &["stdio"]),
     ] {
         let s = server(find(lang, &project, &m));
         assert_eq!(
@@ -364,9 +367,11 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         );
     }
     assert_eq!(
-        [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP, DART]
-            .map(|l| l.ready == Ready::Quiescent),
-        [false, true, false, false, false, false, false, false, false],
+        (LANGUAGES.iter())
+            .filter(|l| l.ready == Ready::Quiescent)
+            .map(|l| l.name)
+            .collect::<Vec<_>>(),
+        ["Rust"],
         "rust-analyzer alone is asked once quiescent, the others once initialized"
     );
     let not_utf8: &OsStr =
@@ -430,7 +435,7 @@ fn typescript_and_javascript_are_two_names_for_one_server() {
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP, DART] {
+    for lang in LANGUAGES {
         let spec = &bench[lang.key];
         let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
             .filter_map(Value::as_str)
@@ -653,7 +658,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP or Dart files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP, Dart or Ruby files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -753,33 +758,23 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         ),
         "gopls where `go install` puts it, off PATH"
     );
-    std::fs::create_dir_all(dir.join("Sources/App")).unwrap();
-    std::fs::write(dir.join("Sources/App/main.swift"), "print(1)\n").unwrap();
-    program(&dir.join("bin/sourcekit-lsp"));
-    assert_eq!(
-        listing(&dir.join("Sources"), false, &m),
-        format!(
-            "Swift      sourcekit-lsp  {}\n",
-            dir.join("bin/sourcekit-lsp").display()
-        )
-    );
-    std::fs::create_dir_all(dir.join("dart/lib")).unwrap();
-    std::fs::write(dir.join("dart/lib/main.dart"), "void main() {}\n").unwrap();
-    program(&dir.join("bin/dart"));
-    assert_eq!(
-        listing(&dir.join("dart"), false, &m),
-        format!("Dart       dart  {}\n", dir.join("bin/dart").display())
-    );
-    std::fs::create_dir_all(dir.join("scripts")).unwrap();
-    std::fs::write(dir.join("scripts/install.sh"), "\n").unwrap();
-    program(&dir.join("bin/bash-language-server"));
-    assert_eq!(
-        listing(&dir.join("scripts"), false, &m),
-        format!(
-            "Bash       bash-language-server  {}\n",
-            dir.join("bin/bash-language-server").display()
-        )
-    );
+    for (folder, file, name, server) in [
+        ("Sources", "App/main.swift", "Swift", "sourcekit-lsp"),
+        ("dart", "lib/main.dart", "Dart", "dart"),
+        ("gem", "Gemfile", "Ruby", "solargraph"),
+        ("scripts", "install.sh", "Bash", "bash-language-server"),
+        ("web", "index.php", "PHP", "intelephense"),
+    ] {
+        let file = dir.join(folder).join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "\n").unwrap();
+        let path = dir.join("bin").join(server);
+        program(&path);
+        assert_eq!(
+            listing(&dir.join(folder), false, &m),
+            format!("{name:<10} {server}  {}\n", path.display())
+        );
+    }
     std::fs::create_dir_all(dir.join("nvim/lua")).unwrap();
     std::fs::write(dir.join("nvim/lua/init.lua"), "\n").unwrap();
     let mason = dir.join("home/.local/share/nvim/mason/bin/lua-language-server");
@@ -788,16 +783,6 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         listing(&dir.join("nvim"), false, &m),
         format!("Lua        lua-language-server  {}\n", mason.display()),
         "Mason's lua-language-server, off PATH"
-    );
-    std::fs::create_dir_all(dir.join("web")).unwrap();
-    std::fs::write(dir.join("web/index.php"), "<?php\n").unwrap();
-    program(&dir.join("bin/intelephense"));
-    assert_eq!(
-        listing(&dir.join("web"), false, &m),
-        format!(
-            "PHP        intelephense  {}\n",
-            dir.join("bin/intelephense").display()
-        )
     );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),
