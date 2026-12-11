@@ -54,6 +54,7 @@ pub struct Asking {
 
 pub enum Refused {
     NoServer,
+    Rooting,
     Exited(String),
 }
 
@@ -105,7 +106,11 @@ impl Servers {
         implementations: bool,
     ) -> Result<Asking, Refused> {
         let now = Instant::now();
-        let i = (self.serving(path, &text, now, true).ok().flatten()).ok_or(Refused::NoServer)?;
+        let i = match self.serving(path, &text, now, true) {
+            Ok(Some(i)) => i,
+            Ok(None) => return Err(Refused::NoServer),
+            Err(Rooting) => return Err(Refused::Rooting),
+        };
         let r = &mut self.running[i];
         r.asked = now;
         let asked = if implementations {
@@ -156,23 +161,31 @@ impl Servers {
         let Some(language) = servers::language(path, text) else {
             return Ok(None);
         };
-        if !path.starts_with(&self.top) {
+        let root = if path.starts_with(&self.top) {
+            let package = (language.key == "rust")
+                .then(|| lsp::cargo_package(path, &self.top))
+                .flatten();
+            let cargo_said = match package {
+                Some(package) => self.cargo_said(language, package)?,
+                None => None,
+            };
+            let running = (self.running.iter()).map(|r| (r.language, &r.root));
+            let idle = self.idle.iter().map(|(l, root)| (*l, root));
+            let known = running.chain(idle).filter(|(l, _)| *l == language.key);
+            let known = known.map(|(_, root)| root);
+            lsp::root(path, language.key, &self.top, known, cargo_said.as_deref())
+        } else {
             let ours =
                 (0..self.running.len()).filter(|&i| self.running[i].language == language.key);
-            return Ok(ours.max_by_key(|&i| self.running[i].asked));
-        }
-        let package = (language.key == "rust")
-            .then(|| lsp::cargo_package(path, &self.top))
-            .flatten();
-        let cargo_said = match package {
-            Some(package) => self.cargo_said(package, asked)?,
-            None => None,
+            if let Some(latest) = ours.max_by_key(|&i| self.running[i].asked) {
+                return Ok(Some(latest));
+            }
+            let idled = self.idle.iter().rev().find(|(l, _)| *l == language.key);
+            match idled {
+                Some((_, root)) if asked => root.clone(),
+                _ => return Ok(None),
+            }
         };
-        let running = (self.running.iter()).map(|r| (r.language, &r.root));
-        let idle = self.idle.iter().map(|(l, root)| (*l, root));
-        let known = running.chain(idle).filter(|(l, _)| *l == language.key);
-        let known = known.map(|(_, root)| root);
-        let root = lsp::root(path, language.key, &self.top, known, cargo_said.as_deref());
         let same = |r: &Running| r.language == language.key && r.root == root;
         if let Some(i) = self.running.iter().position(same) {
             return Ok(Some(i));
@@ -220,10 +233,21 @@ impl Servers {
         Ok(Some(self.running.len() - 1))
     }
 
-    fn cargo_said(&mut self, package: PathBuf, asked: bool) -> Result<Option<PathBuf>, Rooting> {
+    fn cargo_said(
+        &mut self,
+        language: &servers::Language,
+        package: PathBuf,
+    ) -> Result<Option<PathBuf>, Rooting> {
         let answer = match self.cargo.remove(&package) {
             Some(Cargo::Said(said)) => Err(said),
             Some(Cargo::Asking(answer)) => Ok(answer),
+            None if !matches!(
+                servers::find(language, &package, &self.machine),
+                Found::Server(_)
+            ) =>
+            {
+                return Ok(None);
+            }
             None => match servers::cargo(&self.machine) {
                 Some(cargo) => {
                     let (tell, answer) = channel();
@@ -244,7 +268,7 @@ impl Servers {
                 Ok(said) => said,
                 Err(TryRecvError::Empty) => {
                     self.cargo.insert(package, Cargo::Asking(answer));
-                    return if asked { Ok(None) } else { Err(Rooting) };
+                    return Err(Rooting);
                 }
                 Err(TryRecvError::Disconnected) => None,
             },

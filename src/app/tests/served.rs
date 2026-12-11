@@ -1,6 +1,6 @@
 use super::review_deleted::{on_deleted, orders_review};
 use super::*;
-use crate::app::served::{Asking, Servers};
+use crate::app::served::{Asking, Refused, Servers};
 use crate::lsp::tests::stand_in;
 use crate::servers::Machine;
 use crate::theme::ServerSetting;
@@ -797,6 +797,89 @@ fn roots(log: &Path) -> Vec<String> {
     roots
 }
 
+fn stand_in_cargo(dir: &Path, script: &str) -> PathBuf {
+    let bin = dir.with_extension("cargo");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("cargo"), format!("#!/bin/sh\n{script}\n")).unwrap();
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("cargo"), executable).unwrap();
+    bin
+}
+
+const PATH_MEMBER: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[workspace]\n",
+    ),
+    ("src/main.rs", "fn main() {}\n"),
+    ("util/Cargo.toml", "[package]\nname = \"util\"\n"),
+    ("util/src/lib.rs", "pub fn x() {}\n"),
+];
+
+fn slow_cargo_naming_the_top(dir: &Path) -> PathBuf {
+    let real = std::fs::canonicalize(dir).unwrap();
+    let answer = format!("{{\"workspace_root\":\"{}\"}}", real.display());
+    stand_in_cargo(dir, &format!("sleep 1\necho '{answer}'"))
+}
+
+#[test]
+fn a_crate_s_files_wait_for_cargo_without_blocking_and_d_meanwhile_starts_no_server() {
+    let (dir, a) = project_app("served-rooting", PATH_MEMBER);
+    let (mut servers, log) = rust_servers(&dir, Some(slow_cargo_naming_the_top(&dir)));
+    let util = dir.join("util/src/lib.rs");
+    let begun = Instant::now();
+    assert!(!servers.show(&util, "pub fn x() {}\n".into(), Instant::now()));
+    assert!(
+        begun.elapsed() < Duration::from_millis(500),
+        "show waited for cargo"
+    );
+    let asked = servers.ask(&util, "pub fn x() {}\n".into(), (0, 7), "x".into(), false);
+    assert!(
+        matches!(asked, Err(Refused::Rooting)),
+        "d started a server before cargo answered"
+    );
+    shown_once_rooted(&mut servers, &util);
+    until(|| opened(&log).len() == 1);
+    assert_eq!(
+        roots(&log),
+        [uri(&dir)],
+        "cargo's /private/var answer maps onto the folder's /var form"
+    );
+    drop(a);
+}
+
+#[test]
+fn a_rust_file_shown_or_asked_while_cargo_answers_opens_once_rooted() {
+    let (dir, mut a) = project_app("served-rooting-app", PATH_MEMBER);
+    let (mut machine, log) = stand_in::as_server(
+        &dir.with_extension("bin"),
+        &json!({}),
+        ("rust", "rust-analyzer"),
+    );
+    machine.toolchains.push(slow_cargo_naming_the_top(&dir));
+    a.background.servers = Some(Servers::new(dir.clone(), machine, dir.join("servers.log")));
+    d_on(&mut a, "util/src/lib.rs", "x()");
+    assert!(opened(&log).is_empty(), "opened before cargo answered");
+    tick_until(&mut a, |_| !opened(&log).is_empty());
+    assert_eq!(roots(&log), [uri(&dir)]);
+    assert_eq!(opened(&log), [uri(&dir.join("util/src/lib.rs"))]);
+}
+
+#[test]
+fn cargo_is_not_run_for_a_language_with_its_server_off() {
+    let (dir, a) = project_app("served-cargo-off", PATH_MEMBER);
+    let ran = dir.with_extension("ran");
+    let cargo = stand_in_cargo(&dir, &format!("touch {}\nexit 101", ran.display()));
+    let (mut machine, _) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    machine.config = HashMap::from([("rust".to_owned(), ServerSetting::On(false))]);
+    machine.toolchains.push(cargo);
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    assert!(servers.show(&dir.join("util/src/lib.rs"), "x\n".into(), Instant::now()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!ran.exists(), "cargo ran for a language with no server");
+    drop(a);
+}
+
 #[test]
 fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server_when_cargo_fails() {
     let (dir, a) = project_app(
@@ -809,11 +892,7 @@ fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server_when_cargo_
             ("crates/b/src/lib.rs", "pub fn b() {}\n"),
         ],
     );
-    let failing = dir.with_extension("cargo");
-    std::fs::create_dir_all(&failing).unwrap();
-    std::fs::write(failing.join("cargo"), "#!/bin/sh\nexit 101\n").unwrap();
-    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(failing.join("cargo"), executable).unwrap();
+    let failing = stand_in_cargo(&dir, "exit 101");
     let (mut servers, log) = rust_servers(&dir, Some(failing));
     for member in ["a", "b"] {
         shown_once_rooted(
@@ -937,6 +1016,33 @@ fn a_file_outside_the_opened_folder_goes_to_a_running_server_and_starts_none() {
         roots(&log),
         [uri(&dir.join("other")), uri(&dir.join("pkg"))]
     );
+    drop(a);
+}
+
+#[test]
+fn d_on_a_file_outside_the_folder_brings_back_the_server_that_idled_out() {
+    let (dir, a) = project_app(
+        "served-outside-idle",
+        &[("pkg/pyproject.toml", ""), ("pkg/m.py", "x = 1\n")],
+    );
+    let outside = dir.with_extension("site-packages").join("lib.py");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside, "x = 1\n").unwrap();
+    let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
+    };
+    drop(ask(&mut servers, &dir.join("pkg/m.py")));
+    until(|| pids(&log).len() == 1);
+    servers.tick(Instant::now() + Duration::from_secs(601), None);
+    until(|| !alive(pids(&log)[0]));
+    servers.show(&outside, "x = 1\n".into(), Instant::now());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(pids(&log).len(), 1, "a file shown started it again");
+    assert!(ask(&mut servers, &outside).is_ok());
+    until(|| pids(&log).len() == 2);
+    assert_eq!(roots(&log), [uri(&dir.join("pkg")), uri(&dir.join("pkg"))]);
     drop(a);
 }
 
