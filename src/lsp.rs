@@ -385,8 +385,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         _ => match text.lines().next().and_then(crate::treesitter::hashbang) {
             Some("node") => "javascript",
             Some("sh" | "bash")
-                if path.extension().is_none()
-                    || crate::buffer::syntax_for_info(name, false).is_none() =>
+                if path.extension().is_none() || crate::buffer::by_name(path, text).is_none() =>
             {
                 "shellscript"
             }

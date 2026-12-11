@@ -485,7 +485,7 @@ pub(crate) fn syntax_for_info(word: &str, block_names: bool) -> Option<&'static 
     Some(with_bash(found))
 }
 
-fn by_name(path: &Path, text: &str) -> Option<&'static SyntaxReference> {
+pub(crate) fn by_name(path: &Path, text: &str) -> Option<&'static SyntaxReference> {
     let set = syntaxes();
     let matlab = path.extension().is_some_and(|e| e == "m") && !crate::search::objc_m(text);
     known_name(path)

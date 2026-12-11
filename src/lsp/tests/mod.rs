@@ -95,6 +95,9 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
             "shellscript",
         ),
         ("probe-0.2", "#!/bin/sh\n", "2"),
+        (".env.local", "#!/bin/sh\n", "local"),
+        ("Makefile.in", "#!/bin/sh\n", "in"),
+        ("go.mod", "#!/bin/sh\n", "mod"),
         ("probe.x y", "", "x y"),
         (".bashrc", "", "shellscript"),
         (".bash_profile", "", "shellscript"),
@@ -115,6 +118,12 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
             "merl colours as Bash what goes to bash-language-server: {file} {first}"
         );
     }
+    let not_utf8 = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"caf\xE9.tcl");
+    assert_eq!(
+        known_language_id(Path::new(not_utf8), "#!/bin/sh\nexec tclsh \"$0\"\n"),
+        None,
+        "a Tcl name that is not UTF-8 is still Tcl"
+    );
     let s = Scratch::new("shell-root");
     let top = s.root();
     std::fs::create_dir_all(top.join("repo/.git")).unwrap();
