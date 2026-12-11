@@ -34,8 +34,11 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
     "go": set("break case chan const continue default defer else fallthrough false for func go goto if import "
               "interface iota map nil package range return select struct switch true type var".split()),
+    "bash": set("if then else elif fi case esac for select while until do done in function time coproc declare "
+                "local export readonly typeset unset return".split()),
 }
-LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go"}
+LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
+               ".sh": "shellscript", ".bash": "shellscript"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -77,7 +80,7 @@ def ensure(cache, p):
 
 def code(line, lang):
     line = re.sub(r"(\"([^\"\\]|\\.)*\"|'([^'\\]|\\.)*'|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
-    cut = line.find("#" if lang == "python" else "//")
+    cut = line.find("#" if lang in ("python", "bash") else "//")
     return line if cut < 0 else line[:cut]
 
 
@@ -788,7 +791,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go")
+    ap.add_argument("--lang", default="python,rust,typescript,go,bash")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))

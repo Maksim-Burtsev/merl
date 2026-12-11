@@ -1275,3 +1275,40 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "go");
     assert_eq!(counted(&mut a), ["jump/Go/gopls/waited"]);
 }
+
+#[test]
+fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_repository() {
+    let (dir, mut a) = project_app(
+        "served-bash",
+        &[
+            (".git/HEAD", "ref: refs/heads/master\n"),
+            ("nvm.sh", "nvm_ls() {\n  :\n}\n"),
+            (
+                "test/fast/Running nvm ls",
+                "#!/bin/sh\n\n. ../../nvm.sh\n\nnvm_ls\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let nvm = dir.join("nvm.sh");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&nvm), 0, 0)),
+        ("bash", "bash-language-server"),
+    );
+    d_on(&mut a, "test/fast/Running nvm ls", "^nvm_ls");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((nvm, 0), "nvm_ls: via bash-language-server")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "shellscript"
+    );
+    assert_eq!(counted(&mut a), ["jump/Bash/bash-language-server/waited"]);
+}

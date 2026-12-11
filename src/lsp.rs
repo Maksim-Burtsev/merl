@@ -357,10 +357,12 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "go" => "go",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "sh" | "bash" => "shellscript",
         _ if text.lines().next().is_some_and(python) => "python",
-        _ if text.lines().next().and_then(crate::treesitter::hashbang) == Some("node") => {
-            "javascript"
-        }
-        _ => return None,
+        _ => match text.lines().next().and_then(crate::treesitter::hashbang) {
+            Some("node") => "javascript",
+            Some("sh" | "bash") => "shellscript",
+            _ => return None,
+        },
     })
 }

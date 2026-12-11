@@ -86,6 +86,15 @@ pub const LANGUAGES: &[Language] = &[
         options: || Value::Null,
         settings: |_| Value::Null,
     },
+    Language {
+        name: "Bash",
+        key: "bash",
+        ids: &["shellscript"],
+        programs: &[("bash-language-server", &["start"])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| json!({ "bashIde": { "shellcheckPath": "" } }),
+    },
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];

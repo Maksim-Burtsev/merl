@@ -31,7 +31,7 @@ fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
         ("#!/usr/bin/env -S python3.12 -u\n", "python"),
         ("#!/usr/bin/python3.12\n", "python"),
         ("#!/home/u/.venv/bin/python3.11\n", "python"),
-        ("#!/bin/sh\n", ""),
+        ("#!/bin/sh\n", "shellscript"),
         ("#!/usr/bin/env pythonic\n", ""),
         ("import os\n", ""),
         ("", ""),
@@ -68,6 +68,28 @@ fn a_node_script_is_javascript_by_its_first_line() {
         language_id(Path::new("cli.ts"), "#!/usr/bin/env node\n"),
         "typescript"
     );
+}
+
+#[test]
+fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_repository() {
+    for (file, first, id) in [
+        ("install.sh", "", "shellscript"),
+        ("lib/util.bash", "", "shellscript"),
+        ("test/fast/Running nvm", "#!/bin/sh\n", "shellscript"),
+        ("bin/tool", "#!/usr/bin/env bash\nset -e\n", "shellscript"),
+        ("bin/tool", "#!/usr/bin/env -S bash -eu\n", "shellscript"),
+        ("bin/tool", "#!/bin/zsh\n", ""),
+        ("bin/tool", "#!/usr/bin/env fish\n", ""),
+        ("prompt.zsh", "", "zsh"),
+    ] {
+        assert_eq!(language_id(Path::new(file), first), id, "{file} {first}");
+    }
+    let s = Scratch::new("shell-root");
+    let top = s.root();
+    std::fs::create_dir_all(top.join(".git")).unwrap();
+    std::fs::create_dir_all(top.join("test/fast")).unwrap();
+    let file = top.join("test/fast/install.sh");
+    assert_eq!(root(&file, &top, []), top);
 }
 
 #[test]
