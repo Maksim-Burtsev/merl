@@ -767,6 +767,7 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         ("dart", "lib/main.dart", "Dart", "dart"),
         ("gem", "Gemfile", "Ruby", "solargraph"),
         ("scripts", "install.sh", "Bash", "bash-language-server"),
+        ("dotfiles", ".bashrc", "Bash", "bash-language-server"),
         ("web", "index.php", "PHP", "intelephense"),
     ] {
         let file = dir.join(folder).join(file);

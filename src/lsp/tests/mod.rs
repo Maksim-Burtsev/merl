@@ -1,4 +1,5 @@
 mod bench;
+mod reading;
 pub mod stand_in;
 mod watched;
 
@@ -94,9 +95,42 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
             "tcl",
         ),
         ("tool.pl", "#!/bin/sh\neval 'exec perl -x $0'\n", "pl"),
+        ("probe.x y", "#!/bin/sh\n", "shellscript"),
+        (
+            "test/fast/Listing versions/Running 'nvm ls 0.2' should display only 0.2.x versions",
+            "#!/bin/sh\n",
+            "shellscript",
+        ),
+        ("probe-0.2", "#!/bin/sh\n", "2"),
+        (".env.local", "#!/bin/sh\n", "local"),
+        ("Makefile.in", "#!/bin/sh\n", "in"),
+        ("go.mod", "#!/bin/sh\n", "mod"),
+        ("probe.x y", "", "x y"),
+        (".bashrc", "", "shellscript"),
+        (".bash_profile", "", "shellscript"),
+        (".bash_logout", "", "shellscript"),
+        (".bash_aliases", "", "shellscript"),
+        (".profile", "", "shellscript"),
+        ("etc/bash.bashrc", "", "bashrc"),
+        ("bashrc", "", ""),
+        (".bash-profile", "", ""),
+        (".bash_history", "", ""),
+        (".zshrc", "", ""),
+        (".zprofile", "", ""),
     ] {
         assert_eq!(language_id(Path::new(file), first), id, "{file} {first}");
+        let colours = crate::buffer::Buffer::from_bytes(file.into(), first.as_bytes());
+        assert!(
+            id != "shellscript" || colours.language() == Some("Bourne Again Shell (bash)"),
+            "merl colours as Bash what goes to bash-language-server: {file} {first}"
+        );
     }
+    let not_utf8 = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"caf\xE9.tcl");
+    assert_eq!(
+        known_language_id(Path::new(not_utf8), "#!/bin/sh\nexec tclsh \"$0\"\n"),
+        None,
+        "a Tcl name that is not UTF-8 is still Tcl"
+    );
     let s = Scratch::new("shell-root");
     let top = s.root();
     std::fs::create_dir_all(top.join("repo/.git")).unwrap();
