@@ -287,6 +287,23 @@ def selftest():
         got = press(pane, top)
         assert (got["outcome"], got["listed"], len(got["places"]), pane.sent[-1]) == ("list", 3, 3, ("Escape",)), \
             "a list is read off its rows and closed"
+        half = "x\nsrc/b.py  3:5  [code]  get: via pyright, 3\n"
+        whole = picker + "src/b.py  3:5  [code]  get: via pyright, 3 declarations\n"
+        got = press(Scripted([half, whole, whole, whole]), top)
+        assert (got["outcome"], got["listed"], len(got["places"])) == ("list", 3, 3), \
+            "a status line tmux caught half drawn is read only once it stays the same (#1775)"
+        assert press(Scripted(half), top)["outcome"] == "jump", "one that stays so is merl's answer, a jump"
+        box = whole.split("\n")
+        drawn = lambda n: "\n".join(box[:n]) + "\n" + box[-2] + "\n"
+        for first in ([drawn(1), drawn(4), drawn(7)], ["x\n" + box[-2] + "\n"] * 2 + [drawn(1)]):
+            got = press(Scripted([*first, whole, whole, whole]), top)
+            assert (got["listed"], len(got["places"])) == (3, 3), "a box is read once its title and rows stay the same"
+        pane = Scripted([half, whole, whole, whole])
+        until = pane.until
+        pane.until = lambda done, within: until(lambda s, screen: time.sleep(0.05) or done(s, screen), within)
+        begun = time.monotonic()
+        assert press(pane, top)["seen_us"] < 0.75 * (time.monotonic() - begun) * 1e6, \
+            "the answer is timed at the first of the polls that agree"
         assert pressing(Scripted(), top, [("src/r.rs", 0, 3)], 0, -1) == ([], []), "a cursor after the deadline"
         pane = Scripted("x\nsrc/b.py  3:5  [code]\n", "x\nsrc/b.py  3:5  [code]  get: via pyright\n")
         got = pressed_after(pane, top, ("src/b.py", 3, 5, ""), time.monotonic() - 0.1, 0.3)
@@ -511,10 +528,15 @@ def misplaced(seen, want):
 def press(pane, top, inserted=None):
     begun = time.monotonic()
     pane.keys("d")
-    answered = lambda s, screen: s and s[3] and not s[3].startswith(SEARCHING) and (
-        outcome(s[3]) != "list" or TITLE.search(screen))
+    seen = []
+
+    def answered(s, screen):
+        seen.append(((s, bool(TITLE.search(screen)), listed(screen)), time.monotonic()))
+        return s and s[3] and not s[3].startswith(SEARCHING) and [k for k, _ in seen[-3:]] == [seen[-1][0]] * 3 and (
+            outcome(s[3]) != "list" or TITLE.search(screen))
+
     screen = pane.until(answered, ANSWER_WITHIN)
-    took = int((time.monotonic() - begun) * 1e6)
+    took = int(((seen[-3][1] if screen else time.monotonic()) - begun) * 1e6)
     if screen is None:
         return {"outcome": "unread", "said": "no answer on the screen", "seen_us": took, "places": []}
     path, line, col, said = status(screen)

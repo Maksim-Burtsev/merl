@@ -49,6 +49,11 @@ KEYWORDS = {
                  "init inout internal is lazy let mutating nil nonmutating open operator override private "
                  "protocol public repeat rethrows return self Self some static struct subscript super switch "
                  "throw throws true try typealias var weak where while".split()),
+    "dart": set("abstract as assert async await base break case catch class const continue covariant default "
+                "deferred do dynamic else enum export extends extension external factory false final finally for "
+                "get hide if implements import in interface is late library mixin new null of on operator part "
+                "required rethrow return sealed set show static super switch sync this throw true try typedef var "
+                "void when while with yield".split()),
     "csharp": set("abstract as async await base bool break byte case catch char checked class const continue "
                   "decimal default delegate do double else enum event explicit extern false finally fixed float "
                   "for foreach get goto if implicit in init int interface internal is lock long namespace new null "
@@ -59,7 +64,7 @@ KEYWORDS = {
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
                ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
-               ".cs": "csharp"}
+               ".dart": "dart", ".cs": "csharp"}
 COMMENT = {"python": "#", "lua": "--"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
@@ -136,7 +141,8 @@ def draw(root, lang, ext, seed, n):
 def server_env(home):
     real = os.path.expanduser("~")
     env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
-    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go")):
+    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go"),
+                        ("PUB_CACHE", ".pub-cache")):
         env[key] = os.environ.get(key, os.path.join(real, folder))
     return [[k, v] for k, v in {**env, "HOME": home}.items()]
 
@@ -150,6 +156,12 @@ def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
     return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
+
+
+def prepare(spec, servers, clone, home):
+    if "prepare" in spec:
+        subprocess.run([os.path.join(servers, spec["prepare"][0]), *spec["prepare"][1:]], cwd=clone,
+                       env=dict(server_env(home)), check=True, stdout=subprocess.DEVNULL)
 
 
 class Meter:
@@ -422,10 +434,27 @@ def selftest():
     nan, limits = float("nan"), {"again_p90_ms_over_bare": 50, "first_p90_ms_over_bare": 250}
     assert slower("p", "merl pressed", {"again_p90": nan, "first_p90": 3}, {"again_p90": 1, "first_p90": 3},
                   limits) == ["p: merl pressed again_p90 nan ms, bare 1 ms"], "no time where bare has one is a failure"
-    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH"} <= dict(
+    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH", "PUB_CACHE"} <= dict(
         server_env("/h")).keys(), "every player's servers see the bench's HOME and the real toolchains"
     assert [servers_path(e) for e in ({"MERL_LSP_SERVERS": "/s/path"}, {"MERL_LSP_SERVERS_HOME": "/s"})] == [
         "/s/path", "/s/path"], "run finds the installer's folder by the installer's variable"
+    with tempfile.TemporaryDirectory() as d:
+        clone, servers = os.path.join(d, "clone"), os.path.join(d, "servers")
+        os.makedirs(clone)
+        os.makedirs(servers)
+        with open(os.path.join(servers, "tool"), "w") as f:
+            f.write('#!/bin/sh\nprintf "%s %s %s" "$PWD" "$HOME" "$1" > got\ntest "$1" = ok\n')
+        os.chmod(os.path.join(servers, "tool"), 0o755)
+        prepare({"cmd": ["server"]}, servers, clone, "/h")
+        assert not os.path.exists(os.path.join(clone, "got")), "a row with no prepare runs nothing"
+        prepare({"prepare": ["tool", "ok"]}, servers, clone, "/h")
+        assert open(os.path.join(clone, "got")).read() == f"{os.path.realpath(clone)} /h ok", \
+            "prepare runs the servers folder's program in the clone, under the bench's HOME"
+        try:
+            prepare({"prepare": ["tool", "no"]}, servers, clone, "/h")
+            raise AssertionError("a failed prepare must stop the project")
+        except subprocess.CalledProcessError:
+            pass
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
@@ -829,7 +858,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,csharp")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart,csharp")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
@@ -865,6 +894,7 @@ def main():
         def work():
             spec = specs[p["lang"]]
             clone = ensure(cache, p)
+            prepare(spec, a.servers, clone, os.path.join(cache, "home", "prepare"))
             cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
             shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
             print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")

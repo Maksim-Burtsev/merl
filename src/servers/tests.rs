@@ -46,7 +46,20 @@ const LUA: &Language = &LANGUAGES[5];
 const BASH: &Language = &LANGUAGES[6];
 const SWIFT: &Language = &LANGUAGES[7];
 const PHP: &Language = &LANGUAGES[8];
-const CSHARP: &Language = &LANGUAGES[9];
+const DART: &Language = &LANGUAGES[9];
+const CSHARP: &Language = &LANGUAGES[10];
+const MEASURED: [&Language; 10] = [
+    PYTHON,
+    RUST,
+    &TYPESCRIPT,
+    GO,
+    LUA,
+    BASH,
+    SWIFT,
+    PHP,
+    DART,
+    CSHARP,
+];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -310,6 +323,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "bash-language-server",
         "sourcekit-lsp",
         "intelephense",
+        "dart",
         "csharp-ls",
     ] {
         program(&dir.join("bin").join(name));
@@ -343,35 +357,32 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         }),
         "vtsls's the same, and no pythonPath beside the project's venv"
     );
-    for (lang, name) in [
-        (GO, "gopls"),
-        (LUA, "lua-language-server"),
-        (SWIFT, "sourcekit-lsp"),
-        (CSHARP, "csharp-ls"),
+    for (lang, name, args) in [
+        (GO, "gopls", &[][..]),
+        (LUA, "lua-language-server", &[]),
+        (SWIFT, "sourcekit-lsp", &[]),
+        (BASH, "bash-language-server", &["start"]),
+        (PHP, "intelephense", &["--stdio"]),
+        (DART, "dart", &["language-server"]),
+        (CSHARP, "csharp-ls", &[]),
     ] {
         let s = server(find(lang, &project, &m));
         assert_eq!(
-            (s.name.as_str(), s.args.as_slice(), s.options, s.settings),
-            (name, &[][..], Value::Null, Value::Null),
-            "{name} as it comes: its defaults are what was measured"
+            (s.name.as_str(), s.args, s.options, s.settings),
+            (
+                name,
+                args.iter().map(OsString::from).collect::<Vec<_>>(),
+                Value::Null,
+                Value::Null
+            ),
+            "{name} as it comes, as the bench's referees start it: what was measured"
         );
     }
-    let bash = server(find(BASH, &project, &m));
     assert_eq!(
-        (bash.args, bash.options, bash.settings),
-        (vec![OsString::from("start")], Value::Null, Value::Null),
-        "bash-language-server as it comes, as the bench's referees start it"
-    );
-    let php = server(find(PHP, &project, &m));
-    assert_eq!(
-        (php.args, php.options, php.settings),
-        (vec![OsString::from("--stdio")], Value::Null, Value::Null),
-        "intelephense as it comes, with no licence key and no storage path: what was measured"
-    );
-    assert_eq!(
-        [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP, CSHARP]
-            .map(|l| l.ready == Ready::Quiescent),
-        [false, true, false, false, false, false, false, false, false],
+        MEASURED.map(|l| l.ready == Ready::Quiescent),
+        [
+            false, true, false, false, false, false, false, false, false, false
+        ],
         "rust-analyzer alone is asked once quiescent, the others once initialized"
     );
     let not_utf8: &OsStr =
@@ -435,7 +446,7 @@ fn typescript_and_javascript_are_two_names_for_one_server() {
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, SWIFT, PHP, CSHARP] {
+    for lang in MEASURED {
         let spec = &bench[lang.key];
         let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
             .filter_map(Value::as_str)
@@ -658,7 +669,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP or C# files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP, Dart or C# files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -768,6 +779,13 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
             dir.join("bin/sourcekit-lsp").display()
         )
     );
+    std::fs::create_dir_all(dir.join("dart/lib")).unwrap();
+    std::fs::write(dir.join("dart/lib/main.dart"), "void main() {}\n").unwrap();
+    program(&dir.join("bin/dart"));
+    assert_eq!(
+        listing(&dir.join("dart"), false, &m),
+        format!("Dart       dart  {}\n", dir.join("bin/dart").display())
+    );
     std::fs::create_dir_all(dir.join("scripts")).unwrap();
     std::fs::write(dir.join("scripts/install.sh"), "\n").unwrap();
     program(&dir.join("bin/bash-language-server"));
@@ -790,13 +808,11 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
     std::fs::create_dir_all(dir.join("web")).unwrap();
     std::fs::write(dir.join("web/index.php"), "<?php\n").unwrap();
     program(&dir.join("bin/intelephense"));
-    std::fs::write(dir.join("web/Api.cs"), "\n").unwrap();
-    program(&dir.join("bin/csharp-ls"));
     assert_eq!(
         listing(&dir.join("web"), false, &m),
         format!(
-            "PHP        intelephense  {b}/intelephense\nC#         csharp-ls  {b}/csharp-ls\n",
-            b = dir.join("bin").display()
+            "PHP        intelephense  {}\n",
+            dir.join("bin/intelephense").display()
         )
     );
     assert_eq!(
@@ -810,6 +826,23 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
 ",
             zed(&dir).display(),
             d = dir.display()
+        )
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_listing_names_csharp_ls_for_a_folder_of_c_sharp_files() {
+    let dir = scratch("listing-csharp");
+    let m = machine(&dir, &["bin"]);
+    std::fs::create_dir_all(dir.join("api")).unwrap();
+    std::fs::write(dir.join("api/Program.cs"), "\n").unwrap();
+    program(&dir.join("bin/csharp-ls"));
+    assert_eq!(
+        listing(&dir.join("api"), false, &m),
+        format!(
+            "C#         csharp-ls  {}\n",
+            dir.join("bin/csharp-ls").display()
         )
     );
     std::fs::remove_dir_all(&dir).unwrap();

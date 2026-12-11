@@ -77,6 +77,16 @@ php	https://github.com/symfony/console.git
 php	https://github.com/sebastianbergmann/phpunit.git
 php	https://github.com/koel/koel.git
 php	https://github.com/doctrine/dbal.git
+dart	https://github.com/dart-lang/dart_style.git
+dart	https://github.com/dart-lang/args.git
+dart	https://github.com/dart-lang/markdown.git
+dart	https://github.com/google/protobuf.dart.git
+dart	https://github.com/dart-lang/test.git
+dart	https://github.com/dart-lang/mockito.git
+dart	https://github.com/dart-lang/build.git
+dart	https://github.com/sass/dart-sass.git
+dart	https://github.com/dart-lang/dartdoc.git
+dart	https://github.com/dart-lang/pana.git
 csharp	https://github.com/App-vNext/Polly.git
 csharp	https://github.com/AutoMapper/AutoMapper.git
 csharp	https://github.com/serilog/serilog.git

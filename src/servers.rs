@@ -123,6 +123,15 @@ pub const LANGUAGES: &[Language] = &[
         settings: |_| Value::Null,
     },
     Language {
+        name: "Dart",
+        key: "dart",
+        ids: &["dart"],
+        programs: &[("dart", &["language-server"])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
+    Language {
         name: "C#",
         key: "csharp",
         ids: &["csharp"],
