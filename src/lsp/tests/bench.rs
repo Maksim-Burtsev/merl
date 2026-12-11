@@ -1,8 +1,9 @@
 use super::{LONG, Scratch};
-use crate::lsp::{Failed, Launch, Place, Ready, Server, language_id, root, wire};
+use crate::lsp::{Failed, Launch, Place, Ready, Server, cargo_package, language_id, root, wire};
+use crate::servers::{Machine, cargo_workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -153,12 +154,22 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
     };
     let begun = Instant::now();
     let mut servers: BTreeMap<PathBuf, Server> = BTreeMap::new();
+    let machine = Machine::here(HashMap::new());
+    let cargo = crate::servers::cargo(&machine);
+    let mut cargo_said: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut out = std::fs::File::create(&job.out).unwrap();
     for (name, line, col) in &job.cursors {
         let file = job.top.join(name);
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let id = language_id(&file, &text);
-        let root = root(&file, id, &job.top, servers.keys());
+        let package = (id == "rust")
+            .then(|| cargo_package(&file, &job.top))
+            .flatten();
+        let said = package.and_then(|p| {
+            let ask = || (cargo.as_ref()).and_then(|c| cargo_workspace(c, &p, &job.top, &machine));
+            cargo_said.entry(p.clone()).or_insert_with(ask).clone()
+        });
+        let root = root(&file, id, &job.top, servers.keys(), said.as_deref());
         let server = servers
             .entry(root.clone())
             .or_insert_with(|| Server::start(launch(), &root, job.log.clone()));

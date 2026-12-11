@@ -658,12 +658,16 @@ fn no_server_is_left_once_merl_quits_or_panics() {
     }
 }
 
+fn nested(n: usize) -> String {
+    (1..=n).map(|k| format!("p{k}/")).collect()
+}
+
 fn projects(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
     let files: Vec<(String, &str)> = (1..=4)
         .flat_map(|n| {
             [
-                (format!("p{n}/pyproject.toml"), ""),
-                (format!("p{n}/m.py"), "x = 1\n"),
+                (format!("{}pyproject.toml", nested(n)), ""),
+                (format!("{}m.py", nested(n)), "x = 1\n"),
             ]
         })
         .collect();
@@ -674,11 +678,15 @@ fn projects(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
 }
 
 fn shown(servers: &mut Servers, dir: &Path, n: usize, now: Instant) {
-    servers.show(&dir.join(format!("p{n}/m.py")), "x = 1\n".into(), now);
+    servers.show(
+        &dir.join(format!("{}m.py", nested(n))),
+        "x = 1\n".into(),
+        now,
+    );
 }
 
 fn asked_in(servers: &mut Servers, dir: &Path, n: usize) -> Asking {
-    let path = dir.join(format!("p{n}/m.py"));
+    let path = dir.join(format!("{}m.py", nested(n)));
     let Ok(asking) = servers.ask(&path, "x = 1\n".into(), (0, 0), "x".into(), false) else {
         panic!("no server for p{n}");
     };
@@ -686,7 +694,7 @@ fn asked_in(servers: &mut Servers, dir: &Path, n: usize) -> Asking {
 }
 
 #[test]
-fn a_fourth_server_stops_the_one_asked_longest_ago() {
+fn a_fourth_nested_project_stops_the_server_asked_longest_ago() {
     let (dir, mut a, log) = projects("fourth", &json!({}));
     let servers = a.background.servers.as_mut().unwrap();
     let now = Instant::now();
@@ -763,8 +771,34 @@ fn opened(log: &Path) -> Vec<String> {
         .collect()
 }
 
+fn rust_servers(dir: &Path, cargo: Option<PathBuf>) -> (Servers, PathBuf) {
+    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    let python = machine.config.remove("python").unwrap();
+    machine.config.insert("rust".to_owned(), python);
+    machine.toolchains.extend(cargo);
+    let servers = Servers::new(dir.to_path_buf(), machine, dir.join("servers.log"));
+    (servers, log)
+}
+
+fn shown_once_rooted(servers: &mut Servers, file: &Path) {
+    let gives_up = Instant::now() + Duration::from_secs(30);
+    while !servers.show(file, "pub fn x() {}\n".into(), Instant::now()) {
+        assert!(Instant::now() < gives_up, "{} never rooted", file.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn roots(log: &Path) -> Vec<String> {
+    let mut roots: Vec<String> = (got(log).iter())
+        .filter(|m| m["method"] == "initialize")
+        .map(|m| m["params"]["rootUri"].as_str().unwrap().to_owned())
+        .collect();
+    roots.sort();
+    roots
+}
+
 #[test]
-fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server() {
+fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server_when_cargo_fails() {
     let (dir, a) = project_app(
         "served-workspace",
         &[
@@ -775,38 +809,130 @@ fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server() {
             ("crates/b/src/lib.rs", "pub fn b() {}\n"),
         ],
     );
-    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
-    let python = machine.config.remove("python").unwrap();
-    machine.config.insert("rust".to_owned(), python);
-    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
-    let now = Instant::now();
+    let failing = dir.with_extension("cargo");
+    std::fs::create_dir_all(&failing).unwrap();
+    std::fs::write(failing.join("cargo"), "#!/bin/sh\nexit 101\n").unwrap();
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(failing.join("cargo"), executable).unwrap();
+    let (mut servers, log) = rust_servers(&dir, Some(failing));
     for member in ["a", "b"] {
-        let file = dir.join(format!("crates/{member}/src/lib.rs"));
-        servers.show(&file, "pub fn x() {}\n".into(), now);
+        shown_once_rooted(
+            &mut servers,
+            &dir.join(format!("crates/{member}/src/lib.rs")),
+        );
     }
     until(|| opened(&log).len() == 2);
-    assert_eq!(pids(&log).len(), 1, "{:?}", opened(&log));
+    assert_eq!(roots(&log), [uri(&dir)], "{:?}", opened(&log));
     drop(a);
 }
 
 #[test]
-fn a_nested_project_s_file_goes_to_the_server_running_above_it() {
+fn a_nested_project_gets_a_server_of_its_own_in_either_order() {
+    for (n, order) in [["m.py", "tools/n.py"], ["tools/n.py", "m.py"]]
+        .iter()
+        .enumerate()
+    {
+        let (dir, a) = project_app(
+            &format!("served-nested-{n}"),
+            &[
+                ("pyproject.toml", ""),
+                ("m.py", "x = 1\n"),
+                ("tools/pyproject.toml", ""),
+                ("tools/n.py", "y = 2\n"),
+            ],
+        );
+        let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+        let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+        for file in order {
+            servers.show(&dir.join(file), "x = 1\n".into(), Instant::now());
+        }
+        until(|| opened(&log).len() == 2);
+        let both = [uri(&dir), uri(&dir.join("tools"))];
+        assert_eq!(roots(&log), both, "{order:?}");
+        drop(a);
+    }
+}
+
+#[test]
+fn a_rust_file_s_root_is_cargo_s_workspace_root_in_either_order() {
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nedition = \"2021\"\n");
+    let app = format!(
+        "{}\n[dependencies]\nutil = {{ path = \"util\" }}\n\n[workspace]\nexclude = [\"old\"]\n",
+        package("app")
+    );
+    let fuzz = format!("{}\n[workspace]\n", package("fuzz"));
+    let files = [
+        ("src/main.rs", "fn main() {}\n"),
+        ("util/src/lib.rs", "pub fn u() {}\n"),
+        ("old/src/lib.rs", "pub fn o() {}\n"),
+        ("fuzz/src/lib.rs", "pub fn f() {}\n"),
+    ];
+    let cargo = PathBuf::from(std::env::var_os("CARGO").expect("tests run by cargo"));
+    for reversed in [false, true] {
+        let (dir, a) = project_app(
+            &format!("served-cargo-{reversed}"),
+            &[
+                ("Cargo.toml", app.as_str()),
+                ("util/Cargo.toml", package("util").as_str()),
+                ("old/Cargo.toml", package("old").as_str()),
+                ("fuzz/Cargo.toml", fuzz.as_str()),
+                files[0],
+                files[1],
+                files[2],
+                files[3],
+            ],
+        );
+        let (mut servers, log) = rust_servers(&dir, cargo.parent().map(Path::to_path_buf));
+        let mut order: Vec<&str> = files.iter().map(|(f, _)| *f).collect();
+        if reversed {
+            order.reverse();
+        }
+        for file in &order {
+            shown_once_rooted(&mut servers, &dir.join(file));
+        }
+        until(|| opened(&log).len() == 4);
+        let three = [uri(&dir), uri(&dir.join("fuzz")), uri(&dir.join("old"))];
+        assert_eq!(
+            roots(&log),
+            three,
+            "{order:?}: util, a path dependency, on the top server; old, excluded, and fuzz, a [workspace] of its own, on theirs"
+        );
+        drop(a);
+    }
+}
+
+#[test]
+fn a_file_outside_the_opened_folder_goes_to_a_running_server_and_starts_none() {
     let (dir, a) = project_app(
-        "served-nested",
+        "served-outside",
         &[
-            ("pyproject.toml", ""),
-            ("m.py", "x = 1\n"),
-            ("tools/pyproject.toml", ""),
-            ("tools/n.py", "y = 2\n"),
+            ("pkg/pyproject.toml", ""),
+            ("pkg/m.py", "x = 1\n"),
+            ("other/pyproject.toml", ""),
+            ("other/n.py", "x = 1\n"),
         ],
     );
+    let outside = dir.with_extension("site-packages").join("lib.py");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside, "x = 1\n").unwrap();
     let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
     let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
-    let now = Instant::now();
-    servers.show(&dir.join("m.py"), "x = 1\n".into(), now);
-    servers.show(&dir.join("tools/n.py"), "y = 2\n".into(), now);
-    until(|| opened(&log).len() == 2);
-    assert_eq!(pids(&log).len(), 1, "{:?}", opened(&log));
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
+    };
+    servers.show(&outside, "x = 1\n".into(), Instant::now());
+    assert!(ask(&mut servers, &outside).is_err(), "no server runs yet");
+    for file in ["pkg/m.py", "other/n.py"] {
+        drop(ask(&mut servers, &dir.join(file)));
+    }
+    servers.show(&outside, "x = 1\n".into(), Instant::now());
+    assert!(ask(&mut servers, &outside).is_ok());
+    until(|| opened(&log).len() == 3);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        roots(&log),
+        [uri(&dir.join("other")), uri(&dir.join("pkg"))]
+    );
     drop(a);
 }
 
@@ -992,7 +1118,7 @@ fn a_file_left_for_a_binary_one_is_closed_and_opened_again_on_return() {
 #[test]
 fn a_file_left_for_another_project_is_closed_in_its_own_server() {
     let (dir, mut a, log) = projects("left-other", &json!({}));
-    let (p1, p2) = (dir.join("p1/m.py"), dir.join("p2/m.py"));
+    let (p1, p2) = (dir.join("p1/m.py"), dir.join("p1/p2/m.py"));
     shown_once(&mut a, &log, &p1);
     shown_once(&mut a, &log, &p2);
     a.jump_to(&p1, 1);

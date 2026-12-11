@@ -420,8 +420,9 @@ impl App {
             return;
         };
         let text = self.served_text();
-        if let Some(servers) = &mut self.background.servers {
-            servers.show(&at.0, text, now);
+        if let Some(servers) = &mut self.background.servers
+            && servers.show(&at.0, text, now)
+        {
             servers.synced = Some(at);
         }
     }

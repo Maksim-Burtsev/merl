@@ -310,6 +310,44 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     }
 }
 
+pub fn cargo(machine: &Machine) -> Option<PathBuf> {
+    places(machine).iter().find_map(|p| p.find("cargo"))
+}
+
+pub fn cargo_workspace(
+    cargo: &Path,
+    package: &Path,
+    top: &Path,
+    machine: &Machine,
+) -> Option<PathBuf> {
+    let out = std::process::Command::new(cargo)
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--manifest-path",
+        ])
+        .arg(package.join("Cargo.toml"))
+        .current_dir(package)
+        .env_clear()
+        .envs(
+            (machine.env.iter())
+                .filter(|(k, _)| !STRIPPED.iter().any(|s| k == s))
+                .map(|(k, v)| (k, v)),
+        )
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let metadata: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let real = canonicalize(Path::new(metadata["workspace_root"].as_str()?)).ok()?;
+    (package.ancestors())
+        .take_while(|d| d.starts_with(top))
+        .find(|d| canonicalize(d).is_ok_and(|d| d == real))
+        .map(Path::to_path_buf)
+}
+
 fn places(machine: &Machine) -> Vec<Place> {
     let path = machine.var("PATH").map(std::env::split_paths);
     let mut folders: Vec<PathBuf> = path.into_iter().flatten().collect();

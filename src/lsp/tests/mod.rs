@@ -21,7 +21,13 @@ fn root<'a>(
     top: &Path,
     running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
 ) -> PathBuf {
-    super::root(file, language_id(file, ""), top, running_for_its_language)
+    super::root(
+        file,
+        language_id(file, ""),
+        top,
+        running_for_its_language,
+        None,
+    )
 }
 
 #[test]
@@ -51,7 +57,7 @@ fn a_script_is_python_by_its_first_line_and_roots_at_its_project() {
     std::fs::write(top.join("pkg/pyproject.toml"), "").unwrap();
     let script = top.join("pkg/bin/tool");
     let id = language_id(&script, python);
-    assert_eq!(super::root(&script, id, &top, []), top.join("pkg"));
+    assert_eq!(super::root(&script, id, &top, [], None), top.join("pkg"));
 }
 
 #[test]
@@ -221,7 +227,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         "node_modules/@types/node/fs.d.ts",
     ] {
         assert_eq!(
-            super::root(&top.join(dependency), "typescript", &top, [&api]),
+            super::root(&top.join(dependency), "typescript", &top, [&api], None),
             top,
             "{dependency}: a package in node_modules is never a root of its own"
         );
@@ -230,7 +236,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
     touch("node_modules/node-gyp/gyp/pyproject.toml");
     let gyp = top.join("node_modules/node-gyp/gyp/pylib/gyp/input.py");
     assert_eq!(
-        super::root(&gyp, "python", &top, []),
+        super::root(&gyp, "python", &top, [], None),
         top,
         "in every language"
     );
@@ -241,7 +247,8 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
             &inside.join("packages/core/index.ts"),
             "typescript",
             &inside,
-            []
+            [],
+            None
         ),
         inside.join("packages/core"),
         "unless merl was opened inside node_modules"
@@ -976,20 +983,60 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
 }
 
 #[test]
-fn a_file_under_a_running_root_goes_to_that_server() {
+fn a_file_with_a_manifest_above_it_goes_to_its_own_root_whatever_runs_above_it() {
     let s = Scratch::new("running");
     let top = s.root();
     let nested = top.join("examples/x");
-    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(nested.join("scripts")).unwrap();
+    std::fs::create_dir_all(top.join(".git")).unwrap();
     std::fs::write(top.join("pyproject.toml"), "").unwrap();
     std::fs::write(nested.join("pyproject.toml"), "").unwrap();
     let (inner, outer) = (nested.join("a.py"), top.join("b.py"));
     assert_eq!(root(&inner, &top, []), nested);
-    assert_eq!(root(&inner, &top, [&top]), top);
+    assert_eq!(root(&inner, &top, [&top]), nested);
     assert_eq!(root(&outer, &top, [&nested]), top);
-    assert_eq!(root(&inner, &top, [&top, &nested]), nested);
     assert_eq!(root(&inner, &top, [&nested, &top]), nested);
-    assert_eq!(root(&inner, &nested, [&top]), nested);
+    let rust = nested.join("scripts/gen.rs");
+    assert_eq!(
+        root(&rust, &top, []),
+        top,
+        "with no manifest, the repository"
+    );
+    assert_eq!(
+        root(&rust, &top, [&top, &nested]),
+        nested,
+        "else the deepest running root above it"
+    );
+}
+
+#[test]
+fn cargo_s_workspace_root_wins_over_the_reading_of_members() {
+    let s = Scratch::new("cargo-said");
+    let top = s.root().join("repo");
+    let util = top.join("util");
+    std::fs::create_dir_all(&util).unwrap();
+    let app =
+        "[package]\nname = \"app\"\n\n[workspace]\n\n[dependencies]\nutil = { path = \"util\" }\n";
+    std::fs::write(top.join("Cargo.toml"), app).unwrap();
+    std::fs::write(util.join("Cargo.toml"), "[package]\nname = \"util\"\n").unwrap();
+    let file = util.join("src/lib.rs");
+    let said = |cargo: Option<&Path>| super::root(&file, "rust", &top, [], cargo);
+    assert_eq!(
+        said(None),
+        util,
+        "the reading of members misses a path dependency"
+    );
+    assert_eq!(said(Some(&top)), top);
+    assert_eq!(
+        said(Some(s.root().as_path())),
+        util,
+        "never above the opened folder"
+    );
+    assert_eq!(
+        said(Some(&top.join("other"))),
+        util,
+        "never beside the package"
+    );
 }
 
 #[test]

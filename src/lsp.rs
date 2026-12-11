@@ -259,12 +259,8 @@ pub fn root<'a>(
     language_id: &str,
     top: &Path,
     running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
+    cargo_said: Option<&Path>,
 ) -> PathBuf {
-    let under = (running_for_its_language.into_iter())
-        .filter(|r| r.starts_with(top) && file.starts_with(r));
-    if let Some(r) = under.max_by_key(|r| r.components().count()) {
-        return r.clone();
-    }
     let markers = markers(language_id);
     let in_node_modules = |d: &Path| {
         (d.strip_prefix(top).into_iter())
@@ -284,12 +280,28 @@ pub fn root<'a>(
     };
     let nearest = markers.iter().find_map(|tier| found(tier));
     let workspace = (language_id == "rust")
-        .then(|| workspace(nearest.as_deref()?, &dirs))
+        .then(|| {
+            let package = nearest.as_deref()?;
+            (cargo_said.filter(|w| package.starts_with(w) && w.starts_with(top)))
+                .map(Path::to_path_buf)
+                .or_else(|| workspace(package, &dirs))
+        })
         .flatten();
-    workspace
-        .or(nearest)
+    if let Some(own) = workspace.or(nearest) {
+        return own;
+    }
+    let under = (running_for_its_language.into_iter())
+        .filter(|r| r.starts_with(top) && file.starts_with(r));
+    (under.max_by_key(|r| r.components().count()).cloned())
         .or_else(|| found(&[".git"]))
         .unwrap_or_else(|| top.to_path_buf())
+}
+
+pub fn cargo_package(file: &Path, top: &Path) -> Option<PathBuf> {
+    (file.ancestors().skip(1))
+        .take_while(|d| d.starts_with(top))
+        .find(|d| d.join("Cargo.toml").exists())
+        .map(Path::to_path_buf)
 }
 
 fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {

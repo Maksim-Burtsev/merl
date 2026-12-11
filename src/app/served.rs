@@ -1,6 +1,8 @@
 use notify::EventKind;
 use notify::event::ModifyKind;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use crate::lsp::{self, Asked, Launch, State};
@@ -18,8 +20,16 @@ pub struct Servers {
     stopping: Vec<lsp::Server>,
     idle: Vec<(&'static str, PathBuf)>,
     missing: Vec<(&'static str, PathBuf)>,
+    cargo: HashMap<PathBuf, Cargo>,
     pub(super) synced: Option<(PathBuf, u64)>,
 }
+
+enum Cargo {
+    Asking(Receiver<Option<PathBuf>>),
+    Said(Option<PathBuf>),
+}
+
+struct Rooting;
 
 struct Running {
     language: &'static str,
@@ -57,15 +67,18 @@ impl Servers {
             stopping: Vec::new(),
             idle: Vec::new(),
             missing: Vec::new(),
+            cargo: HashMap::new(),
             synced: None,
         }
     }
 
-    pub fn show(&mut self, path: &Path, text: String, now: Instant) {
+    pub fn show(&mut self, path: &Path, text: String, now: Instant) -> bool {
         match self.serving(path, &text, now, false) {
-            Some(i) => self.running[i].server.open(path, text),
-            None => self.close(path),
+            Ok(Some(i)) => self.running[i].server.open(path, text),
+            Ok(None) => self.close(path),
+            Err(Rooting) => return false,
         }
+        true
     }
 
     pub fn close(&mut self, path: &Path) {
@@ -92,7 +105,7 @@ impl Servers {
         implementations: bool,
     ) -> Result<Asking, Refused> {
         let now = Instant::now();
-        let i = (self.serving(path, &text, now, true)).ok_or(Refused::NoServer)?;
+        let i = (self.serving(path, &text, now, true).ok().flatten()).ok_or(Refused::NoServer)?;
         let r = &mut self.running[i];
         r.asked = now;
         let asked = if implementations {
@@ -133,31 +146,52 @@ impl Servers {
             .retain_mut(|s| matches!(s.state(), State::Loading | State::Ready));
     }
 
-    fn serving(&mut self, path: &Path, text: &str, now: Instant, asked: bool) -> Option<usize> {
-        let language = servers::language(path, text)?;
+    fn serving(
+        &mut self,
+        path: &Path,
+        text: &str,
+        now: Instant,
+        asked: bool,
+    ) -> Result<Option<usize>, Rooting> {
+        let Some(language) = servers::language(path, text) else {
+            return Ok(None);
+        };
+        if !path.starts_with(&self.top) {
+            let ours =
+                (0..self.running.len()).filter(|&i| self.running[i].language == language.key);
+            return Ok(ours.max_by_key(|&i| self.running[i].asked));
+        }
+        let package = (language.key == "rust")
+            .then(|| lsp::cargo_package(path, &self.top))
+            .flatten();
+        let cargo_said = match package {
+            Some(package) => self.cargo_said(package, asked)?,
+            None => None,
+        };
         let running = (self.running.iter()).map(|r| (r.language, &r.root));
         let idle = self.idle.iter().map(|(l, root)| (*l, root));
         let known = running.chain(idle).filter(|(l, _)| *l == language.key);
-        let root = lsp::root(path, language.key, &self.top, known.map(|(_, root)| root));
+        let known = known.map(|(_, root)| root);
+        let root = lsp::root(path, language.key, &self.top, known, cargo_said.as_deref());
         let same = |r: &Running| r.language == language.key && r.root == root;
         if let Some(i) = self.running.iter().position(same) {
-            return Some(i);
+            return Ok(Some(i));
         }
         let key = (language.key, root);
         if self.idle.contains(&key) {
             if !asked {
-                return None;
+                return Ok(None);
             }
             self.idle.retain(|k| *k != key);
         }
         if self.missing.contains(&key) && !asked {
-            return None;
+            return Ok(None);
         }
         let Found::Server(found) = servers::find(language, &key.1, &self.machine) else {
             if !self.missing.contains(&key) {
                 self.missing.push(key);
             }
-            return None;
+            return Ok(None);
         };
         self.missing.retain(|k| *k != key);
         if self.running.len() >= AT_ONCE
@@ -183,7 +217,37 @@ impl Servers {
             server,
             asked: now,
         });
-        Some(self.running.len() - 1)
+        Ok(Some(self.running.len() - 1))
+    }
+
+    fn cargo_said(&mut self, package: PathBuf, asked: bool) -> Result<Option<PathBuf>, Rooting> {
+        let said = match self.cargo.remove(&package) {
+            Some(Cargo::Said(said)) => said,
+            Some(Cargo::Asking(answer)) => match answer.try_recv() {
+                Ok(said) => said,
+                Err(TryRecvError::Empty) if !asked => {
+                    self.cargo.insert(package, Cargo::Asking(answer));
+                    return Err(Rooting);
+                }
+                Err(_) => None,
+            },
+            None => match servers::cargo(&self.machine).filter(|_| !asked) {
+                Some(cargo) => {
+                    let (tell, answer) = channel();
+                    let (top, machine) = (self.top.clone(), self.machine.clone());
+                    let asks = package.clone();
+                    std::thread::spawn(move || {
+                        let said = servers::cargo_workspace(&cargo, &asks, &top, &machine);
+                        drop(tell.send(said));
+                    });
+                    self.cargo.insert(package, Cargo::Asking(answer));
+                    return Err(Rooting);
+                }
+                None => None,
+            },
+        };
+        self.cargo.insert(package, Cargo::Said(said.clone()));
+        Ok(said)
     }
 
     fn retire(&mut self, i: usize) {
