@@ -104,6 +104,15 @@ pub const LANGUAGES: &[Language] = &[
         options: || Value::Null,
         settings: |_| Value::Null,
     },
+    Language {
+        name: "PHP",
+        key: "php",
+        ids: &["php"],
+        programs: &[("intelephense", &["--stdio"])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];

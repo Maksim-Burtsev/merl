@@ -57,3 +57,13 @@ lua	https://github.com/nvim-tree/nvim-tree.lua.git
 lua	https://github.com/luarocks/luarocks.git
 lua	https://github.com/lunarmodules/busted.git
 lua	https://github.com/kikito/inspect.lua.git
+php	https://github.com/guzzle/guzzle.git
+php	https://github.com/Seldaek/monolog.git
+php	https://github.com/PHPMailer/PHPMailer.git
+php	https://github.com/briannesbitt/Carbon.git
+php	https://github.com/slimphp/Slim.git
+php	https://github.com/thephpleague/flysystem.git
+php	https://github.com/symfony/console.git
+php	https://github.com/sebastianbergmann/phpunit.git
+php	https://github.com/koel/koel.git
+php	https://github.com/doctrine/dbal.git

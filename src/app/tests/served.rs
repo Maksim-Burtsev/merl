@@ -1380,3 +1380,47 @@ fn a_lua_file_goes_to_lua_language_server_at_the_repository_and_a_jump_into_its_
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "lua");
     assert_eq!(counted(&mut a), ["jump/Lua/lua-language-server/waited"]);
 }
+
+#[test]
+fn a_php_file_goes_to_intelephense_at_the_repository_and_a_jump_into_its_stubs_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-php",
+        &[
+            (".git/HEAD", "ref: refs/heads/master\n"),
+            ("packages/billing/composer.json", "{}\n"),
+            (
+                "packages/billing/src/Invoice.php",
+                "<?php\n\nfunction size(string $s): int\n{\n    return strlen($s);\n}\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let stubs = external_root(
+        "served-php",
+        &[(
+            "lib/stub/standard/standard_0.php",
+            "<?php\n\nfunction strlen(string $string): int {}\n",
+        )],
+    );
+    let standard = stubs.join("lib/stub/standard/standard_0.php");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&standard), 2, 9)),
+        ("php", "intelephense"),
+    );
+    d_on(&mut a, "packages/billing/src/Invoice.php", "strlen");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        (
+            (standard.canonicalize().unwrap(), 2),
+            "strlen: via intelephense"
+        )
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "php");
+    assert_eq!(counted(&mut a), ["jump/PHP/intelephense/waited"]);
+}

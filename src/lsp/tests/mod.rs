@@ -102,6 +102,30 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
 }
 
 #[test]
+fn a_php_file_is_php_by_its_extension_or_its_first_line_and_roots_at_the_repository() {
+    for (file, first, id) in [
+        ("src/Composer/Composer.php", "", "php"),
+        ("artisan", "#!/usr/bin/env php\n<?php\n", "php"),
+        ("bin/composer", "#!/usr/bin/php\n", "php"),
+        ("bin/tool.phar", "#!/usr/bin/env php\n", "phar"),
+        ("bin/tool", "#!/usr/bin/env perl\n", ""),
+    ] {
+        assert_eq!(language_id(Path::new(file), first), id, "{file} {first}");
+    }
+    let s = Scratch::new("php-root");
+    let top = s.root();
+    std::fs::create_dir_all(top.join("app/.git")).unwrap();
+    std::fs::create_dir_all(top.join("app/packages/billing")).unwrap();
+    std::fs::write(top.join("app/packages/billing/composer.json"), "{}").unwrap();
+    let nested = top.join("app/packages/billing/src/Invoice.php");
+    assert_eq!(
+        root(&nested, &top, []),
+        top.join("app"),
+        "a nested composer.json is no root of its own"
+    );
+}
+
+#[test]
 fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
     let s = Scratch::new("ts-root");
     let top = s.root();
