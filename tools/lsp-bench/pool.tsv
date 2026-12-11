@@ -90,10 +90,10 @@ dart	https://github.com/dart-lang/pana.git
 csharp	https://github.com/App-vNext/Polly.git
 csharp	https://github.com/AutoMapper/AutoMapper.git
 csharp	https://github.com/serilog/serilog.git
-csharp	https://github.com/FluentValidation/FluentValidation.git
+csharp	https://github.com/commandlineparser/commandline.git
 csharp	https://github.com/spectreconsole/spectre.console.git
 csharp	https://github.com/StackExchange/Dapper.git
 csharp	https://github.com/JamesNK/Newtonsoft.Json.git
 csharp	https://github.com/Humanizr/Humanizer.git
 csharp	https://github.com/restsharp/RestSharp.git
-csharp	https://github.com/dotnet/command-line-api.git
+csharp	https://github.com/nunit/nunit.git
