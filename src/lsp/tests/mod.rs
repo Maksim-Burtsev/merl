@@ -141,6 +141,51 @@ fn a_php_file_is_php_by_its_extension_or_its_first_line_and_roots_at_the_reposit
 }
 
 #[test]
+fn a_ruby_file_is_ruby_as_merl_colours_it_and_roots_at_the_nearest_gemfile() {
+    for (file, first, id) in [
+        ("lib/thor.rb", "", Some("ruby")),
+        ("Gemfile", "", Some("ruby")),
+        ("Rakefile", "", Some("ruby")),
+        ("thor.gemspec", "", Some("ruby")),
+        ("lib/tasks/db.rake", "", Some("ruby")),
+        ("config.ru", "", Some("ruby")),
+        ("bin/thor", "#!/usr/bin/env ruby\n", Some("ruby")),
+        ("bin/rails", "#!/usr/bin/env ruby3.3\n", Some("ruby")),
+        ("bin/tool", "#!/usr/bin/env perl\n", None),
+    ] {
+        assert_eq!(
+            known_language_id(Path::new(file), first),
+            id,
+            "{file} {first}"
+        );
+        let colours = crate::treesitter::for_syntax("Ruby", Some(Path::new(file)), &[first.into()]);
+        assert_eq!(
+            colours.is_some_and(|l| l.name == "ruby"),
+            id.is_some(),
+            "merl colours as Ruby what goes to the Ruby server: {file} {first}"
+        );
+    }
+    let s = Scratch::new("ruby-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch(".git/HEAD");
+    touch("Gemfile");
+    touch("gems/billing/gems.rb");
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("lib/app.rb"), top);
+    assert_eq!(
+        root("gems/billing/lib/billing.rb"),
+        top.join("gems/billing")
+    );
+    std::fs::remove_file(top.join("Gemfile")).unwrap();
+    assert_eq!(root("lib/app.rb"), top, "else the repository");
+}
+
+#[test]
 fn a_c_sharp_file_is_c_sharp_by_its_extension_and_roots_at_the_repository() {
     assert_eq!(
         known_language_id(Path::new("src/Api/Program.cs"), ""),

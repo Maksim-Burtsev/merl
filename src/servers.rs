@@ -132,6 +132,15 @@ pub const LANGUAGES: &[Language] = &[
         settings: |_| Value::Null,
     },
     Language {
+        name: "Ruby",
+        key: "ruby",
+        ids: &["ruby"],
+        programs: &[("solargraph", &["stdio"])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
+    Language {
         name: "C#",
         key: "csharp",
         ids: &["csharp"],

@@ -11,5 +11,6 @@
   "php": { "cmd": ["intelephense", "--stdio"], "quiescent": false, "options": {}, "ext": [".php"] },
   "dart": { "cmd": ["dart", "language-server"], "quiescent": false, "options": {}, "ext": [".dart"],
             "prepare": ["dart", "pub", "get"] },
+  "ruby": { "cmd": ["solargraph", "stdio"], "quiescent": false, "options": {}, "ext": [".rb"] },
   "csharp": { "cmd": ["csharp-ls"], "quiescent": false, "options": {}, "ext": [".cs"] }
 }

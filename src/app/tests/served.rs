@@ -1397,6 +1397,53 @@ fn a_dart_file_goes_to_dart_at_its_package_and_a_jump_into_the_sdk_opens_it() {
 }
 
 #[test]
+fn a_ruby_file_goes_to_solargraph_at_its_gemfile_and_a_jump_into_a_gem_s_signatures_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-ruby",
+        &[
+            ("Gemfile", "source \"https://rubygems.org\"\n"),
+            ("engines/billing/Gemfile", "gemspec\n"),
+            (
+                "engines/billing/lib/billing.rb",
+                "module Billing\n  TOTALS = {}.merge(a: 1)\nend\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let gems = external_root(
+        "served-ruby",
+        &[(
+            "gems/rbs-4.2.0/core/hash.rbs",
+            "class Hash[unchecked out K, unchecked out V]\n  def merge: () -> self\nend\n",
+        )],
+    );
+    let hash = gems.join("gems/rbs-4.2.0/core/hash.rbs");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&hash), 1, 6)),
+        ("ruby", "solargraph"),
+    );
+    d_on(&mut a, "engines/billing/lib/billing.rb", "merge");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((hash.canonicalize().unwrap(), 1), "merge: via solargraph")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(
+        initialize["params"]["rootUri"],
+        uri(&dir.join("engines/billing"))
+    );
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "ruby"
+    );
+    assert_eq!(counted(&mut a), ["jump/Ruby/solargraph/waited"]);
+}
+
+#[test]
 fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_repository() {
     let (dir, mut a) = project_app(
         "served-bash",

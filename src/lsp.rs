@@ -328,6 +328,7 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
         "go" => &[&["go.mod"]],
         "swift" => &[&["Package.swift"]],
         "dart" => &[&["pubspec.yaml"]],
+        "ruby" => &[&["Gemfile", "gems.rb"]],
         "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
@@ -365,16 +366,15 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
         _ if crate::treesitter::php(path) => "php",
+        _ if crate::treesitter::ruby(path) => "ruby",
         _ if text.lines().next().is_some_and(python) => "python",
         _ => match text.lines().next().and_then(crate::treesitter::hashbang) {
             Some("node") => "javascript",
             Some("sh" | "bash") if path.extension().is_none() => "shellscript",
-            _ if path.extension().is_none()
-                && text.lines().next().and_then(crate::treesitter::interpreter) == Some("php") =>
-            {
-                "php"
-            }
-            _ => return None,
+            _ => match text.lines().next().and_then(crate::treesitter::interpreter) {
+                Some(id) if path.extension().is_none() => id,
+                _ => return None,
+            },
         },
     })
 }

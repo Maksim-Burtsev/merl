@@ -54,6 +54,9 @@ KEYWORDS = {
                 "get hide if implements import in interface is late library mixin new null of on operator part "
                 "required rethrow return sealed set show static super switch sync this throw true try typedef var "
                 "void when while with yield".split()),
+    "ruby": set("BEGIN END __ENCODING__ __FILE__ __LINE__ alias and begin break case class def defined do else "
+                "elsif end ensure false for if in module next nil not or redo rescue retry return self super then "
+                "true undef unless until when while yield".split()),
     "csharp": set("abstract as async await base bool break byte case catch char checked class const continue "
                   "decimal default delegate do double else enum event explicit extern false finally fixed float "
                   "for foreach get goto if implicit in init int interface internal is lock long namespace new null "
@@ -64,8 +67,8 @@ KEYWORDS = {
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
                ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
-               ".dart": "dart", ".cs": "csharp"}
-COMMENT = {"python": "#", "lua": "--"}
+               ".dart": "dart", ".rb": "ruby", ".cs": "csharp"}
+COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -858,7 +861,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart,csharp")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart,ruby,csharp")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
