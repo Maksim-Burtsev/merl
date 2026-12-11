@@ -221,17 +221,10 @@ impl Servers {
     }
 
     fn cargo_said(&mut self, package: PathBuf, asked: bool) -> Result<Option<PathBuf>, Rooting> {
-        let said = match self.cargo.remove(&package) {
-            Some(Cargo::Said(said)) => said,
-            Some(Cargo::Asking(answer)) => match answer.try_recv() {
-                Ok(said) => said,
-                Err(TryRecvError::Empty) if !asked => {
-                    self.cargo.insert(package, Cargo::Asking(answer));
-                    return Err(Rooting);
-                }
-                Err(_) => None,
-            },
-            None => match servers::cargo(&self.machine).filter(|_| !asked) {
+        let answer = match self.cargo.remove(&package) {
+            Some(Cargo::Said(said)) => Err(said),
+            Some(Cargo::Asking(answer)) => Ok(answer),
+            None => match servers::cargo(&self.machine) {
                 Some(cargo) => {
                     let (tell, answer) = channel();
                     let (top, machine) = (self.top.clone(), self.machine.clone());
@@ -240,10 +233,20 @@ impl Servers {
                         let said = servers::cargo_workspace(&cargo, &asks, &top, &machine);
                         drop(tell.send(said));
                     });
-                    self.cargo.insert(package, Cargo::Asking(answer));
-                    return Err(Rooting);
+                    Ok(answer)
                 }
-                None => None,
+                None => Err(None),
+            },
+        };
+        let said = match answer {
+            Err(said) => said,
+            Ok(answer) => match answer.try_recv() {
+                Ok(said) => said,
+                Err(TryRecvError::Empty) => {
+                    self.cargo.insert(package, Cargo::Asking(answer));
+                    return if asked { Ok(None) } else { Err(Rooting) };
+                }
+                Err(TryRecvError::Disconnected) => None,
             },
         };
         self.cargo.insert(package, Cargo::Said(said.clone()));
