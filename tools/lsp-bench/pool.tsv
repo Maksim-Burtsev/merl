@@ -67,3 +67,13 @@ swift	https://github.com/onevcat/Kingfisher.git
 swift	https://github.com/SnapKit/SnapKit.git
 swift	https://github.com/JohnSundell/Files.git
 swift	https://github.com/JohnSundell/Publish.git
+dart	https://github.com/dart-lang/dart_style.git
+dart	https://github.com/dart-lang/args.git
+dart	https://github.com/dart-lang/markdown.git
+dart	https://github.com/google/protobuf.dart.git
+dart	https://github.com/dart-lang/test.git
+dart	https://github.com/dart-lang/mockito.git
+dart	https://github.com/dart-lang/build.git
+dart	https://github.com/sass/dart-sass.git
+dart	https://github.com/dart-lang/dartdoc.git
+dart	https://github.com/dart-lang/pana.git

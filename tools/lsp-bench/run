@@ -43,9 +43,14 @@ KEYWORDS = {
                  "init inout internal is lazy let mutating nil nonmutating open operator override private "
                  "protocol public repeat rethrows return self Self some static struct subscript super switch "
                  "throw throws true try typealias var weak where while".split()),
+    "dart": set("abstract as assert async await base break case catch class const continue covariant default "
+                "deferred do dynamic else enum export extends extension external factory false final finally for "
+                "get hide if implements import in interface is late library mixin new null of on operator part "
+                "required rethrow return sealed set show static super switch sync this throw true try typedef var "
+                "void when while with yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
-               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift"}
+               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".dart": "dart"}
 COMMENT = {"python": "#", "lua": "--"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
@@ -122,7 +127,8 @@ def draw(root, lang, ext, seed, n):
 def server_env(home):
     real = os.path.expanduser("~")
     env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
-    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go")):
+    for key, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"), ("GOPATH", "go"),
+                        ("PUB_CACHE", ".pub-cache")):
         env[key] = os.environ.get(key, os.path.join(real, folder))
     return [[k, v] for k, v in {**env, "HOME": home}.items()]
 
@@ -815,7 +821,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,dart")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))
@@ -851,6 +857,10 @@ def main():
         def work():
             spec = specs[p["lang"]]
             clone = ensure(cache, p)
+            if "prepare" in spec:
+                subprocess.run([os.path.join(a.servers, spec["prepare"][0]), *spec["prepare"][1:]], cwd=clone,
+                               env=dict(server_env(os.path.join(cache, "home", "prepare"))), check=True,
+                               stdout=subprocess.DEVNULL)
             cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
             shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
             print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")

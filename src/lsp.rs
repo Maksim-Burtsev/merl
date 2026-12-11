@@ -327,6 +327,7 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
         }
         "go" => &[&["go.mod"]],
         "swift" => &[&["Package.swift"]],
+        "dart" => &[&["pubspec.yaml"]],
         "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
@@ -358,6 +359,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "go" => "go",
         "lua" => "lua",
         "swift" => "swift",
+        "dart" => "dart",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
