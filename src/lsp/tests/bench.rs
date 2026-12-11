@@ -68,10 +68,19 @@ fn play(group: &Group, n: usize) -> Vec<String> {
         std::fs::write(path, text).unwrap();
     }
     let replies: Vec<&Value> = group.cursors.iter().map(|c| &c.reply).collect();
-    let on = json!({ "initialize": [group.initialize], "textDocument/definition": replies })
-        .to_string()
-        .replace("$root", &wire::uri(&std::fs::canonicalize(&root).unwrap()))
-        .replace(OUTSIDE, &wire::uri(&outside));
+    let progress = |kind: &str| {
+        json!({ "jsonrpc": "2.0", "method": "$/progress",
+                "params": { "token": "read", "value": { "kind": kind } } })
+    };
+    let read = json!([{ "send": [progress("begin"), progress("end")] }]);
+    let on = json!({
+        "initialize": [group.initialize],
+        "initialized": read,
+        "textDocument/definition": replies,
+    })
+    .to_string()
+    .replace("$root", &wire::uri(&std::fs::canonicalize(&root).unwrap()))
+    .replace(OUTSIDE, &wire::uri(&outside));
     let mut server = s.start_at(
         &root,
         &serde_json::from_str(&on).unwrap(),
