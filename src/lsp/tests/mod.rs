@@ -80,16 +80,25 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
         ("bin/tool", "#!/usr/bin/env -S bash -eu\n", "shellscript"),
         ("bin/tool", "#!/bin/zsh\n", ""),
         ("bin/tool", "#!/usr/bin/env fish\n", ""),
-        ("prompt.zsh", "", "zsh"),
+        ("prompt.zsh", "#!/bin/sh\n", "zsh"),
+        (
+            "demo.tcl",
+            "#!/bin/sh\n# the next line restarts using tclsh \\\nexec tclsh \"$0\" \"$@\"\n",
+            "tcl",
+        ),
+        ("tool.pl", "#!/bin/sh\neval 'exec perl -x $0'\n", "pl"),
     ] {
         assert_eq!(language_id(Path::new(file), first), id, "{file} {first}");
     }
     let s = Scratch::new("shell-root");
     let top = s.root();
-    std::fs::create_dir_all(top.join(".git")).unwrap();
-    std::fs::create_dir_all(top.join("test/fast")).unwrap();
-    let file = top.join("test/fast/install.sh");
-    assert_eq!(root(&file, &top, []), top);
+    std::fs::create_dir_all(top.join("repo/.git")).unwrap();
+    std::fs::create_dir_all(top.join("repo/test/fast")).unwrap();
+    std::fs::create_dir_all(top.join("loose")).unwrap();
+    let in_repo = top.join("repo/test/fast/install.sh");
+    assert_eq!(root(&in_repo, &top, []), top.join("repo"));
+    let loose = top.join("loose/setup.sh");
+    assert_eq!(root(&loose, &top, []), top, "else the folder merl opened");
 }
 
 #[test]

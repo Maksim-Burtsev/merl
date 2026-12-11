@@ -361,7 +361,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         _ if text.lines().next().is_some_and(python) => "python",
         _ => match text.lines().next().and_then(crate::treesitter::hashbang) {
             Some("node") => "javascript",
-            Some("sh" | "bash") => "shellscript",
+            Some("sh" | "bash") if path.extension().is_none() => "shellscript",
             _ => return None,
         },
     })
