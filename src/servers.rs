@@ -65,13 +65,13 @@ const C: Language = Language {
 };
 
 fn compile_commands_in_reach(root: &Path, file: &Path) -> bool {
-    let holds = |d: &Path| {
-        ["compile_commands.json", "compile_flags.txt"]
-            .iter()
-            .any(|name| d.join(name).is_file())
-    };
+    let read = [
+        "compile_commands.json",
+        "compile_flags.txt",
+        "build/compile_commands.json",
+    ];
     compile_commands(root).is_some()
-        || (file.ancestors().skip(1)).any(|d| holds(d) || holds(&d.join("build")))
+        || (file.ancestors().skip(1)).any(|d| read.iter().any(|name| d.join(name).is_file()))
 }
 
 pub const LANGUAGES: &[Language] = &[

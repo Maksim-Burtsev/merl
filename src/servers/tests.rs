@@ -450,8 +450,18 @@ fn c_c_plus_plus_and_objective_c_share_clangd_told_where_the_compile_commands_ar
         (None, Some("no compile commands")),
         "clangd finds a build/ beside any folder above the file"
     );
+    write("lib/build/compile_flags.txt");
+    assert_eq!(
+        lacking("lib/l.c"),
+        Some("no compile commands"),
+        "clangd reads no compile_flags.txt in build/"
+    );
     write("src/compile_flags.txt");
-    assert_eq!(lacking("src/a.c"), None, "and compile_flags.txt");
+    assert_eq!(
+        lacking("src/a.c"),
+        None,
+        "but one beside the file's folders"
+    );
     write("build/compile_commands.json");
     assert_eq!(
         server(find(&C, &project, &m)).options,
@@ -466,8 +476,9 @@ fn c_c_plus_plus_and_objective_c_share_clangd_told_where_the_compile_commands_ar
         "never in cmake-build-*/ or out/"
     );
     assert_eq!(lacking("tests/t.c"), None);
-    std::fs::remove_dir_all(project.join("vendor")).unwrap();
-    std::fs::remove_dir_all(project.join("src")).unwrap();
+    for folder in ["vendor", "lib", "src"] {
+        std::fs::remove_dir_all(project.join(folder)).unwrap();
+    }
     assert_eq!(C.ready, Ready::Initialized);
     std::fs::write(project.join("a.c"), "\n").unwrap();
     std::fs::write(project.join("a.cpp"), "\n").unwrap();
