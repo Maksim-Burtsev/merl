@@ -90,7 +90,7 @@ pub fn build_ordered(root: &Path, shallow: bool, order: &Order) -> (Tree, Vec<Pa
     (tree, files)
 }
 
-fn is_store(name: &OsStr) -> bool {
+pub fn is_store(name: &OsStr) -> bool {
     matches!(name.to_str(), Some(".git" | ".hg" | ".svn"))
 }
 

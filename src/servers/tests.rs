@@ -324,7 +324,11 @@ fn each_language_s_server_is_launched_as_its_row_says() {
     let venv = json!({ "python": { "pythonPath": project.join(".venv/bin/python") } });
     assert_eq!(server(find(PYTHON, &project, &m)).settings, venv);
     let rust = server(find(RUST, &project, &m));
-    assert_eq!((rust.options, rust.settings), (Value::Null, Value::Null));
+    assert_eq!(
+        (rust.options, rust.settings),
+        (json!({ "files": { "watcher": "server" } }), Value::Null),
+        "rust-analyzer keeps its own watcher: merl's misses what it used to see"
+    );
     let ts = server(find(&TYPESCRIPT, &project, &m));
     assert_eq!(
         ts.options,

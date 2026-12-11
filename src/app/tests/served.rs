@@ -1563,3 +1563,18 @@ fn a_php_file_goes_to_intelephense_at_the_repository_and_a_jump_into_its_stubs_o
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "php");
     assert_eq!(counted(&mut a), ["jump/PHP/intelephense/waited"]);
 }
+
+#[test]
+fn a_change_on_disk_reaches_the_servers_as_created_or_changed_and_a_read_not_at_all() {
+    use crate::app::served::appeared;
+    use notify::EventKind;
+    use notify::event::{AccessKind, CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};
+    let rename = |mode| EventKind::Modify(ModifyKind::Name(mode));
+    assert_eq!(appeared(EventKind::Access(AccessKind::Any)), None);
+    assert_eq!(appeared(EventKind::Create(CreateKind::File)), Some(true));
+    assert_eq!(appeared(rename(RenameMode::To)), Some(true));
+    assert_eq!(appeared(rename(RenameMode::Any)), Some(true));
+    let written = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+    assert_eq!(appeared(written), Some(false));
+    assert_eq!(appeared(EventKind::Remove(RemoveKind::File)), Some(false));
+}

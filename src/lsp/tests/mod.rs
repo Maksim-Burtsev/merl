@@ -1,5 +1,6 @@
 mod bench;
 pub mod stand_in;
+mod watched;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{

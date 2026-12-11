@@ -29,6 +29,11 @@ impl Debounce {
         });
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub fn at(&self) -> Option<Instant> {
+        (self.pending).map(|b| (b.last_event + QUIET).min(b.first_event + MAX_WAIT))
+    }
+
     pub fn due(&mut self, now: Instant) -> bool {
         let due = self
             .pending
