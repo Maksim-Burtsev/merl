@@ -6,7 +6,7 @@ TypeScript off in config.toml
 JavaScript the same as TypeScript
 Go         off in config.toml
 Lua        off in config.toml
-
+Bash       off in config.toml
 
 
 

@@ -36,6 +36,8 @@ KEYWORDS = {
               "interface iota map nil package range return select struct switch true type var".split()),
     "lua": set("and break do else elseif end false for function goto if in local nil not or repeat return then "
                "true until while self".split()),
+    "bash": set("if then else elif fi case esac for select while until do done in function time coproc declare "
+                "local export readonly typeset unset return".split()),
     "c": set("alignas alignof auto bool break case catch char class const constexpr continue decltype default "
              "define delete do double else elif endif enum explicit extern false float for friend goto if ifdef "
              "ifndef include inline int long mutable namespace new noexcept nullptr operator private protected "
@@ -44,7 +46,7 @@ KEYWORDS = {
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
                ".c": "c", **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"),
-               ".m": "objective-c", ".mm": "objective-cpp", ".lua": "lua"}
+               ".m": "objective-c", ".mm": "objective-cpp", ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript"}
 COMMENT = {"python": "#", "lua": "--"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
@@ -86,8 +88,13 @@ def ensure(cache, p):
 
 
 def code(line, lang):
-    line = re.sub(r"(\"([^\"\\]|\\.)*\"|'([^'\\]|\\.)*'|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
-    cut = line.find(COMMENT.get(lang, "//"))
+    single = r"'[^']*'" if lang == "bash" else r"'([^'\\]|\\.)*'"
+    line = re.sub(rf"(\"([^\"\\]|\\.)*\"|{single}|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
+    if lang == "bash":
+        comment = re.search(r"(^|\s)#", line)
+        cut = comment.end() - 1 if comment else -1
+    else:
+        cut = line.find(COMMENT.get(lang, "//"))
     return line if cut < 0 else line[:cut]
 
 
@@ -348,6 +355,10 @@ def places(row, top, ends=False):
 
 
 def selftest():
+    assert code("if [ $# -gt 0 ]; then do_thing; fi  # done", "bash").split() == [
+        "if", "[", "$#", "-gt", "0", "];", "then", "do_thing;", "fi"], "$# and ${#x} are no comment in bash"
+    assert code("echo 'a\\' b_word 'c'", "bash").split() == ["echo", "b_word"], "a bash single quote has no escape"
+    assert code("x = '#' # c", "python").split() == ["x", "="], "python keeps its escapes and comments"
     with tempfile.TemporaryDirectory() as d:
         top = os.path.realpath(d)
         path = os.path.join(top, "é.rs")
@@ -808,7 +819,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,c")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,c")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))

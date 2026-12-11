@@ -126,6 +126,16 @@ pub const LANGUAGES: &[Language] = &[
         settings: |_| Value::Null,
         lacking: |_, _| None,
     },
+    Language {
+        name: "Bash",
+        key: "bash",
+        ids: &["shellscript"],
+        programs: &[("bash-language-server", &["start"])],
+        ready: Ready::Initialized,
+        options: |_| Value::Null,
+        settings: |_| Value::Null,
+        lacking: |_, _| None,
+    },
     C,
     Language {
         name: "C++",
