@@ -104,13 +104,28 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
 #[test]
 fn a_php_file_is_php_by_its_extension_or_its_first_line_and_roots_at_the_repository() {
     for (file, first, id) in [
-        ("src/Composer/Composer.php", "", "php"),
-        ("artisan", "#!/usr/bin/env php\n<?php\n", "php"),
-        ("bin/composer", "#!/usr/bin/php\n", "php"),
-        ("bin/tool.phar", "#!/usr/bin/env php\n", "phar"),
-        ("bin/tool", "#!/usr/bin/env perl\n", ""),
+        ("src/Composer/Composer.php", "", Some("php")),
+        ("views/show.phtml", "", Some("php")),
+        ("legacy/old.php5", "", Some("php")),
+        ("tests/fixtures/echo.phpt", "", Some("php")),
+        ("artisan", "#!/usr/bin/env php\n<?php\n", Some("php")),
+        ("bin/composer", "#!/usr/bin/php\n", Some("php")),
+        ("bin/console", "#!/usr/bin/env php8.3\n", Some("php")),
+        ("resources/views/show.blade.php", "", None),
+        ("bin/tool.phar", "#!/usr/bin/env php\n", None),
+        ("bin/tool", "#!/usr/bin/env perl\n", None),
     ] {
-        assert_eq!(language_id(Path::new(file), first), id, "{file} {first}");
+        assert_eq!(
+            known_language_id(Path::new(file), first),
+            id,
+            "{file} {first}"
+        );
+        let colours = crate::treesitter::for_syntax("PHP", Some(Path::new(file)), &[first.into()]);
+        assert_eq!(
+            colours.is_some_and(|l| l.name == "php"),
+            id.is_some(),
+            "merl colours as PHP what goes to the PHP server: {file} {first}"
+        );
     }
     let s = Scratch::new("php-root");
     let top = s.root();
