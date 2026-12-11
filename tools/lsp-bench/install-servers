@@ -42,6 +42,7 @@ ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-l
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
 ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
+ln -sfn ../lsp-bench/node_modules/.bin/intelephense "$D/path/intelephense"
 for server in rust-analyzer typescript-language-server bash-language-server lua-language-server; do
   echo "$server: $("$D/path/$server" --version)"
 done
@@ -54,3 +55,5 @@ for server in pyright basedpyright; do
   test -x "$D/path/$server-langserver"
   echo "$server-langserver $(node -p "require('$B/node_modules/$server/package.json').version")"
 done
+test -x "$D/path/intelephense"
+echo "intelephense $(node -p "require('$B/node_modules/intelephense/package.json').version")"
