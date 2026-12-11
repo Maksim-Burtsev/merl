@@ -6,15 +6,20 @@ B=$D/lsp-bench
 RUST_ANALYZER=2026-11-30
 GOPLS=v0.24.0
 LUA_LS=3.19.2
+DART=3.14.3
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a
-    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f ;;
+    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f
+    dart=macos-arm64 dartsum=882db27e5f76ab2f7a40dee36884543bd6a5a26bf85d355387ff25ab74ee7844 ;;
   Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41
-    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc ;;
+    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc
+    dart=macos-x64 dartsum=13bc4393aa43429b98ba55aad0733bd4d71f2229d3e5db4b9c00988d312e62f5 ;;
   Linux-x86_64) target=x86_64-unknown-linux-gnu sum=15adb90cfe2abc96b96806de31f644e3230cc47e632c3da9af1912d0f53f1ba7
-    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947 ;;
+    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947
+    dart=linux-x64 dartsum=648ebde962aab334099dcb5f9bbbce7c58e7b89a343ae8b28290c9723bfabe02 ;;
   Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7
-    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2 ;;
+    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2
+    dart=linux-arm64 dartsum=d461797668f5445d28ef31f2d500ad851498ddef75a180cb3deca5e7a2df6e9a ;;
   *) echo "install-servers: no rust-analyzer is pinned for $(uname -sm)" >&2; exit 1 ;;
 esac
 mkdir -p "$B" "$D/path"
@@ -33,8 +38,14 @@ curl -fsSL "https://github.com/LuaLS/lua-language-server/releases/download/$LUA_
 echo "$luasum  $B/lua-language-server.tar.gz" | shasum -a 256 -c -
 mkdir -p "$B/lua-language-server"
 tar -xzf "$B/lua-language-server.tar.gz" -C "$B/lua-language-server"
+curl -fsSL "https://storage.googleapis.com/dart-archive/channels/stable/release/$DART/sdk/dartsdk-$dart-release.zip" \
+  -o "$B/dart-sdk.zip"
+echo "$dartsum  $B/dart-sdk.zip" | shasum -a 256 -c -
+rm -rf "$B/dart-sdk"
+unzip -q "$B/dart-sdk.zip" -d "$B"
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
 ln -sfn ../lsp-bench/gopls "$D/path/gopls"
+ln -sfn ../lsp-bench/dart-sdk/bin/dart "$D/path/dart"
 rm -f "$D/path/lua-language-server"
 printf '#!/bin/sh\nexec "%s/lua-language-server/bin/lua-language-server" "$@"\n' "$B" > "$D/path/lua-language-server"
 chmod +x "$D/path/lua-language-server"
@@ -47,6 +58,7 @@ for server in rust-analyzer typescript-language-server bash-language-server lua-
   echo "$server: $("$D/path/$server" --version)"
 done
 echo "gopls: $("$D/path/gopls" version | head -1)"
+echo "dart: $("$D/path/dart" --version)"
 if sourcekit=$(command -v sourcekit-lsp); then
   ln -sfn "$sourcekit" "$D/path/sourcekit-lsp"
   echo "sourcekit-lsp: $(swift --version 2>&1 | grep -o 'Swift version [^ ]*')"

@@ -1353,6 +1353,50 @@ fn a_swift_file_goes_to_sourcekit_lsp_at_its_package_and_a_jump_into_a_generated
 }
 
 #[test]
+fn a_dart_file_goes_to_dart_at_its_package_and_a_jump_into_the_sdk_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-dart",
+        &[
+            ("pubspec.yaml", "name: workspace\n"),
+            ("pkgs/app/pubspec.yaml", "name: app\n"),
+            (
+                "pkgs/app/bin/app.dart",
+                "void main() {\n  print('app');\n}\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let sdk = external_root(
+        "served-dart",
+        &[(
+            "lib/core/print.dart",
+            "part of dart.core;\n\nvoid print(Object? object) {}\n",
+        )],
+    );
+    let print = sdk.join("lib/core/print.dart");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&print), 2, 5)),
+        ("dart", "dart"),
+    );
+    d_on(&mut a, "pkgs/app/bin/app.dart", "print");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((print.canonicalize().unwrap(), 2), "print: via dart")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir.join("pkgs/app")));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "dart"
+    );
+    assert_eq!(counted(&mut a), ["jump/Dart/dart/waited"]);
+}
+
+#[test]
 fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_repository() {
     let (dir, mut a) = project_app(
         "served-bash",
