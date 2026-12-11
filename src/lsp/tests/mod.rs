@@ -139,6 +139,25 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
     assert_eq!(root("scripts/build.mjs"), top, "else the repository");
 }
 
+#[test]
+fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
+    let s = Scratch::new("go-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch(".git/HEAD");
+    touch("go.mod");
+    touch("tools/go.mod");
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("cmd/app/main.go"), top);
+    assert_eq!(root("tools/gen/gen.go"), top.join("tools"));
+    std::fs::remove_file(top.join("go.mod")).unwrap();
+    assert_eq!(root("cmd/app/main.go"), top, "else the repository");
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {

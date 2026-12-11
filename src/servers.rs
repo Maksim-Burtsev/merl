@@ -77,6 +77,15 @@ pub const LANGUAGES: &[Language] = &[
         ids: &["javascript", "javascriptreact"],
         ..TYPESCRIPT
     },
+    Language {
+        name: "Go",
+        key: "go",
+        ids: &["go"],
+        programs: &[("gopls", &[])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];

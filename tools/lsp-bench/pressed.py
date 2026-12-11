@@ -24,7 +24,7 @@ ROW = re.compile(r"^ +(\d+)  ")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
         (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
-OUT_OF_REACH = "the bench places a cursor only after printable ASCII"
+OUT_OF_REACH = "the bench places a cursor only after printable ASCII and tabs"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
 WRONG = ("both answer, elsewhere", "only merl answers")
 DELAYS = (0.2, 0.5, 1, 2)
@@ -94,6 +94,14 @@ def offered(screen, query):
 
 def plain(text):
     return all(" " <= c <= "~" for c in text)
+
+
+def placeable(text):
+    return plain(text.replace("\t", " "))
+
+
+def shown(text):
+    return len(text) + 3 * text.count("\t")
 
 
 def source_line(path, line):
@@ -246,7 +254,7 @@ def selftest():
         "a row ends at the box's border, whatever code a 5-digit gutter and a long line draw beside it (#1768)"
     with tempfile.TemporaryDirectory() as top:
         os.makedirs(os.path.join(top, "src"))
-        for name, text in (("r.rs", "fn r() {}\n"), ("b.py", "x\n\ny = get(1)\n")):
+        for name, text in (("r.rs", "fn r() {}\n"), ("b.py", "x\n\ny = get(1)\n"), ("t.go", "\tx := r()\n")):
             with open(os.path.join(top, "src", name), "w") as f:
                 f.write(text)
         at = "fn r() {}\nsrc/r.rs  1:4  [code]\n"
@@ -260,6 +268,17 @@ def selftest():
             "the rows are read once three polls agree"
         pane = Scripted(files.replace("src/r.rs           file", "src/rr.rs          file"))
         assert place(pane, top, ("src/r.rs", 0, 3)) == "the picker did not show the file"
+        pane = Scripted(files.replace("src/r.rs", "src/t.go"), "\tx := r()\nsrc/t.go  1:10  [code]  Tab\n")
+        assert place(pane, top, ("src/t.go", 0, 6)) == "" and pane.sent[-1] == ("-N", "6", "Right"), \
+            "merl draws a tab four wide: the status line counts it so, the cursor moves over it once"
+        got = press(Scripted("x\nsrc/t.go  1:10  [code]  Tab  r: via gopls\n"), top)
+        assert got["places"] == [[os.path.join(top, "src/t.go"), 0, 6]], "and a jump's column is read back so"
+        got = press(Scripted("x\nsrc/t.go  2:10  [code]  Tab  r: via gopls\n"), top, inserted="src/t.go")
+        assert got["places"] == [[os.path.join(top, "src/t.go"), 1, 6]], \
+            "from the line on disk, one up in a file with a line inserted unsaved at its top"
+        got = press(Scripted("x\nnowhere/gone.go  3:5  [code]  r: via gopls\n"), top)
+        assert got["places"] == [[os.path.join(top, "nowhere/gone.go"), 2, None]], \
+            "a jump to a file the bench cannot read keeps its line and no column"
         got = press(Scripted("x\nsrc/b.py  3:5  [code]  get: via pyright\n"), top)
         assert {k: got[k] for k in ("outcome", "said", "places", "listed")} == {"outcome": "jump", "said": (
             "get: via pyright"), "places": [[os.path.join(top, "src/b.py"), 2, 4]], "listed": None}, \
@@ -443,7 +462,7 @@ class Pane:
 def ahead(top, cursor):
     text = source_line(os.path.join(top, cursor[0]), cursor[1])
     before = None if text is None else text.encode()[:cursor[2]].decode(errors="ignore")
-    return before if before is not None and plain(before) and plain(cursor[0]) else None
+    return before if before is not None and placeable(before) and plain(cursor[0]) else None
 
 
 def place(pane, top, cursor):
@@ -469,7 +488,7 @@ def place(pane, top, cursor):
 
 
 def goto(pane, file, line, before):
-    want = (file, line, len(before) + 1, "")
+    want = (file, line, shown(before) + 1, "")
     pane.keys(":")
     pane.type(str(line))
     pane.keys("Enter")
@@ -489,7 +508,7 @@ def misplaced(seen, want):
                  if seen[i] != want[i]), "the cursor too late")
 
 
-def press(pane, top):
+def press(pane, top, inserted=None):
     begun = time.monotonic()
     pane.keys("d")
     answered = lambda s, screen: s and s[3] and not s[3].startswith(SEARCHING) and (
@@ -502,9 +521,11 @@ def press(pane, top):
     what, places, rows = outcome(said), [], None
     if what == "jump":
         full = path if os.path.isabs(path) else os.path.join(top, path)
-        text = source_line(full, line - 1)
-        ahead = None if text is None else text[:col - 1]
-        places = [[full, line - 1, col - 1 if ahead is not None and plain(ahead) else None]]
+        shift = int(inserted is not None and full == os.path.join(top, inserted))
+        text = "" if line - 1 < shift else source_line(full, line - 1 - shift)
+        column = None if text is None else next(
+            (i for i in range(len(text) + 1) if shown(text[:i]) == col - 1 and placeable(text[:i])), None)
+        places = [[full, line - 1, column]]
     elif what == "list":
         rows = int(LISTED.search(said).group(1))
         places = [[f if os.path.isabs(f) else os.path.join(top, f), l, None] for f, l in listed(screen)]
@@ -630,8 +651,9 @@ def early(job, lang, merl, home, meter, agreed):
     rows, left = [], []
     for delay in DELAYS:
         for (file, line, col), want in agreed[:2]:
-            at = (file, line + 1, len(ahead(job["top"], (file, line, col))) + 1, "")
-            with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{at[2]}") as (pane, begun, _, gone):
+            before = ahead(job["top"], (file, line, col))
+            at = (file, line + 1, shown(before) + 1, "")
+            with session(job, lang, merl, home, meter, f"{file}:{at[1]}:{len(before) + 1}") as (pane, begun, _, gone):
                 got = pressed_after(pane, job["top"], at, begun, delay)
             rows.append({"play": f"d {delay} s after start", "file": file, "line": line, "col": col, "want": want,
                          **got})
@@ -662,7 +684,7 @@ def inserted(pane, top, cursor, want):
     pane.type("1")
     pane.keys("Enter", "Enter", "Enter", "Escape")
     why = goto(pane, file, line + 2, ahead(top, cursor))
-    got = {"said": why} if why else {**press(pane, top), "placed": True}
+    got = {"said": why} if why else {**press(pane, top, inserted=file), "placed": True}
     reload(pane)
     os.chmod(path, mode)
     reload(pane)
