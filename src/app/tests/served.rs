@@ -180,6 +180,34 @@ fn several_places_open_the_list_once_a_line_without_the_place_under_the_cursor()
 }
 
 #[test]
+fn a_served_row_in_the_open_file_shows_its_unsaved_text() {
+    let (dir, mut a, _) = served("unsaved-row", &json!({}));
+    let (a_py, b) = (uri(&dir.join("a.py")), uri(&dir.join("b.py")));
+    serve(
+        &mut a,
+        &definition(&json!([at_(&b, 0, 4), at_(&a_py, 3, 0)])),
+    );
+    a.jump_to(&dir.join("a.py"), 4);
+    press(&mut a, KeyCode::End, KeyModifiers::NONE);
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    typed(&mut a, "  # mine");
+    let theirs = "from b import make\n\nvalue = make()\nprint(value)\n# theirs\n";
+    std::fs::write(dir.join("a.py"), theirs).unwrap();
+    press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(a.conflict, "the edit is left unsaved: {}", a.message);
+    d_on(&mut a, "a.py", "value = make");
+    answered(&mut a);
+    let p = a.picker.as_mut().expect("the list");
+    p.settle();
+    let rows: Vec<String> = (p.window(9).0.into_iter()).map(|r| r.item.label).collect();
+    assert_eq!(
+        rows,
+        ["b.py:1: def make():", "a.py:4: print(value)  # mine"]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn d_on_the_definition_itself_asks_the_server_for_implementations() {
     let (dir, mut a, log) = served("itself", &json!({}));
     let b = uri(&dir.join("b.py"));
@@ -1374,4 +1402,44 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
     let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "go");
     assert_eq!(counted(&mut a), ["jump/Go/gopls/waited"]);
+}
+
+#[test]
+fn a_lua_file_goes_to_lua_language_server_at_the_repository_and_a_jump_into_its_meta_opens_it() {
+    let (dir, mut a) = project_app(
+        "served-lua",
+        &[(
+            "lua/plugin/init.lua",
+            "local M = {}\n\nfunction M.say(n)\n  return string.format(\"%d\", n)\nend\n\nreturn M\n",
+        )],
+    );
+    a.no_external();
+    let meta = external_root(
+        "served-lua",
+        &[(
+            "meta/Lua 5.4 en-us utf8/string.lua",
+            "string = {}\n\nfunction string.format(s, ...) end\n",
+        )],
+    );
+    let string = meta.join("meta/Lua 5.4 en-us utf8/string.lua");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&string), 2, 16)),
+        ("lua", "lua-language-server"),
+    );
+    d_on(&mut a, "lua/plugin/init.lua", "format");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        (
+            (string.canonicalize().unwrap(), 2),
+            "format: via lua-language-server"
+        )
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "lua");
+    assert_eq!(counted(&mut a), ["jump/Lua/lua-language-server/waited"]);
 }

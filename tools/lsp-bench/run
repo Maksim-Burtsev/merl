@@ -34,6 +34,8 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
     "go": set("break case chan const continue default defer else fallthrough false for func go goto if import "
               "interface iota map nil package range return select struct switch true type var".split()),
+    "lua": set("and break do else elseif end false for function goto if in local nil not or repeat return then "
+               "true until while self".split()),
     "c": set("alignas alignof auto bool break case catch char class const constexpr continue decltype default "
              "define delete do double else elif endif enum explicit extern false float for friend goto if ifdef "
              "ifndef include inline int long mutable namespace new noexcept nullptr operator private protected "
@@ -42,7 +44,8 @@ KEYWORDS = {
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
                ".c": "c", **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"),
-               ".m": "objective-c", ".mm": "objective-cpp"}
+               ".m": "objective-c", ".mm": "objective-cpp", ".lua": "lua"}
+COMMENT = {"python": "#", "lua": "--"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -84,7 +87,7 @@ def ensure(cache, p):
 
 def code(line, lang):
     line = re.sub(r"(\"([^\"\\]|\\.)*\"|'([^'\\]|\\.)*'|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
-    cut = line.find("#" if lang == "python" else "//")
+    cut = line.find(COMMENT.get(lang, "//"))
     return line if cut < 0 else line[:cut]
 
 
@@ -805,7 +808,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,c")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,c")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))

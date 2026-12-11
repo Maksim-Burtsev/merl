@@ -6,5 +6,6 @@
                   "ext": [".ts", ".tsx"] },
   "go": { "cmd": ["gopls"], "quiescent": false, "options": {}, "ext": [".go"] },
   "c": { "cmd": ["clangd"], "quiescent": false, "options": {},
-         "ext": [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m", ".mm"] }
+         "ext": [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m", ".mm"] },
+  "lua": { "cmd": ["lua-language-server"], "quiescent": false, "options": {}, "ext": [".lua"] }
 }
