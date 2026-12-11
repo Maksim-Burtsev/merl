@@ -896,7 +896,8 @@ fn a_move_drops_a_press_held_while_the_server_loads() {
 fn an_empty_answer_in_the_server_s_first_seconds_waits_saying_it_loads_then_lands() {
     let (dir, mut a, _) = served("reading-grace", &json!({}));
     let b = uri(&dir.join("b.py"));
-    let on = json!({ "textDocument/definition": [{ "result": null }, { "result": at_(&b, 4, 4) }] });
+    let on =
+        json!({ "textDocument/definition": [{ "result": null }, { "result": at_(&b, 4, 4) }] });
     serve(&mut a, &on);
     d_on(&mut a, "a.py", "value = make");
     let mut said = vec![a.message.clone()];
@@ -907,8 +908,14 @@ fn an_empty_answer_in_the_server_s_first_seconds_waits_saying_it_loads_then_land
             said.push(a.message.clone());
         }
     }
-    assert!(said.contains(&"searching… pyright is loading".to_owned()), "{said:?}");
-    assert!(!said.iter().any(|m| m.contains("no definition")), "{said:?}");
+    assert!(
+        said.contains(&"searching… pyright is loading".to_owned()),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|m| m.contains("no definition")),
+        "{said:?}"
+    );
     assert_eq!(
         (at(&a), a.message.as_str()),
         ((dir.join("b.py"), 4), "make: via pyright")

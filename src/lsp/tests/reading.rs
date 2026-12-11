@@ -83,7 +83,10 @@ fn an_empty_answer_from_a_server_that_reports_no_work_is_asked_again_after_its_f
 #[test]
 fn an_answer_with_a_place_lands_at_once_while_the_server_reads_or_has_not_said() {
     for (tag, initialized) in [
-        ("reading-lands-open", json!([{ "send": [progress("begin")] }])),
+        (
+            "reading-lands-open",
+            json!([{ "send": [progress("begin")] }]),
+        ),
         ("reading-lands-silent", json!([{}])),
     ] {
         let s = Scratch::new(tag);
@@ -111,7 +114,9 @@ fn a_wait_its_caller_dropped_is_not_asked_again() {
     first_answer_was_empty(&s, &asked);
     drop(asked);
     server.open(&s.root().join("b.rs"), "b\n".into());
-    s.until(|got| (got.iter()).filter(|m| m["method"] == "textDocument/didOpen").count() == 2);
+    let opened =
+        |got: &[Value]| (got.iter().filter(|m| m["method"] == "textDocument/didOpen")).count();
+    s.until(|got| opened(got) == 2);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(definitions_sent(&s), 1);
 }

@@ -78,9 +78,9 @@ fn play(group: &Group, n: usize) -> Vec<String> {
         "initialized": read,
         "textDocument/definition": replies,
     })
-        .to_string()
-        .replace("$root", &wire::uri(&std::fs::canonicalize(&root).unwrap()))
-        .replace(OUTSIDE, &wire::uri(&outside));
+    .to_string()
+    .replace("$root", &wire::uri(&std::fs::canonicalize(&root).unwrap()))
+    .replace(OUTSIDE, &wire::uri(&outside));
     let mut server = s.start_at(
         &root,
         &serde_json::from_str(&on).unwrap(),
