@@ -115,23 +115,31 @@ def code(line, lang):
     return line if cut < 0 else line[:cut]
 
 
-BASH = re.compile(r"""\$'([^'\\]|\\.)*'|'[^']*'|"([^"\\]|\\.)*"|`[^`]*`|(^|(?<=[\s;|&()<>]))#.*""")
-EXPANSION = re.compile(r"\$(\{[^}]*\}?|\([^)]*\)?|[A-Za-z_][A-Za-z0-9_]*)")
+BASH = re.compile(r"""\$'([^'\\]|\\.)*'|'[^']*'|"([^"\\$]|\\.|\$\([^()]*\)|\$(?!\())*"|`[^`]*`"""
+                  r"""|(^|(?<=[\s;|&()<>]))#.*""")
+QUOTED = re.compile(r"\\.|\$\(([^()]*)\)|\$\{[#!]?[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*")
 
 
 def bash_code(m):
     text = m.group(0)
     if text.startswith("#"):
         return ""
-    kept = [e.span() for e in EXPANSION.finditer(text)] if text.startswith('"') else []
-    return "".join(c if any(a <= i < b for a, b in kept) else " " for i, c in enumerate(text))
+    out = [" "] * len(text)
+    for e in QUOTED.finditer(text) if text.startswith('"') else ():
+        inner = e.group(1)
+        if e.group(0).startswith("$"):
+            out[e.start():e.end()] = e.group(0) if inner is None else "$(" + code(inner, "bash").ljust(len(inner)) + ")"
+    return "".join(out)
 
 
 def drawable(line, lang):
-    text = code(line, lang)
-    return [m for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", text)
-            if m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit()
-            and not (lang == "bash" and text[m.start() - 1:m.start()] == "-")]
+    text, words = code(line, lang), []
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", text):
+        before = text[:m.start()] if lang == "bash" else ""
+        if re.search(r"\$\{?[#!]?$", before) or m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit() \
+                and not re.search(r"(^|\s)--?$", before):
+            words.append(m)
+    return words
 
 
 def draw(root, lang, ext, seed, n):
@@ -407,6 +415,15 @@ def selftest():
         "a bash cursor lands on an expansion inside double quotes, never on their text"
     assert words('if [ -n "$x" ] && git diff --quiet; then cd "$d"; printf "%s" "$y"; fi') == ["x", "d", "y"], \
         "never on a command no server answers or an option's letters"
+    assert [words(line) for line in ('x="${name:-some default text}"', 'echo "${x//old_text/new_text}"',
+                                     'x="$(sed \'s/a b/c/\' in_file)"', 'x="$(foo "a b" bar)"', 'echo "\\$HOME is\\n"')] == [
+        ["x", "name"], ["x"], ["x", "in_file"], ["x", "foo", "bar"], []], \
+        "a default, a pattern, a quote inside $(...) and an escaped $ are text"
+    assert words('echo "$file" "${type}" $id') == ["file", "type", "id"], "a parameter named like a command is drawn"
+    assert words("n=$((total-count)) && my-fn") == ["n", "total", "count", "my", "fn"], \
+        "only a - that starts a word is an option's"
+    assert code("echo '$x' `get_v $p`", "bash").split() == ["echo"], "no expansion in single quotes or backticks"
+    assert [code(line, "bash") for line in ("foo|# c", "(# c")] == ["foo|", "("], "a comment starts after | or ("
     assert words("printf $'a\\'b' my_fn 'c' other_fn") == ["my_fn", "other_fn"], "$'...' has escapes in bash"
     assert [code(line, "bash").rstrip() for line in ("echo a;# c", 'echo "x"#word')] == ["echo a;", 'echo    #word'], \
         "a comment starts a word after ;, and # inside a word is none"
