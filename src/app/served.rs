@@ -24,7 +24,7 @@ struct Running {
     root: PathBuf,
     name: String,
     borrowed: Option<Borrowed>,
-    lacking: Option<&'static str>,
+    lacking: fn(root: &Path, file: &Path) -> Option<&'static str>,
     server: lsp::Server,
     asked: Instant,
 }
@@ -97,7 +97,7 @@ impl Servers {
             language: r.language,
             root: r.root.clone(),
             borrowed: r.borrowed.clone(),
-            lacking: r.lacking,
+            lacking: (r.lacking)(&r.root, path),
             path: path.to_path_buf(),
             at,
             word,
@@ -169,7 +169,7 @@ impl Servers {
         let server = lsp::Server::start(launch, &key.1, self.log.clone());
         self.running.push(Running {
             language: key.0,
-            lacking: (language.lacking)(&key.1),
+            lacking: language.lacking,
             root: key.1,
             name,
             borrowed: found.borrowed,
@@ -201,8 +201,8 @@ impl Drop for Servers {
 
 impl super::App {
     pub(super) fn served_language(&self) -> Option<&str> {
-        let first = self.buf.lines.first().map_or("", String::as_str);
-        let claimed = (self.buf.path.as_deref()).and_then(|p| servers::language(p, first));
+        let text = self.buf.lines.join("\n");
+        let claimed = (self.buf.path.as_deref()).and_then(|p| servers::language(p, &text));
         claimed.map(|l| l.name).or_else(|| self.buf.language())
     }
 }

@@ -401,6 +401,14 @@ def selftest():
         with open(out, "w") as f:
             f.write('{"file": "stale"}\n')
         assert played(out, lambda: {"servers": 0}) == ([], {"servers": 0}), "a player that writes no rows has none"
+        os.makedirs(os.path.join(d, "clone"))
+        made = copy(os.path.join(d, "clone"), os.path.join(d, "copies", "a"), "touch made")
+        assert os.path.exists(os.path.join(made, "made")) and not os.path.exists(os.path.join(d, "clone", "made")), \
+            "a pinned row's prepare runs in each player's copy, never in the clone"
+        with open(os.path.join(d, "pinned.tsv"), "w") as f:
+            f.write("name\tlang\tprepare\na\tc\n")
+        assert [p.get("prepare") or "" for p in table(os.path.join(d, "pinned.tsv"))] == [""], \
+            "a row with no prepare plays the clone as it is"
 
         def broke():
             raise subprocess.CalledProcessError(1, ["tmux", "send-keys", "src/drawn.py"])

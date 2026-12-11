@@ -17,7 +17,7 @@ pub struct Language {
     pub ready: Ready,
     pub options: fn(root: &Path) -> Value,
     pub settings: fn(python: Option<&Path>) -> Value,
-    pub lacking: fn(root: &Path) -> Option<&'static str>,
+    pub lacking: fn(root: &Path, file: &Path) -> Option<&'static str>,
 }
 
 pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
@@ -46,7 +46,7 @@ const TYPESCRIPT: Language = Language {
             "vtsls": { "autoUseWorkspaceTsdk": true },
         })
     },
-    lacking: |_| None,
+    lacking: |_, _| None,
 };
 
 const C: Language = Language {
@@ -56,15 +56,23 @@ const C: Language = Language {
     programs: &[("clangd", &[])],
     ready: Ready::Initialized,
     options: |root| {
-        compile_commands(root).map_or(Value::Null, |dir| json!({ "compilationDatabasePath": dir }))
+        let unsearched = compile_commands(root).filter(|d| d != root && *d != root.join("build"));
+        (unsearched.as_deref().and_then(Path::to_str))
+            .map_or(Value::Null, |dir| json!({ "compilationDatabasePath": dir }))
     },
     settings: |_| Value::Null,
-    lacking: |root| {
-        compile_commands(root)
-            .is_none()
-            .then_some("no compile commands")
-    },
+    lacking: |root, file| (!compile_commands_in_reach(root, file)).then_some("no compile commands"),
 };
+
+fn compile_commands_in_reach(root: &Path, file: &Path) -> bool {
+    let holds = |d: &Path| {
+        ["compile_commands.json", "compile_flags.txt"]
+            .iter()
+            .any(|name| d.join(name).is_file())
+    };
+    compile_commands(root).is_some()
+        || (file.ancestors().skip(1)).any(|d| holds(d) || holds(&d.join("build")))
+}
 
 pub const LANGUAGES: &[Language] = &[
     Language {
@@ -80,7 +88,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |python| json!({ "python": { "pythonPath": python.and_then(Path::to_str) } }),
-        lacking: |_| None,
+        lacking: |_, _| None,
     },
     Language {
         name: "Rust",
@@ -90,7 +98,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Quiescent,
         options: |_| Value::Null,
         settings: |_| Value::Null,
-        lacking: |_| None,
+        lacking: |_, _| None,
     },
     TYPESCRIPT,
     Language {
@@ -106,7 +114,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
-        lacking: |_| None,
+        lacking: |_, _| None,
     },
     C,
     Language {
@@ -399,10 +407,12 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
     let ids: std::collections::HashSet<&str> = (files.iter())
         .filter_map(|f| {
             let matlab_or_objc = f.extension().is_some_and(|e| e == "m");
-            let text = (matlab_or_objc)
-                .then(|| std::fs::read_to_string(folder.join(f)).ok())
-                .flatten();
-            crate::lsp::known_language_id(f, text.as_deref().unwrap_or(""))
+            let text = if matlab_or_objc {
+                String::from_utf8_lossy(&std::fs::read(folder.join(f)).ok()?).into_owned()
+            } else {
+                String::new()
+            };
+            crate::lsp::known_language_id(f, &text)
         })
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();

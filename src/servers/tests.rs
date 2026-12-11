@@ -437,31 +437,50 @@ fn c_c_plus_plus_and_objective_c_share_clangd_told_where_the_compile_commands_ar
         (clangd.options, clangd.settings),
         (Value::Null, Value::Null)
     );
-    assert_eq!((C.lacking)(&project), Some("no compile commands"));
-    std::fs::create_dir_all(project.join("cmake-build-debug")).unwrap();
-    std::fs::write(
-        project.join("cmake-build-debug/compile_commands.json"),
-        "[]",
-    )
-    .unwrap();
+    let lacking = |file: &str| (C.lacking)(&project, &project.join(file));
+    assert_eq!(lacking("src/a.c"), Some("no compile commands"));
+    let write = |file: &str| {
+        let file = project.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "[]").unwrap();
+    };
+    write("vendor/build/compile_commands.json");
+    assert_eq!(
+        (lacking("vendor/z.c"), lacking("src/a.c")),
+        (None, Some("no compile commands")),
+        "clangd finds a build/ beside any folder above the file"
+    );
+    write("src/compile_flags.txt");
+    assert_eq!(lacking("src/a.c"), None, "and compile_flags.txt");
+    write("build/compile_commands.json");
+    assert_eq!(
+        server(find(&C, &project, &m)).options,
+        Value::Null,
+        "clangd looks in build/ by itself, and keeps looking beside each file"
+    );
+    std::fs::remove_dir_all(project.join("build")).unwrap();
+    write("cmake-build-debug/compile_commands.json");
     assert_eq!(
         server(find(&C, &project, &m)).options,
         json!({ "compilationDatabasePath": project.join("cmake-build-debug") }),
-        "clangd looks in build/ by itself, never in cmake-build-*/ or out/"
+        "never in cmake-build-*/ or out/"
     );
-    assert_eq!((C.lacking)(&project), None);
+    assert_eq!(lacking("tests/t.c"), None);
+    std::fs::remove_dir_all(project.join("vendor")).unwrap();
+    std::fs::remove_dir_all(project.join("src")).unwrap();
     assert_eq!(C.ready, Ready::Initialized);
     std::fs::write(project.join("a.c"), "\n").unwrap();
     std::fs::write(project.join("a.cpp"), "\n").unwrap();
     std::fs::write(project.join("a.mm"), "\n").unwrap();
     std::fs::write(project.join("f.m"), "function y = f(x)\nend\n").unwrap();
+    std::fs::write(project.join("g.m"), b"\n% M\xfcller\ny = 1;\n").unwrap();
     assert_eq!(
         listing(&project, false, &m),
         format!(
             "C          clangd  {}/bin/clangd\nC++        the same as C\nObjective-C++ the same as C\n",
             dir.display()
         ),
-        "MATLAB's f.m is no Objective-C"
+        "MATLAB's f.m is no Objective-C, nor its Latin-1 g.m"
     );
     std::fs::create_dir_all(project.join("ios")).unwrap();
     std::fs::write(project.join("ios/App.m"), "#import \"App.h\"\n").unwrap();
@@ -469,6 +488,18 @@ fn c_c_plus_plus_and_objective_c_share_clangd_told_where_the_compile_commands_ar
         listing(&project.join("ios"), false, &m),
         format!("Objective-C clangd  {}/bin/clangd\n", dir.display())
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_root_whose_path_is_not_utf_8_tells_clangd_no_folder_and_does_not_panic() {
+    let dir = scratch("not-utf-8");
+    let name: &OsStr = std::os::unix::ffi::OsStrExt::from_bytes(b"\xff");
+    let project = dir.join(name);
+    std::fs::create_dir_all(project.join("out")).unwrap();
+    std::fs::write(project.join("out/compile_commands.json"), "[]").unwrap();
+    assert_eq!((C.options)(&project), Value::Null);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

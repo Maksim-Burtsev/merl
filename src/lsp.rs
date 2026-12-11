@@ -326,7 +326,7 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
             &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
         }
         "go" => &[&["go.mod"]],
-        "c" | "cpp" | "objective-c" | "objective-cpp" => &[&["compile_commands.json"]],
+        "c" | "cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
 }

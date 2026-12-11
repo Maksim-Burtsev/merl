@@ -140,7 +140,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
 }
 
 #[test]
-fn c_c_plus_plus_and_objective_c_root_at_the_nearest_compile_commands_else_the_repository() {
+fn c_family_ids_and_a_c_or_c_plus_plus_root_at_the_nearest_compile_commands_else_the_repository() {
     for (file, text, id) in [
         ("a.c", "", "c"),
         ("a.h", "", "cpp"),
@@ -172,7 +172,6 @@ fn c_c_plus_plus_and_objective_c_root_at_the_nearest_compile_commands_else_the_r
         root("third_party/zlib/inflate.c"),
         top.join("third_party/zlib")
     );
-    assert_eq!(root("ios/App.m"), top);
 }
 
 #[test]

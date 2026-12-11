@@ -1186,6 +1186,25 @@ fn with_no_typescript_server_d_names_the_language_of_the_file() {
 }
 
 #[test]
+fn a_matlab_file_is_named_by_its_whole_text_not_its_blank_first_line() {
+    let (dir, mut a) = project_app(
+        "served-matlab",
+        &[("f.m", "\n% twice\nfunction y = f(x)\n  y = 2 * x;\nend\n")],
+    );
+    a.no_external();
+    let machine = Machine {
+        home: None,
+        env: Vec::new(),
+        toolchains: Vec::new(),
+        config: HashMap::new(),
+    };
+    a.background.servers = Some(Servers::new(dir.clone(), machine, dir.join("servers.log")));
+    d_on(&mut a, "f.m", "y = f");
+    assert_eq!(a.message, "no language server for MATLAB");
+    assert_eq!(counted(&mut a), ["no server/MATLAB//-"]);
+}
+
+#[test]
 fn rust_analyzer_is_asked_only_once_it_says_it_is_quiescent() {
     let (dir, mut a) = project_app(
         "served-rust",
