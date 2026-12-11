@@ -857,15 +857,17 @@ fn a_nested_project_gets_a_server_of_its_own_in_either_order() {
 fn a_rust_file_s_root_is_cargo_s_workspace_root_in_either_order() {
     let package = |name: &str| format!("[package]\nname = \"{name}\"\nedition = \"2021\"\n");
     let app = format!(
-        "{}\n[dependencies]\nutil = {{ path = \"util\" }}\n\n[workspace]\nexclude = [\"old\"]\n",
+        "{}\n[dependencies]\nutil = {{ path = \"util\" }}\n\n[workspace]\nmembers = [\"tools/gen\"]\nexclude = [\"old\"]\n",
         package("app")
     );
+    let generator = package("gen").replace("[package]\n", "[package]\nworkspace = \"../..\"\n");
     let fuzz = format!("{}\n[workspace]\n", package("fuzz"));
     let files = [
         ("src/main.rs", "fn main() {}\n"),
         ("util/src/lib.rs", "pub fn u() {}\n"),
         ("old/src/lib.rs", "pub fn o() {}\n"),
         ("fuzz/src/lib.rs", "pub fn f() {}\n"),
+        ("tools/gen/src/lib.rs", "pub fn g() {}\n"),
     ];
     let cargo = PathBuf::from(std::env::var_os("CARGO").expect("tests run by cargo"));
     for reversed in [false, true] {
@@ -876,10 +878,12 @@ fn a_rust_file_s_root_is_cargo_s_workspace_root_in_either_order() {
                 ("util/Cargo.toml", package("util").as_str()),
                 ("old/Cargo.toml", package("old").as_str()),
                 ("fuzz/Cargo.toml", fuzz.as_str()),
+                ("tools/gen/Cargo.toml", generator.as_str()),
                 files[0],
                 files[1],
                 files[2],
                 files[3],
+                files[4],
             ],
         );
         let (mut servers, log) = rust_servers(&dir, cargo.parent().map(Path::to_path_buf));
@@ -890,12 +894,12 @@ fn a_rust_file_s_root_is_cargo_s_workspace_root_in_either_order() {
         for file in &order {
             shown_once_rooted(&mut servers, &dir.join(file));
         }
-        until(|| opened(&log).len() == 4);
+        until(|| opened(&log).len() == 5);
         let three = [uri(&dir), uri(&dir.join("fuzz")), uri(&dir.join("old"))];
         assert_eq!(
             roots(&log),
             three,
-            "{order:?}: util, a path dependency, on the top server; old, excluded, and fuzz, a [workspace] of its own, on theirs"
+            "{order:?}: util, a path dependency, and gen, naming its workspace, on the top server; old, excluded, and fuzz, a [workspace] of its own, on theirs"
         );
         drop(a);
     }
