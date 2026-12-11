@@ -64,11 +64,15 @@ fn nth<'a>(
 ) -> Option<(Item<'a, PickItem>, bool)> {
     match order {
         None => snap.get_matched_item(n).map(|it| (it, false)),
-        Some(o) => match *o.get(n as usize)? {
-            Ref::Item(i) => snap.get_item(i).map(|it| (it, false)),
-            Ref::Named(i) => snap.get_item(i).map(|it| (it, true)),
-            Ref::Matched(m) => snap.get_matched_item(m).map(|it| (it, false)),
-        },
+        Some(o) => resolve(snap, *o.get(n as usize)?),
+    }
+}
+
+fn resolve(snap: &Snapshot<PickItem>, r: Ref) -> Option<(Item<'_, PickItem>, bool)> {
+    match r {
+        Ref::Item(i) => snap.get_item(i).map(|it| (it, false)),
+        Ref::Named(i) => snap.get_item(i).map(|it| (it, true)),
+        Ref::Matched(m) => snap.get_matched_item(m).map(|it| (it, false)),
     }
 }
 
@@ -173,6 +177,20 @@ impl Picker {
             );
             if order.len() > k {
                 self.labels.push((k, "file results"));
+            }
+            let typed = query.trim();
+            let is_typed =
+                |&r: &Ref| resolve(snap, r).is_some_and(|(it, _)| it.data.label == typed);
+            let at = whole.then(|| order.iter().position(is_typed)).flatten();
+            if let Some(at) = at.filter(|&at| at > 0) {
+                let row = order.remove(at);
+                order.insert(0, row);
+                if k > 0 && at >= k {
+                    for (row, _) in &mut self.labels {
+                        *row += 1;
+                    }
+                    self.labels.retain(|&(row, _)| row < order.len());
+                }
             }
         }
         self.order = Some(order);
