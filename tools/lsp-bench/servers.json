@@ -6,5 +6,6 @@
                   "ext": [".ts", ".tsx"] },
   "go": { "cmd": ["gopls"], "quiescent": false, "options": {}, "ext": [".go"] },
   "lua": { "cmd": ["lua-language-server"], "quiescent": false, "options": {}, "ext": [".lua"] },
+  "bash": { "cmd": ["bash-language-server", "start"], "quiescent": false, "options": {}, "ext": [".sh", ".bash"] },
   "swift": { "cmd": ["sourcekit-lsp"], "quiescent": false, "options": {}, "ext": [".swift"] }
 }
