@@ -114,6 +114,15 @@ pub const LANGUAGES: &[Language] = &[
         settings: |_| Value::Null,
     },
     Language {
+        name: "PHP",
+        key: "php",
+        ids: &["php"],
+        programs: &[("intelephense", &["--stdio"])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
+    Language {
         name: "Dart",
         key: "dart",
         ids: &["dart"],

@@ -38,6 +38,12 @@ KEYWORDS = {
                "true until while self".split()),
     "bash": set("if then else elif fi case esac for select while until do done in function time coproc declare "
                 "local export readonly typeset unset return".split()),
+    "php": set("abstract and array as break callable case catch class clone const continue declare default do echo "
+               "else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum extends false final "
+               "finally fn for foreach function global goto if implements include include_once instanceof "
+               "insteadof interface isset list match namespace new null or parent php print private protected "
+               "public readonly require require_once return self static switch this throw trait true try unset use "
+               "var while xor yield".split()),
     "swift": set("actor any as associatedtype async await break case catch class continue default defer deinit do "
                  "else enum extension fallthrough false fileprivate final for func guard if import in indirect "
                  "init inout internal is lazy let mutating nil nonmutating open operator override private "
@@ -50,7 +56,8 @@ KEYWORDS = {
                 "void when while with yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
-               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".dart": "dart"}
+               ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
+               ".dart": "dart"}
 COMMENT = {"python": "#", "lua": "--"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
@@ -821,7 +828,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,dart")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))

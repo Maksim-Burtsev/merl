@@ -67,6 +67,16 @@ swift	https://github.com/onevcat/Kingfisher.git
 swift	https://github.com/SnapKit/SnapKit.git
 swift	https://github.com/JohnSundell/Files.git
 swift	https://github.com/JohnSundell/Publish.git
+php	https://github.com/guzzle/guzzle.git
+php	https://github.com/Seldaek/monolog.git
+php	https://github.com/PHPMailer/PHPMailer.git
+php	https://github.com/briannesbitt/Carbon.git
+php	https://github.com/slimphp/Slim.git
+php	https://github.com/thephpleague/flysystem.git
+php	https://github.com/symfony/console.git
+php	https://github.com/sebastianbergmann/phpunit.git
+php	https://github.com/koel/koel.git
+php	https://github.com/doctrine/dbal.git
 dart	https://github.com/dart-lang/dart_style.git
 dart	https://github.com/dart-lang/args.git
 dart	https://github.com/dart-lang/markdown.git

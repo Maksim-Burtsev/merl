@@ -102,6 +102,45 @@ fn a_shell_script_is_bash_by_its_extension_or_its_first_line_and_roots_at_the_re
 }
 
 #[test]
+fn a_php_file_is_php_by_its_extension_or_its_first_line_and_roots_at_the_repository() {
+    for (file, first, id) in [
+        ("src/Composer/Composer.php", "", Some("php")),
+        ("views/show.phtml", "", Some("php")),
+        ("legacy/old.php5", "", Some("php")),
+        ("tests/fixtures/echo.phpt", "", Some("php")),
+        ("artisan", "#!/usr/bin/env php\n<?php\n", Some("php")),
+        ("bin/composer", "#!/usr/bin/php\n", Some("php")),
+        ("bin/console", "#!/usr/bin/env php8.3\n", Some("php")),
+        ("resources/views/show.blade.php", "", None),
+        ("bin/tool.phar", "#!/usr/bin/env php\n", None),
+        ("bin/tool", "#!/usr/bin/env perl\n", None),
+    ] {
+        assert_eq!(
+            known_language_id(Path::new(file), first),
+            id,
+            "{file} {first}"
+        );
+        let colours = crate::treesitter::for_syntax("PHP", Some(Path::new(file)), &[first.into()]);
+        assert_eq!(
+            colours.is_some_and(|l| l.name == "php"),
+            id.is_some(),
+            "merl colours as PHP what goes to the PHP server: {file} {first}"
+        );
+    }
+    let s = Scratch::new("php-root");
+    let top = s.root();
+    std::fs::create_dir_all(top.join("app/.git")).unwrap();
+    std::fs::create_dir_all(top.join("app/packages/billing")).unwrap();
+    std::fs::write(top.join("app/packages/billing/composer.json"), "{}").unwrap();
+    let nested = top.join("app/packages/billing/src/Invoice.php");
+    assert_eq!(
+        root(&nested, &top, []),
+        top.join("app"),
+        "a nested composer.json is no root of its own"
+    );
+}
+
+#[test]
 fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
     let s = Scratch::new("ts-root");
     let top = s.root();
@@ -984,6 +1023,84 @@ fn content_modified_is_asked_once_more_and_the_second_answer_lands() {
     };
     assert_eq!(answer(&asked), vec![place]);
     assert_eq!(definitions_sent(&s), 2);
+}
+
+#[test]
+fn an_empty_answer_to_a_request_sent_before_the_server_had_its_configuration_is_asked_once_more() {
+    let s = Scratch::new("unconfigured");
+    let ask = json!({ "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration",
+        "params": { "items": [{ "section": "bashIde" }] } });
+    let mut server = s.start(&json!({
+        "initialized": [{ "send": [ask] }],
+        "textDocument/definition": [{ "result": null }, { "result": at("$uri", 1, 0) }],
+    }));
+    let file = s.root().join("a.sh");
+    let asked = server
+        .definition(&file, "f\nf() {}\n".into(), 0, 0)
+        .unwrap();
+    let place = Place {
+        path: file,
+        line: 1,
+        col: 0,
+        end: (1, 0),
+    };
+    assert_eq!(answer(&asked), vec![place]);
+    let got = s.got();
+    let configured = (got.iter())
+        .position(|m| m["id"] == "c" && m.get("method").is_none())
+        .unwrap();
+    let asks: Vec<usize> = (got.iter().enumerate())
+        .filter(|(_, m)| m["method"] == "textDocument/definition")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(asks.len(), 2, "{:?}", s.methods());
+    assert!(asks[0] < configured && configured < asks[1], "{got:?}");
+}
+
+fn configured_then(definition: &Value) -> Value {
+    let ask = json!({ "jsonrpc": "2.0", "id": "c", "method": "workspace/configuration",
+        "params": { "items": [{ "section": "bashIde" }] } });
+    json!({ "initialized": [{ "send": [ask] }], "textDocument/definition": definition })
+}
+
+#[test]
+fn a_place_answered_before_the_server_had_its_configuration_is_not_asked_again() {
+    let s = Scratch::new("unconfigured-place");
+    let mut server = s.start(&configured_then(&json!([{ "result": at("$uri", 1, 0) }])));
+    let file = s.root().join("a.sh");
+    let asked = server
+        .definition(&file, "f\nf() {}\n".into(), 0, 0)
+        .unwrap();
+    assert_eq!(answer(&asked).len(), 1);
+    assert_eq!(definitions_sent(&s), 1);
+}
+
+#[test]
+fn a_failure_answered_before_the_server_had_its_configuration_is_not_asked_again() {
+    let s = Scratch::new("unconfigured-error");
+    let error = json!({ "code": -32603, "message": "boom" });
+    let mut server = s.start(&configured_then(&json!([{ "error": error }])));
+    let asked = server
+        .definition(&s.root().join("a.sh"), "f\n".into(), 0, 0)
+        .unwrap();
+    assert_eq!(asked.answer.recv_timeout(LONG), Ok(Err(Failed)));
+    assert_eq!(definitions_sent(&s), 1);
+}
+
+#[test]
+fn an_empty_answer_before_the_configuration_after_the_text_changed_is_not_asked_again() {
+    let s = Scratch::new("unconfigured-text");
+    let mut server = s.start(&configured_then(&json!([
+        { "result": null, "after_ms": 300 },
+        { "result": at("$uri", 1, 0) },
+    ])));
+    let file = s.root().join("a.sh");
+    let asked = server
+        .definition(&file, "f\nf() {}\n".into(), 0, 0)
+        .unwrap();
+    server.open(&file, "x\nf\nf() {}\n".into());
+    assert_eq!(answer(&asked), []);
+    assert_eq!(definitions_sent(&s), 1);
 }
 
 #[test]
