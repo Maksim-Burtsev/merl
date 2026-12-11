@@ -358,7 +358,13 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "lua-language-server as it comes, with no workspace library: what was measured"
     );
     assert_eq!(
-        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready, GO.ready, LUA.ready),
+        (
+            PYTHON.ready,
+            RUST.ready,
+            TYPESCRIPT.ready,
+            GO.ready,
+            LUA.ready
+        ),
         (
             Ready::Initialized,
             Ready::Quiescent,
