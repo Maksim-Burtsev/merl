@@ -293,6 +293,15 @@ def selftest():
         assert (got["outcome"], got["listed"], len(got["places"])) == ("list", 3, 3), \
             "a status line tmux caught half drawn is read only once it stays the same (#1775)"
         assert press(Scripted(half), top)["outcome"] == "jump", "one that stays so is merl's answer, a jump"
+        box = whole.split("\n")
+        drawn = lambda n: "\n".join(box[:n]) + "\n" + box[-2] + "\n"
+        for first in ([drawn(1), drawn(4), drawn(7)], ["x\n" + box[-2] + "\n"] * 2 + [drawn(1)]):
+            got = press(Scripted([*first, whole, whole, whole]), top)
+            assert (got["listed"], len(got["places"])) == (3, 3), "a box is read once its title and rows stay the same"
+        pane = Scripted([half, whole, whole, whole])
+        until = pane.until
+        pane.until = lambda done, within: until(lambda s, screen: time.sleep(0.05) or done(s, screen), within)
+        assert press(pane, top)["seen_us"] < 150000, "the answer is timed at the first of the polls that agree"
         assert pressing(Scripted(), top, [("src/r.rs", 0, 3)], 0, -1) == ([], []), "a cursor after the deadline"
         pane = Scripted("x\nsrc/b.py  3:5  [code]\n", "x\nsrc/b.py  3:5  [code]  get: via pyright\n")
         got = pressed_after(pane, top, ("src/b.py", 3, 5, ""), time.monotonic() - 0.1, 0.3)
@@ -520,7 +529,7 @@ def press(pane, top, inserted=None):
     seen = []
 
     def answered(s, screen):
-        seen.append(((s, listed(screen)), time.monotonic()))
+        seen.append(((s, bool(TITLE.search(screen)), listed(screen)), time.monotonic()))
         return s and s[3] and not s[3].startswith(SEARCHING) and [k for k, _ in seen[-3:]] == [seen[-1][0]] * 3 and (
             outcome(s[3]) != "list" or TITLE.search(screen))
 
