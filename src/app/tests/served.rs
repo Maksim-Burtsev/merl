@@ -1234,3 +1234,84 @@ fn python_s_server_is_told_the_project_s_interpreter() {
     let python = dir.join(".venv/bin/python");
     assert_eq!(reply["result"], json!([{ "pythonPath": python }]));
 }
+
+#[test]
+fn a_c_file_with_no_compile_commands_gets_what_clangd_answers_and_the_status_says_so() {
+    let (dir, mut a) = project_app(
+        "served-c",
+        &[
+            (
+                "main.c",
+                "#include <stdio.h>\n\nint main(void) {\n\treturn puts(\"\");\n}\n",
+            ),
+            ("util.h", "int twice(int);\nint twice(int);\n"),
+            ("use.cpp", "#include \"util.h\"\nint four = twice(2);\n"),
+        ],
+    );
+    a.no_external();
+    let sdk = external_root(
+        "served-c",
+        &[("usr/include/stdio.h", "int puts(const char *);\n")],
+    );
+    let stdio = sdk.join("usr/include/stdio.h");
+    let util = uri(&dir.join("util.h"));
+    let on = json!({ "textDocument/definition": [
+        { "result": at_(&uri(&stdio), 0, 4) },
+        { "result": [at_(&util, 0, 4), at_(&util, 1, 4)] },
+    ] });
+    let log = serve_as(&mut a, &on, ("c", "clangd"));
+    d_on(&mut a, "main.c", "return puts");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        (
+            (stdio.canonicalize().unwrap(), 0),
+            "puts: via clangd, no compile commands"
+        ),
+        "a header outside the project opens"
+    );
+    d_on(&mut a, "use.cpp", "= twice");
+    answered(&mut a);
+    assert_eq!(
+        a.message,
+        "twice: via clangd, 2 declarations, no compile commands"
+    );
+    let title = a.picker.as_ref().expect("the list").title.clone();
+    assert_eq!(title, "twice: via clangd, 2 declarations");
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    assert_eq!(initialize["params"]["initializationOptions"], Value::Null);
+    let opened: Vec<&Value> = (all.iter())
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .map(|m| &m["params"]["textDocument"]["languageId"])
+        .collect();
+    assert_eq!(opened, ["c", "cpp"], "one clangd for C and C++");
+    assert_eq!(
+        counted(&mut a),
+        ["jump/C/clangd/waited", "list/C++/clangd/waited"]
+    );
+}
+
+#[test]
+fn clangd_is_told_where_the_compile_commands_are_and_the_status_says_nothing_more() {
+    let (dir, mut a) = project_app(
+        "served-c-commands",
+        &[
+            ("src/main.c", "int one(void);\nint x = one();\n"),
+            ("out/compile_commands.json", "[]"),
+        ],
+    );
+    a.no_external();
+    let main = uri(&dir.join("src/main.c"));
+    let log = serve_as(&mut a, &definition(&at_(&main, 0, 4)), ("c", "clangd"));
+    d_on(&mut a, "src/main.c", "= one");
+    answered(&mut a);
+    assert_eq!(a.message, "one: via clangd");
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(
+        initialize["params"]["initializationOptions"],
+        json!({ "compilationDatabasePath": dir.join("out") })
+    );
+}

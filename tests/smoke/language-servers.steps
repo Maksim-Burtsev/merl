@@ -39,3 +39,16 @@ wait README.md  1:
 merl docs/notes.md
 wait docs/notes.md  1:1
 check ! pgrep -f "$PWD/../stand-in-langserver"
+# A C file with no compile_commands.json in reach goes to C's server, here the stand-in named
+# for C in config.toml, and whatever it answers, the status line adds that no compile commands
+# were found (#1662, #1707).
+run printf 'c = "%s"\n' "$PWD/../stand-in-langserver" >> "$HOME/.config/merl/config.toml" && printf 'int total(void);\nint sum = total();\n' > total.c
+merl total.c
+wait int sum = total();
+key /
+type total();
+key Enter d
+wait total: no definition, no compile commands
+merl docs/notes.md
+wait docs/notes.md  1:1
+check ! pgrep -f "$PWD/../stand-in-langserver"

@@ -349,18 +349,22 @@ impl App {
         let name = &asking.name;
         let items = found.iter().map(|p| self.served_item(p)).collect();
         let (status, answer) = answer_of(&asking.word, name, asking.implementations, items);
+        let said = match asking.lacking {
+            Some(lacking) => format!("{status}, {lacking}"),
+            None => status.clone(),
+        };
         Some(match answer {
-            Answer::Nowhere => Told::served(Outcome::NoAnswer, name, status),
+            Answer::Nowhere => Told::served(Outcome::NoAnswer, name, said),
             Answer::Jump(item) => Told {
                 jumped: vec![PickItem {
                     path: self.root.join(&item.path),
                     ..item
                 }],
-                ..Told::served(Outcome::Jump, name, status)
+                ..Told::served(Outcome::Jump, name, said)
             },
             Answer::List(items) => Told {
-                picked: Some((PickerKind::Definitions, status.clone(), items)),
-                ..Told::served(Outcome::List, name, status)
+                picked: Some((PickerKind::Definitions, status, items)),
+                ..Told::served(Outcome::List, name, said)
             },
         })
     }

@@ -24,6 +24,7 @@ struct Running {
     root: PathBuf,
     name: String,
     borrowed: Option<Borrowed>,
+    lacking: Option<&'static str>,
     server: lsp::Server,
     asked: Instant,
 }
@@ -34,6 +35,7 @@ pub struct Asking {
     language: &'static str,
     root: PathBuf,
     borrowed: Option<Borrowed>,
+    pub lacking: Option<&'static str>,
     pub path: PathBuf,
     pub at: (usize, usize),
     pub word: String,
@@ -95,6 +97,7 @@ impl Servers {
             language: r.language,
             root: r.root.clone(),
             borrowed: r.borrowed.clone(),
+            lacking: r.lacking,
             path: path.to_path_buf(),
             at,
             word,
@@ -166,6 +169,7 @@ impl Servers {
         let server = lsp::Server::start(launch, &key.1, self.log.clone());
         self.running.push(Running {
             language: key.0,
+            lacking: (language.lacking)(&key.1),
             root: key.1,
             name,
             borrowed: found.borrowed,

@@ -15,8 +15,9 @@ pub struct Language {
     pub ids: &'static [&'static str],
     pub programs: &'static [(&'static str, &'static [&'static str])],
     pub ready: Ready,
-    pub options: fn() -> Value,
+    pub options: fn(root: &Path) -> Value,
     pub settings: fn(python: Option<&Path>) -> Value,
+    pub lacking: fn(root: &Path) -> Option<&'static str>,
 }
 
 pub fn language(path: &Path, text: &str) -> Option<&'static Language> {
@@ -30,7 +31,7 @@ const TYPESCRIPT: Language = Language {
     ids: &["typescript", "typescriptreact"],
     programs: &[("typescript-language-server", &["--stdio"])],
     ready: Ready::Initialized,
-    options: || {
+    options: |_| {
         json!({
             "tsserver": { "useSyntaxServer": "never" },
             "disableAutomaticTypingAcquisition": true,
@@ -44,6 +45,24 @@ const TYPESCRIPT: Language = Language {
             },
             "vtsls": { "autoUseWorkspaceTsdk": true },
         })
+    },
+    lacking: |_| None,
+};
+
+const C: Language = Language {
+    name: "C",
+    key: "c",
+    ids: &["c"],
+    programs: &[("clangd", &[])],
+    ready: Ready::Initialized,
+    options: |root| {
+        compile_commands(root).map_or(Value::Null, |dir| json!({ "compilationDatabasePath": dir }))
+    },
+    settings: |_| Value::Null,
+    lacking: |root| {
+        compile_commands(root)
+            .is_none()
+            .then_some("no compile commands")
     },
 };
 
@@ -59,8 +78,9 @@ pub const LANGUAGES: &[Language] = &[
             ("pylsp", &[]),
         ],
         ready: Ready::Initialized,
-        options: || Value::Null,
+        options: |_| Value::Null,
         settings: |python| json!({ "python": { "pythonPath": python.and_then(Path::to_str) } }),
+        lacking: |_| None,
     },
     Language {
         name: "Rust",
@@ -68,14 +88,31 @@ pub const LANGUAGES: &[Language] = &[
         ids: &["rust"],
         programs: &[("rust-analyzer", &[])],
         ready: Ready::Quiescent,
-        options: || Value::Null,
+        options: |_| Value::Null,
         settings: |_| Value::Null,
+        lacking: |_| None,
     },
     TYPESCRIPT,
     Language {
         name: "JavaScript",
         ids: &["javascript", "javascriptreact"],
         ..TYPESCRIPT
+    },
+    C,
+    Language {
+        name: "C++",
+        ids: &["cpp"],
+        ..C
+    },
+    Language {
+        name: "Objective-C",
+        ids: &["objective-c"],
+        ..C
+    },
+    Language {
+        name: "Objective-C++",
+        ids: &["objective-cpp"],
+        ..C
     },
 ];
 
@@ -230,7 +267,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
                     .cloned()
                     .collect(),
                 root: root.to_path_buf(),
-                options: (lang.options)(),
+                options: (lang.options)(root),
                 settings: (lang.settings)(python_path.as_deref()),
                 python_path,
                 borrowed,
@@ -334,10 +371,6 @@ fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {
     ))
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "C and C++ get a server in #1662")
-)]
 pub fn compile_commands(root: &Path) -> Option<PathBuf> {
     let mut cmake: Vec<PathBuf> = (std::fs::read_dir(root).into_iter().flatten().flatten())
         .filter(|e| e.file_name().to_string_lossy().starts_with("cmake-build-"))
@@ -354,10 +387,16 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
     let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let (_, files) = crate::tree::build(&folder, shallow);
     let ids: std::collections::HashSet<&str> = (files.iter())
-        .filter_map(|f| crate::lsp::known_language_id(f, ""))
+        .filter_map(|f| {
+            let matlab_or_objc = f.extension().is_some_and(|e| e == "m");
+            let text = (matlab_or_objc)
+                .then(|| std::fs::read_to_string(folder.join(f)).ok())
+                .flatten();
+            crate::lsp::known_language_id(f, text.as_deref().unwrap_or(""))
+        })
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
-    let row = |label: &str, text: String| format!("{label:<11}{text}\n");
+    let row = |label: &str, text: String| format!("{label:<10} {text}\n");
     let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
         !(folder.ancestors())
             .take_while(|d| d.starts_with(&top))

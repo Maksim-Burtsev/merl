@@ -326,7 +326,7 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
             &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
         }
         "go" => &[&["go.mod"]],
-        "c" | "cpp" => &[&["compile_commands.json"]],
+        "c" | "cpp" | "objective-c" | "objective-cpp" => &[&["compile_commands.json"]],
         _ => &[],
     }
 }
@@ -357,6 +357,8 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "go" => "go",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "m" if crate::search::objc_m(text) => "objective-c",
+        "mm" => "objective-cpp",
         _ if text.lines().next().is_some_and(python) => "python",
         _ if text.lines().next().and_then(crate::treesitter::hashbang) == Some("node") => {
             "javascript"
