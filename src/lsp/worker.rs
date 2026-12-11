@@ -461,8 +461,18 @@ impl Worker {
         !self.progress.is_empty() || self.silent_until().is_some()
     }
 
+    fn same_text(&self, request: &Request) -> bool {
+        (self.docs.open.iter()).any(|d| d.uri == request.uri && d.version == request.version)
+    }
+
     fn ask_again(&mut self) {
-        self.held.append(&mut self.waiting);
+        for request in std::mem::take(&mut self.waiting) {
+            if self.same_text(&request) {
+                self.held.push(request);
+            } else {
+                drop(request.reply.send(Ok(Vec::new())));
+            }
+        }
     }
 
     fn release(&mut self) {
@@ -473,9 +483,7 @@ impl Worker {
             return;
         }
         for request in std::mem::take(&mut self.held) {
-            let edited = (self.docs.open.iter())
-                .any(|d| d.uri == request.uri && d.version != request.version);
-            if edited || !self.serves(request.provider) {
+            if !self.serves(request.provider) {
                 drop(request.reply.send(Ok(Vec::new())));
                 continue;
             }
@@ -684,8 +692,7 @@ impl Worker {
         });
         let empty = m.get("error").is_none() && locations(&m["result"]).next().is_none();
         let unconfigured = request.before_configuration && empty;
-        let same_text =
-            (self.docs.open.iter()).any(|d| d.uri == request.uri && d.version == request.version);
+        let same_text = self.same_text(&request);
         if (outdated || unconfigured) && same_text && !request.asked_again {
             request.asked_again = true;
             self.held.push(request);
