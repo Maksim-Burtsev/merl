@@ -396,9 +396,6 @@ impl Worker {
     }
 
     fn on_due(&mut self) {
-        if !self.reading() {
-            self.ask_again();
-        }
         if let Some(changes) = self.watched.due(Instant::now()) {
             self.notify("workspace/didChangeWatchedFiles", &changes);
         }
@@ -469,11 +466,16 @@ impl Worker {
     }
 
     fn release(&mut self) {
+        if !self.reading() {
+            self.ask_again();
+        }
         if !self.ready() || self.stopping.is_some() {
             return;
         }
         for request in std::mem::take(&mut self.held) {
-            if !self.serves(request.provider) {
+            let edited = (self.docs.open.iter())
+                .any(|d| d.uri == request.uri && d.version != request.version);
+            if edited || !self.serves(request.provider) {
                 drop(request.reply.send(Ok(Vec::new())));
                 continue;
             }
