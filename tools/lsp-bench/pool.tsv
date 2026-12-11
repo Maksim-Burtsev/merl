@@ -57,6 +57,16 @@ lua	https://github.com/nvim-tree/nvim-tree.lua.git
 lua	https://github.com/luarocks/luarocks.git
 lua	https://github.com/lunarmodules/busted.git
 lua	https://github.com/kikito/inspect.lua.git
+swift	https://github.com/apple/swift-algorithms.git
+swift	https://github.com/apple/swift-collections.git
+swift	https://github.com/apple/swift-log.git
+swift	https://github.com/apple/swift-numerics.git
+swift	https://github.com/apple/swift-system.git
+swift	https://github.com/Alamofire/Alamofire.git
+swift	https://github.com/onevcat/Kingfisher.git
+swift	https://github.com/SnapKit/SnapKit.git
+swift	https://github.com/JohnSundell/Files.git
+swift	https://github.com/JohnSundell/Publish.git
 php	https://github.com/guzzle/guzzle.git
 php	https://github.com/Seldaek/monolog.git
 php	https://github.com/PHPMailer/PHPMailer.git

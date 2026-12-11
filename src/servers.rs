@@ -105,6 +105,15 @@ pub const LANGUAGES: &[Language] = &[
         settings: |_| Value::Null,
     },
     Language {
+        name: "Swift",
+        key: "swift",
+        ids: &["swift"],
+        programs: &[("sourcekit-lsp", &[])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
+    Language {
         name: "PHP",
         key: "php",
         ids: &["php"],
