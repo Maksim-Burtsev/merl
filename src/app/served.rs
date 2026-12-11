@@ -75,7 +75,7 @@ impl Servers {
     }
 
     pub fn on_disk(&mut self, ev: &notify::Event) {
-        let Some(appeared) = appeared(&ev.kind) else {
+        let Some(appeared) = appeared(ev.kind) else {
             return;
         };
         for r in &mut self.running {
@@ -222,7 +222,7 @@ impl Asking {
     }
 }
 
-pub fn appeared(kind: &EventKind) -> Option<bool> {
+pub fn appeared(kind: EventKind) -> Option<bool> {
     match kind {
         EventKind::Access(_) => None,
         EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)) => Some(true),
