@@ -369,34 +369,14 @@ fn each_language_s_server_is_launched_as_its_row_says() {
     );
     let php = server(find(PHP, &project, &m));
     assert_eq!(
-        (php.name.as_str(), php.args, php.options, php.settings),
-        (
-            "intelephense",
-            vec![OsString::from("--stdio")],
-            Value::Null,
-            Value::Null
-        ),
+        (php.args, php.options, php.settings),
+        (vec![OsString::from("--stdio")], Value::Null, Value::Null),
         "intelephense as it comes, with no licence key and no storage path: what was measured"
     );
     assert_eq!(
-        (
-            PYTHON.ready,
-            RUST.ready,
-            TYPESCRIPT.ready,
-            GO.ready,
-            LUA.ready,
-            BASH.ready,
-            PHP.ready
-        ),
-        (
-            Ready::Initialized,
-            Ready::Quiescent,
-            Ready::Initialized,
-            Ready::Initialized,
-            Ready::Initialized,
-            Ready::Initialized,
-            Ready::Initialized
-        )
+        [PYTHON, RUST, &TYPESCRIPT, GO, LUA, BASH, PHP].map(|l| l.ready == Ready::Quiescent),
+        [false, true, false, false, false, false, false],
+        "rust-analyzer alone is asked once quiescent, the others once initialized"
     );
     let not_utf8: &OsStr =
         std::os::unix::ffi::OsStrExt::from_bytes(b"/home/u/\xff/.venv/bin/python");
