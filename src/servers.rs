@@ -98,6 +98,16 @@ pub const LANGUAGES: &[Language] = &[
         ids: &["javascript", "javascriptreact"],
         ..TYPESCRIPT
     },
+    Language {
+        name: "Go",
+        key: "go",
+        ids: &["go"],
+        programs: &[("gopls", &[])],
+        ready: Ready::Initialized,
+        options: |_| Value::Null,
+        settings: |_| Value::Null,
+        lacking: |_| None,
+    },
     C,
     Language {
         name: "C++",

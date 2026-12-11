@@ -41,6 +41,7 @@ fn server(found: Found) -> Server {
 const PYTHON: &Language = &LANGUAGES[0];
 const RUST: &Language = &LANGUAGES[1];
 const JAVASCRIPT: &Language = &LANGUAGES[3];
+const GO: &Language = &LANGUAGES[4];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -295,7 +296,12 @@ fn python_gets_the_project_s_interpreter() {
 fn each_language_s_server_is_launched_as_its_row_says() {
     let dir = scratch("launch");
     let project = dir.join("project");
-    for name in ["pylsp", "rust-analyzer", "typescript-language-server"] {
+    for name in [
+        "pylsp",
+        "rust-analyzer",
+        "typescript-language-server",
+        "gopls",
+    ] {
         program(&dir.join("bin").join(name));
     }
     let m = machine(&dir, &["bin"]);
@@ -327,9 +333,25 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         }),
         "vtsls's the same, and no pythonPath beside the project's venv"
     );
+    let go = server(find(GO, &project, &m));
     assert_eq!(
-        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready),
-        (Ready::Initialized, Ready::Quiescent, Ready::Initialized)
+        (
+            go.name.as_str(),
+            go.args.as_slice(),
+            go.options,
+            go.settings
+        ),
+        ("gopls", &[][..], Value::Null, Value::Null),
+        "gopls as it comes: its defaults are what was measured"
+    );
+    assert_eq!(
+        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready, GO.ready),
+        (
+            Ready::Initialized,
+            Ready::Quiescent,
+            Ready::Initialized,
+            Ready::Initialized
+        )
     );
     let not_utf8: &OsStr =
         std::os::unix::ffi::OsStrExt::from_bytes(b"/home/u/\xff/.venv/bin/python");
@@ -454,7 +476,7 @@ fn c_c_plus_plus_and_objective_c_share_clangd_told_where_the_compile_commands_ar
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for lang in [PYTHON, RUST, &TYPESCRIPT, &C] {
+    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, &C] {
         let spec = &bench[lang.key];
         let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
             .filter_map(Value::as_str)
@@ -677,7 +699,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, C, C++, Objective-C or Objective-C++ files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, C, C++, Objective-C or Objective-C++ files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -765,6 +787,17 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
             dir.join("bin/typescript-language-server").display()
         ),
         "JavaScript alone gets the server's row"
+    );
+    std::fs::create_dir_all(dir.join("cmd")).unwrap();
+    std::fs::write(dir.join("cmd/main.go"), "package main\n").unwrap();
+    program(&dir.join("toolchain/gopls"));
+    assert_eq!(
+        listing(&dir.join("cmd"), false, &m),
+        format!(
+            "Go         gopls  {}\n",
+            dir.join("toolchain/gopls").display()
+        ),
+        "gopls where `go install` puts it, off PATH"
     );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),

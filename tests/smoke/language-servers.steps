@@ -3,11 +3,12 @@
 # (stand-in-langserver) that answers d with every `def` and `class` of the name and holds its
 # answer to initialize until the scenario lets it go. app/service.py starts it; d on OrderRepo is
 # held, `searching… stand-in is loading`, then lands in app/repos.py once the server is up; d on
-# self.repo.get opens the list of its four definitions; d in Go, which has no server, says so and
-# stays; a Markdown link still opens its file. When merl quits, no stand-in is left.
+# self.repo.get opens the list of its four definitions; d in Go, whose server is off in
+# config.toml so that a gopls on the machine never answers (#1662), says so and stays; a Markdown
+# link still opens its file. When merl quits, no stand-in is left.
 merl app/service.py
 wait class OrderService:
-run mkdir -p "$HOME/.config/merl" && printf 'language_servers = true\n[servers]\npython = "%s"\n' "$PWD/../stand-in-langserver" >> "$HOME/.config/merl/config.toml"
+run mkdir -p "$HOME/.config/merl" && printf 'language_servers = true\n[servers]\npython = "%s"\ngo = false\n' "$PWD/../stand-in-langserver" >> "$HOME/.config/merl/config.toml"
 merl app/service.py
 wait class OrderService:
 key t /

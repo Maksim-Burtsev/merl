@@ -4,6 +4,7 @@
   "typescript": { "cmd": ["typescript-language-server", "--stdio"], "quiescent": false,
                   "options": { "tsserver": { "useSyntaxServer": "never" }, "disableAutomaticTypingAcquisition": true },
                   "ext": [".ts", ".tsx"] },
+  "go": { "cmd": ["gopls"], "quiescent": false, "options": {}, "ext": [".go"] },
   "c": { "cmd": ["clangd"], "quiescent": false, "options": {},
          "ext": [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m", ".mm"] }
 }

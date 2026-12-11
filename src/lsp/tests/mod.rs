@@ -175,6 +175,25 @@ fn c_c_plus_plus_and_objective_c_root_at_the_nearest_compile_commands_else_the_r
     assert_eq!(root("ios/App.m"), top);
 }
 
+#[test]
+fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
+    let s = Scratch::new("go-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch(".git/HEAD");
+    touch("go.mod");
+    touch("tools/go.mod");
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("cmd/app/main.go"), top);
+    assert_eq!(root("tools/gen/gen.go"), top.join("tools"));
+    std::fs::remove_file(top.join("go.mod")).unwrap();
+    assert_eq!(root("cmd/app/main.go"), top, "else the repository");
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {

@@ -4,6 +4,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 D=${1:-${MERL_LSP_SERVERS_HOME:-$HOME/.cache/merl-d-bench/servers}}
 B=$D/lsp-bench
 RUST_ANALYZER=2026-11-30
+GOPLS=v0.24.0
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a ;;
   Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41 ;;
@@ -20,8 +21,11 @@ echo "$sum  $B/rust-analyzer.new.gz" | shasum -a 256 -c -
 gunzip -f "$B/rust-analyzer.new.gz"
 chmod +x "$B/rust-analyzer.new"
 mv -f "$B/rust-analyzer.new" "$B/rust-analyzer"
+GOBIN=$B GOFLAGS= GONOSUMDB= GOPRIVATE= GOINSECURE= GOSUMDB=sum.golang.org \
+  go install "golang.org/x/tools/gopls@$GOPLS"
 clangd=$(command -v clangd)
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
+ln -sfn ../lsp-bench/gopls "$D/path/gopls"
 ln -sfn "$clangd" "$D/path/clangd"
 ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
@@ -30,6 +34,7 @@ ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-langua
 for server in rust-analyzer typescript-language-server bash-language-server clangd; do
   echo "$server: $("$D/path/$server" --version)"
 done
+echo "gopls: $("$D/path/gopls" version | head -1)"
 for server in pyright basedpyright; do
   test -x "$D/path/$server-langserver"
   echo "$server-langserver $(node -p "require('$B/node_modules/$server/package.json').version")"

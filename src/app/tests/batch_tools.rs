@@ -197,6 +197,121 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
 }
 
 #[cfg(target_os = "macos")]
+fn watch(name: &str, reply: &Value, args: &[&str]) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("merl-watch-{name}-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::fs::create_dir_all(dir.join("tasks")).unwrap();
+    std::fs::write(dir.join("reply.json"), reply.to_string()).unwrap();
+    let token = json!({"claudeAiOauth": {"accessToken": "t"}});
+    for (tool, says) in [
+        ("security", format!("echo '{token}'")),
+        (
+            "curl",
+            format!("cat '{}'", dir.join("reply.json").display()),
+        ),
+    ] {
+        let path = dir.join("bin").join(tool);
+        std::fs::write(&path, format!("#!/bin/sh\n{says}\n")).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let run = std::process::Command::new("zsh")
+        .arg(root.join(".claude/skills/batch/bin/watch"))
+        .arg("100")
+        .arg(dir.join("tasks"))
+        .args(args)
+        .env("PATH", path)
+        .env("WATCH_SECONDS", "0")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8_lossy(&run.stdout).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn watch_stops_on_the_precise_week_or_the_run_s_model_cap_whichever_binds_first() {
+    let week = json!({"kind": "weekly_all", "is_active": false, "percent_precise": 99.1});
+    let fable = json!({"kind": "weekly_scoped", "is_active": true, "percent_precise": 100,
+        "scope": {"model": {"display_name": "Fable"}}});
+    let both = json!({"seven_day": {"utilization": 100}, "limits": [week, fable]});
+    let fable_line = "USAGE Fable 100 (week 99.1, Fable 100), stop at 100\n";
+    let opus = json!({"kind": "weekly_scoped", "is_active": true, "percent_precise": 100,
+        "scope": {"model": {"display_name": "Claude Opus"}}});
+    let full_week = json!({"kind": "weekly_all", "is_active": true, "percent_precise": 100});
+    let half_fable = json!({"kind": "weekly_scoped", "is_active": true, "percent_precise": 50,
+        "scope": {"model": {"display_name": "Fable"}}});
+    let idle_fable = json!({"kind": "weekly_scoped", "is_active": false, "percent_precise": 100,
+        "scope": {"model": {"display_name": "Fable"}}});
+    let rounded_week = json!({"kind": "weekly_all", "is_active": true, "percent": 100});
+    let only_week = json!({"seven_day": {"utilization": 100}, "limits": [week]});
+    for (name, reply, args, first) in [
+        ("both", &both, &[][..], fable_line),
+        ("fable", &both, &["Fable"][..], fable_line),
+        ("two-models", &both, &["Opus", "Fable"][..], fable_line),
+        (
+            "spaced",
+            &json!({"limits": [week, opus]}),
+            &[][..],
+            "USAGE Claude Opus 100 (week 99.1, Claude Opus 100), stop at 100\n",
+        ),
+        (
+            "full-week",
+            &json!({"limits": [full_week, half_fable]}),
+            &[][..],
+            "USAGE week 100 (week 100, Fable 50), stop at 100\n",
+        ),
+        (
+            "rate-limited",
+            &json!({"error": {"type": "rate_limit_error"}}),
+            &[][..],
+            "UNREAD usage, endpoint gave error rate_limit_error\n",
+        ),
+        (
+            "no-week",
+            &json!({"limits": [fable]}),
+            &[][..],
+            "UNREAD usage, endpoint gave nothing\n",
+        ),
+        (
+            "rounded-week",
+            &json!({"limits": [rounded_week, fable]}),
+            &[][..],
+            "UNREAD usage, endpoint gave nothing\n",
+        ),
+    ] {
+        let out = watch(name, reply, args);
+        assert!(out.starts_with(first), "{name}: {out}");
+        assert!(
+            first.starts_with("USAGE") || !out.contains("USAGE"),
+            "{name}: {out}"
+        );
+    }
+    for (name, reply, args) in [
+        ("week", &only_week, &[][..]),
+        ("opus", &both, &["Opus"][..]),
+        ("idle", &json!({"limits": [week, idle_fable]}), &[][..]),
+    ] {
+        let out = watch(name, reply, args);
+        assert!(
+            !out.contains("USAGE") && out.contains("TICK usage week 99.1 (week 99.1)"),
+            "{name}: {out}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn stuck_counts_an_agent_stopped_with_task_stop_as_finished() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
