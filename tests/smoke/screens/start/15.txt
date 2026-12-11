@@ -5,7 +5,7 @@ Rust       off in config.toml
 TypeScript off in config.toml
 JavaScript the same as TypeScript
 Go         off in config.toml
-
+Swift      off in config.toml
 
 
 

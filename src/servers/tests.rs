@@ -42,6 +42,7 @@ const PYTHON: &Language = &LANGUAGES[0];
 const RUST: &Language = &LANGUAGES[1];
 const JAVASCRIPT: &Language = &LANGUAGES[3];
 const GO: &Language = &LANGUAGES[4];
+const SWIFT: &Language = &LANGUAGES[5];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -301,6 +302,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "rust-analyzer",
         "typescript-language-server",
         "gopls",
+        "sourcekit-lsp",
     ] {
         program(&dir.join("bin").join(name));
     }
@@ -344,11 +346,29 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         ("gopls", &[][..], Value::Null, Value::Null),
         "gopls as it comes: its defaults are what was measured"
     );
+    let swift = server(find(SWIFT, &project, &m));
     assert_eq!(
-        (PYTHON.ready, RUST.ready, TYPESCRIPT.ready, GO.ready),
+        (
+            swift.name.as_str(),
+            swift.args.as_slice(),
+            swift.options,
+            swift.settings
+        ),
+        ("sourcekit-lsp", &[][..], Value::Null, Value::Null),
+        "sourcekit-lsp as it comes, its background index on: what was measured"
+    );
+    assert_eq!(
+        (
+            PYTHON.ready,
+            RUST.ready,
+            TYPESCRIPT.ready,
+            GO.ready,
+            SWIFT.ready
+        ),
         (
             Ready::Initialized,
             Ready::Quiescent,
+            Ready::Initialized,
             Ready::Initialized,
             Ready::Initialized
         )
@@ -414,7 +434,7 @@ fn typescript_and_javascript_are_two_names_for_one_server() {
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for lang in [PYTHON, RUST, &TYPESCRIPT, GO] {
+    for lang in [PYTHON, RUST, &TYPESCRIPT, GO, SWIFT] {
         let spec = &bench[lang.key];
         let cmd: Vec<&str> = (spec["cmd"].as_array().unwrap().iter())
             .filter_map(Value::as_str)
@@ -637,7 +657,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript or Go files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go or Swift files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -736,6 +756,16 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
             dir.join("toolchain/gopls").display()
         ),
         "gopls where `go install` puts it, off PATH"
+    );
+    std::fs::create_dir_all(dir.join("Sources/App")).unwrap();
+    std::fs::write(dir.join("Sources/App/main.swift"), "print(1)\n").unwrap();
+    program(&dir.join("bin/sourcekit-lsp"));
+    assert_eq!(
+        listing(&dir.join("Sources"), false, &m),
+        format!(
+            "Swift      sourcekit-lsp  {}\n",
+            dir.join("bin/sourcekit-lsp").display()
+        )
     );
     assert_eq!(
         listing(&dir.join("stubs/deep"), false, &m),

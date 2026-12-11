@@ -34,8 +34,14 @@ KEYWORDS = {
                       "this throw true try type typeof undefined var void while yield".split()),
     "go": set("break case chan const continue default defer else fallthrough false for func go goto if import "
               "interface iota map nil package range return select struct switch true type var".split()),
+    "swift": set("actor any as associatedtype async await break case catch class continue default defer deinit do "
+                 "else enum extension fallthrough false fileprivate final for func guard if import in indirect "
+                 "init inout internal is lazy let mutating nil nonmutating open operator override private "
+                 "protocol public repeat rethrows return self Self some static struct subscript super switch "
+                 "throw throws true try typealias var weak where while".split()),
 }
-LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go"}
+LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
+               ".swift": "swift"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -352,7 +358,10 @@ def selftest():
         assert [span(7), span(1)] == [[("é.rs", 0, 4, (0, 10))], [("é.rs", 0, 4, (0, 4))]], \
             "a place's end in bytes, never before its start, for merl's rule on the cursor's line"
     pressed.selftest()
-    one, two = [("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
+    interface = "/tmp/sourcekit-lsp/GeneratedInterfaces/{}/Swift.String.swiftinterface"
+    assert short(interface.format(4852), "/p") == short(interface.format(1907), "/p"), \
+        "a module's interface sourcekit-lsp generates in each session's own folder is one file"
+    one, two =[("a.rs", 1, 0)], [("a.rs", 1, 0), ("b.rs", 2, 0)]
     assert [why(got, want, False) for got, want in ((one, two), ([("b.rs", 1, 0)], one), ([("a.rs", 2, 0)], one),
                                                      ([("a.rs", 1, 4)], one), (two[::-1], two), ([], one))] == [
         "another number of places", "another file", "another line", "another column",
@@ -489,7 +498,8 @@ def selftest():
 
 
 def short(path, top):
-    real = os.path.realpath(path)
+    real = re.sub(r"/sourcekit-lsp/GeneratedInterfaces/[^/]+/", "/sourcekit-lsp/GeneratedInterfaces/",
+                  os.path.realpath(path))
     return os.path.relpath(real, top) if real.startswith(top + "/") else real
 
 
@@ -579,7 +589,10 @@ def server_named(servers, spec):
     program = os.path.join(servers, spec["cmd"][0])
     asked = lambda arg: subprocess.run([program, arg], capture_output=True, text=True,
                                        env=dict(server_env(os.path.expanduser("~")))).stdout.strip()
-    version = (asked("--version") or asked("version")).split("\n")[0]
+    swift = os.path.join(os.path.dirname(os.path.realpath(program)), "swift")
+    toolchain = lambda: subprocess.run([swift, "--version"], capture_output=True, text=True).stdout \
+        if os.path.exists(swift) else ""
+    version = (asked("--version") or asked("version") or toolchain()).split("\n")[0]
     return f"{os.path.realpath(program)} {version}"
 
 

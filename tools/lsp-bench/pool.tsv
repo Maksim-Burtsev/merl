@@ -38,3 +38,13 @@ go	https://github.com/charmbracelet/bubbletea.git
 go	https://github.com/BurntSushi/toml.git
 go	https://github.com/fatih/color.git
 go	https://github.com/gin-gonic/gin.git
+swift	https://github.com/apple/swift-algorithms.git
+swift	https://github.com/apple/swift-collections.git
+swift	https://github.com/apple/swift-log.git
+swift	https://github.com/apple/swift-numerics.git
+swift	https://github.com/apple/swift-system.git
+swift	https://github.com/Alamofire/Alamofire.git
+swift	https://github.com/onevcat/Kingfisher.git
+swift	https://github.com/SnapKit/SnapKit.git
+swift	https://github.com/JohnSundell/Files.git
+swift	https://github.com/JohnSundell/Publish.git

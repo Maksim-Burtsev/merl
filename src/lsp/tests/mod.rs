@@ -158,6 +158,25 @@ fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
     assert_eq!(root("cmd/app/main.go"), top, "else the repository");
 }
 
+#[test]
+fn a_swift_root_is_the_nearest_package_swift_else_the_repository() {
+    let s = Scratch::new("swift-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch(".git/HEAD");
+    touch("Package.swift");
+    touch("Examples/Package.swift");
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("Sources/App/main.swift"), top);
+    assert_eq!(root("Examples/Sources/Demo/main.swift"), top.join("Examples"));
+    std::fs::remove_file(top.join("Package.swift")).unwrap();
+    assert_eq!(root("Sources/App/main.swift"), top, "else the repository");
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {

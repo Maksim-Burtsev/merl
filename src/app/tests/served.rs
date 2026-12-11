@@ -1303,3 +1303,45 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "go");
     assert_eq!(counted(&mut a), ["jump/Go/gopls/waited"]);
 }
+
+#[test]
+fn a_swift_file_goes_to_sourcekit_lsp_at_its_package_and_a_jump_into_a_generated_interface_opens_it()
+{
+    let (dir, mut a) = project_app(
+        "served-swift",
+        &[
+            ("Package.swift", "// swift-tools-version:5.9\n"),
+            ("Examples/Package.swift", "// swift-tools-version:5.9\n"),
+            (
+                "Examples/Sources/Demo/main.swift",
+                "let name = String(\"demo\")\nprint(name)\n",
+            ),
+        ],
+    );
+    a.no_external();
+    let generated = external_root(
+        "served-swift",
+        &[(
+            "sourcekit-lsp/GeneratedInterfaces/1/Swift.String.swiftinterface",
+            "import SwiftShims\n\n@frozen public struct String {\n}\n",
+        )],
+    );
+    let string = generated.join("sourcekit-lsp/GeneratedInterfaces/1/Swift.String.swiftinterface");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&string), 2, 22)),
+        ("swift", "sourcekit-lsp"),
+    );
+    d_on(&mut a, "Examples/Sources/Demo/main.swift", "= String");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((string.canonicalize().unwrap(), 2), "String: via sourcekit-lsp")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir.join("Examples")));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "swift");
+    assert_eq!(counted(&mut a), ["jump/Swift/sourcekit-lsp/waited"]);
+}
