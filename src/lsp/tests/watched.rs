@@ -1,4 +1,4 @@
-use super::{Scratch, Server};
+use super::{Ready, Scratch, Server};
 use crate::lsp::wire;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -18,9 +18,19 @@ fn registering(watchers: &Value) -> Value {
 }
 
 fn started(s: &Scratch, on: &Value, answered: &str) -> (Server, PathBuf) {
-    let server = s.start(on);
+    started_at(s, &s.root(), on, answered)
+}
+
+fn started_at(s: &Scratch, root: &Path, on: &Value, answered: &str) -> (Server, PathBuf) {
+    std::fs::create_dir_all(root).unwrap();
+    let server = s.start_at(root, on, Ready::Initialized);
     s.until(|got| (got.iter()).any(|m| m["id"] == answered && m.get("result").is_some()));
-    (server, s.root().canonicalize().unwrap())
+    (server, root.canonicalize().unwrap())
+}
+
+fn sent_after(on: &mut Value, message: Value) {
+    let send = on["initialized"][0]["send"].as_array_mut().unwrap();
+    send.push(message);
 }
 
 fn write(file: &Path, text: &str) {
@@ -49,7 +59,8 @@ fn a_change_a_server_watches_reaches_it_in_one_notice_with_its_kind() {
         { "globPattern": "**", "kind": 7 },
         { "globPattern": { "baseUri": "file:///opt/homebrew/lib/python3.13/site-packages", "pattern": "**" }, "kind": 7 },
     ]));
-    let (mut server, root) = started(&s, &on, "watch");
+    let under_a_store = s.root().join("repo/.git/worktrees/proj");
+    let (mut server, root) = started_at(&s, &under_a_store, &on, "watch");
     let offered = &s.first("initialize")["params"]["capabilities"]["workspace"];
     assert_eq!(
         offered["didChangeWatchedFiles"],
@@ -66,8 +77,22 @@ fn a_change_a_server_watches_reaches_it_in_one_notice_with_its_kind() {
     assert_eq!(
         notices(&s),
         [one],
-        "git's own files are no project's change"
+        "git's own files are no project's change, even for a project that lives under .git"
     );
+}
+
+#[test]
+fn a_glob_is_matched_from_the_root_its_star_stops_at_a_slash_and_no_kind_is_every_kind() {
+    let s = Scratch::new("watched-globs");
+    let on = registering(&json!([{ "globPattern": "Cargo.toml" }, { "globPattern": "*.py" }]));
+    let (mut server, root) = started(&s, &on, "watch");
+    let [manifest, top, deeper] = ["Cargo.toml", "a.py", "sub/b.py"].map(|f| root.join(f));
+    for f in [&manifest, &top, &deeper] {
+        write(f, "");
+    }
+    server.on_disk(&[manifest.clone(), top.clone(), deeper], false);
+    let one = json!([change(&manifest, 2), change(&top, 2)]);
+    assert_eq!(notices(&s), [one]);
 }
 
 #[test]
@@ -102,15 +127,17 @@ fn a_server_that_names_nothing_takes_it_back_or_names_other_kinds_hears_nothing(
         "params": { "unregisterations": [{ "id": "w", "method": "workspace/didChangeWatchedFiles" }] },
     });
     let mut taken_back = registering(&json!([{ "globPattern": "**" }]));
-    taken_back["initialized"][0]["send"]
-        .as_array_mut()
-        .unwrap()
-        .push(unregister);
+    sent_after(&mut taken_back, unregister);
+    let mut replaced = registering(&json!([{ "globPattern": "**" }]));
+    let mut again = registering(&json!([{ "globPattern": "**/*.md" }]));
+    again["initialized"][0]["send"][0]["id"] = json!("again");
+    sent_after(&mut replaced, again["initialized"][0]["send"][0].take());
     let deletions_only = registering(&json!([{ "globPattern": "**/*.py", "kind": 4 }]));
     let watch_nothing = registering(&json!([]));
     for (name, on, answered) in [
         ("nothing", watch_nothing, "watch"),
         ("taken-back", taken_back, "back"),
+        ("replaced-under-its-id", replaced, "again"),
         ("deletions-only", deletions_only, "watch"),
     ] {
         let s = Scratch::new(&format!("unwatched-{name}"));

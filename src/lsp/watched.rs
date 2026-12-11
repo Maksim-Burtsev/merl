@@ -42,6 +42,7 @@ impl Watched {
                 .into_iter()
                 .flatten();
             let watchers = watchers.filter_map(Watcher::of).collect();
+            self.registered.retain(|(id, _)| *id != r["id"]);
             self.registered.push((r["id"].clone(), watchers));
         }
     }
@@ -56,7 +57,10 @@ impl Watched {
     }
 
     pub fn heard(&mut self, paths: Vec<PathBuf>, appeared: bool, now: Instant) {
-        let in_store = |p: &Path| (p.components()).any(|c| crate::tree::is_store(c.as_os_str()));
+        let in_store = |p: &Path| {
+            let below = p.strip_prefix(&self.root).unwrap_or(p);
+            (below.components()).any(|c| crate::tree::is_store(c.as_os_str()))
+        };
         for path in paths {
             if !in_store(&path) && self.kinds(&path) != 0 {
                 *self.changes.entry(path).or_default() |= appeared;
