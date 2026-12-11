@@ -5,11 +5,16 @@ D=${1:-${MERL_LSP_SERVERS_HOME:-$HOME/.cache/merl-d-bench/servers}}
 B=$D/lsp-bench
 RUST_ANALYZER=2026-11-30
 GOPLS=v0.24.0
+LUA_LS=3.19.2
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a ;;
-  Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41 ;;
-  Linux-x86_64) target=x86_64-unknown-linux-gnu sum=15adb90cfe2abc96b96806de31f644e3230cc47e632c3da9af1912d0f53f1ba7 ;;
-  Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7 ;;
+  Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a
+    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f ;;
+  Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41
+    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc ;;
+  Linux-x86_64) target=x86_64-unknown-linux-gnu sum=15adb90cfe2abc96b96806de31f644e3230cc47e632c3da9af1912d0f53f1ba7
+    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947 ;;
+  Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7
+    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2 ;;
   *) echo "install-servers: no rust-analyzer is pinned for $(uname -sm)" >&2; exit 1 ;;
 esac
 mkdir -p "$B" "$D/path"
@@ -23,13 +28,21 @@ chmod +x "$B/rust-analyzer.new"
 mv -f "$B/rust-analyzer.new" "$B/rust-analyzer"
 GOBIN=$B GOFLAGS= GONOSUMDB= GOPRIVATE= GOINSECURE= GOSUMDB=sum.golang.org \
   go install "golang.org/x/tools/gopls@$GOPLS"
+curl -fsSL "https://github.com/LuaLS/lua-language-server/releases/download/$LUA_LS/lua-language-server-$LUA_LS-$lua.tar.gz" \
+  -o "$B/lua-language-server.tar.gz"
+echo "$luasum  $B/lua-language-server.tar.gz" | shasum -a 256 -c -
+mkdir -p "$B/lua-language-server"
+tar -xzf "$B/lua-language-server.tar.gz" -C "$B/lua-language-server"
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
 ln -sfn ../lsp-bench/gopls "$D/path/gopls"
+rm -f "$D/path/lua-language-server"
+printf '#!/bin/sh\nexec "%s/lua-language-server/bin/lua-language-server" "$@"\n' "$B" > "$D/path/lua-language-server"
+chmod +x "$D/path/lua-language-server"
 ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
 ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
-for server in rust-analyzer typescript-language-server bash-language-server; do
+for server in rust-analyzer typescript-language-server bash-language-server lua-language-server; do
   echo "$server: $("$D/path/$server" --version)"
 done
 echo "gopls: $("$D/path/gopls" version | head -1)"

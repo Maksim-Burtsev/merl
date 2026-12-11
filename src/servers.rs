@@ -86,6 +86,15 @@ pub const LANGUAGES: &[Language] = &[
         options: || Value::Null,
         settings: |_| Value::Null,
     },
+    Language {
+        name: "Lua",
+        key: "lua",
+        ids: &["lua"],
+        programs: &[("lua-language-server", &[])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];
