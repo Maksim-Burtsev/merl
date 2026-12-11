@@ -301,7 +301,9 @@ def selftest():
         pane = Scripted([half, whole, whole, whole])
         until = pane.until
         pane.until = lambda done, within: until(lambda s, screen: time.sleep(0.05) or done(s, screen), within)
-        assert press(pane, top)["seen_us"] < 150000, "the answer is timed at the first of the polls that agree"
+        begun = time.monotonic()
+        assert press(pane, top)["seen_us"] < 0.75 * (time.monotonic() - begun) * 1e6, \
+            "the answer is timed at the first of the polls that agree"
         assert pressing(Scripted(), top, [("src/r.rs", 0, 3)], 0, -1) == ([], []), "a cursor after the deadline"
         pane = Scripted("x\nsrc/b.py  3:5  [code]\n", "x\nsrc/b.py  3:5  [code]  get: via pyright\n")
         got = pressed_after(pane, top, ("src/b.py", 3, 5, ""), time.monotonic() - 0.1, 0.3)
