@@ -72,6 +72,12 @@ impl Servers {
         }
     }
 
+    pub fn on_disk(&mut self, paths: &[PathBuf], appeared: bool) {
+        for r in &mut self.running {
+            r.server.on_disk(paths, appeared);
+        }
+    }
+
     pub fn ask(
         &mut self,
         path: &Path,
