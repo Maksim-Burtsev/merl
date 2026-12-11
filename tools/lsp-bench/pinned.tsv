@@ -6,3 +6,4 @@ fzf	go	https://github.com/junegunn/fzf.git	75bf7e10a37a1083bad048e520b6121465277
 telescope	lua	https://github.com/nvim-telescope/telescope.nvim.git	1e1bab730218eaf97fce743be3f56e51075928ac	1661	60
 asdf	bash	https://github.com/asdf-vm/asdf.git	31e8c93004abd76253d186b8896785895069749b	1661	60
 swift-argument-parser	swift	https://github.com/apple/swift-argument-parser.git	309a47b2b1d9b5e991f36961c983ecec72275be3	1661	60
+composer	php	https://github.com/composer/composer.git	39ee8baff8e97a1b657bbfcd6a236ff93a5efbb2	1661	60
