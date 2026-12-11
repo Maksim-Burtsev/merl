@@ -151,6 +151,12 @@ def job_for(spec, servers, top, cursors, out, log, home):
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
 
 
+def prepare(spec, servers, clone, home):
+    if "prepare" in spec:
+        subprocess.run([os.path.join(servers, spec["prepare"][0]), *spec["prepare"][1:]], cwd=clone,
+                       env=dict(server_env(home)), check=True, stdout=subprocess.DEVNULL)
+
+
 class Meter:
     def __init__(self, pid):
         self.pid, self.client, self.servers, self.most_servers, self.below = pid, 0, 0, 0, {}
@@ -421,10 +427,27 @@ def selftest():
     nan, limits = float("nan"), {"again_p90_ms_over_bare": 50, "first_p90_ms_over_bare": 250}
     assert slower("p", "merl pressed", {"again_p90": nan, "first_p90": 3}, {"again_p90": 1, "first_p90": 3},
                   limits) == ["p: merl pressed again_p90 nan ms, bare 1 ms"], "no time where bare has one is a failure"
-    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH"} <= dict(
+    assert dict(server_env("/h"))["HOME"] == "/h" and {"CARGO_HOME", "RUSTUP_HOME", "GOPATH", "PUB_CACHE"} <= dict(
         server_env("/h")).keys(), "every player's servers see the bench's HOME and the real toolchains"
     assert [servers_path(e) for e in ({"MERL_LSP_SERVERS": "/s/path"}, {"MERL_LSP_SERVERS_HOME": "/s"})] == [
         "/s/path", "/s/path"], "run finds the installer's folder by the installer's variable"
+    with tempfile.TemporaryDirectory() as d:
+        clone, servers = os.path.join(d, "clone"), os.path.join(d, "servers")
+        os.makedirs(clone)
+        os.makedirs(servers)
+        with open(os.path.join(servers, "tool"), "w") as f:
+            f.write('#!/bin/sh\nprintf "%s %s %s" "$PWD" "$HOME" "$1" > got\ntest "$1" = ok\n')
+        os.chmod(os.path.join(servers, "tool"), 0o755)
+        prepare({"cmd": ["server"]}, servers, clone, "/h")
+        assert not os.path.exists(os.path.join(clone, "got")), "a row with no prepare runs nothing"
+        prepare({"prepare": ["tool", "ok"]}, servers, clone, "/h")
+        assert open(os.path.join(clone, "got")).read() == f"{os.path.realpath(clone)} /h ok", \
+            "prepare runs the servers folder's program in the clone, under the bench's HOME"
+        try:
+            prepare({"prepare": ["tool", "no"]}, servers, clone, "/h")
+            raise AssertionError("a failed prepare must stop the project")
+        except subprocess.CalledProcessError:
+            pass
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
@@ -864,10 +887,7 @@ def main():
         def work():
             spec = specs[p["lang"]]
             clone = ensure(cache, p)
-            if "prepare" in spec:
-                subprocess.run([os.path.join(a.servers, spec["prepare"][0]), *spec["prepare"][1:]], cwd=clone,
-                               env=dict(server_env(os.path.join(cache, "home", "prepare"))), check=True,
-                               stdout=subprocess.DEVNULL)
+            prepare(spec, a.servers, clone, os.path.join(cache, "home", "prepare"))
             cursors = draw(clone, p["lang"], spec["ext"], int(p["seed"]), a.cursors or int(p["cursors"]))
             shown = f"{p['name']} ({p['lang']}) at {p['commit'][:12]}" if a.set == "pinned" else p["name"]
             print(f"\n{shown}: {len(cursors)} cursors, {server_named(a.servers, spec)}")
