@@ -8,5 +8,6 @@
   "lua": { "cmd": ["lua-language-server"], "quiescent": false, "options": {}, "ext": [".lua"] },
   "bash": { "cmd": ["bash-language-server", "start"], "quiescent": false, "options": {}, "ext": [".sh", ".bash"] },
   "swift": { "cmd": ["sourcekit-lsp"], "quiescent": false, "options": {}, "ext": [".swift"] },
-  "php": { "cmd": ["intelephense", "--stdio"], "quiescent": false, "options": {}, "ext": [".php"] }
+  "php": { "cmd": ["intelephense", "--stdio"], "quiescent": false, "options": {}, "ext": [".php"] },
+  "csharp": { "cmd": ["csharp-ls"], "quiescent": false, "options": {}, "ext": [".cs"] }
 }

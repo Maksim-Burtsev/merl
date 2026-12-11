@@ -358,6 +358,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "go" => "go",
         "lua" => "lua",
         "swift" => "swift",
+        "cs" => "csharp",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",

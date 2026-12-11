@@ -6,15 +6,21 @@ B=$D/lsp-bench
 RUST_ANALYZER=2026-11-30
 GOPLS=v0.24.0
 LUA_LS=3.19.2
+DOTNET_SDK=11.0.101
+CSHARP_LS=0.29.0
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) target=aarch64-apple-darwin sum=117f70bf115bb3a280606e1b38d72ebf3782c8ba47d1ed1c71c58d302c2f047a
-    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f ;;
+    lua=darwin-arm64 luasum=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f
+    dotnet=osx-arm64 dotnetsum=17157f56307df0688f6c9fc0d1ef7904288b7c61b61a05c7cd046056aa22ba6421ab4b2f8dd9ad5baba7a4292e80f4a92e0f028c6c57b62d6853d285b5fdfbd1 ;;
   Darwin-x86_64) target=x86_64-apple-darwin sum=99e52ed45f12012fd008b3060c03613aecf27088fcf7f7cad40fcd6a6b675e41
-    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc ;;
+    lua=darwin-x64 luasum=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc
+    dotnet=osx-x64 dotnetsum=0cc2ad04e1f67b17f280c9cb5b7bb37baf310f92246ee4f1937804973f2c2b880a4198a5777331c83cd565223023d9f82c440bfd94db599cec9d7506f61263e8 ;;
   Linux-x86_64) target=x86_64-unknown-linux-gnu sum=15adb90cfe2abc96b96806de31f644e3230cc47e632c3da9af1912d0f53f1ba7
-    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947 ;;
+    lua=linux-x64 luasum=93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947
+    dotnet=linux-x64 dotnetsum=295c0ef8402bc44557afca3ec502aae5cff0fd3b0311e3aa617b15b04d5346bec039012c109fc27f116ab4db2b96f3af0846d72b38dfc5fd7d1aa2c0fc2d6c06 ;;
   Linux-aarch64) target=aarch64-unknown-linux-gnu sum=963b8bbe50952e433ac93d9158050605b6453953aa8ad729d1b6d2930f644fc7
-    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2 ;;
+    lua=linux-arm64 luasum=17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2
+    dotnet=linux-arm64 dotnetsum=cb8d2352cd729ecfdbf77df0f4fcd35304913bf4a6ad446c07a83b88190a51ec95a643372deca51e5d5ae24a7e539f347daefb7f8b3a20daf7c84d7d6847de7e ;;
   *) echo "install-servers: no rust-analyzer is pinned for $(uname -sm)" >&2; exit 1 ;;
 esac
 mkdir -p "$B" "$D/path"
@@ -38,12 +44,29 @@ ln -sfn ../lsp-bench/gopls "$D/path/gopls"
 rm -f "$D/path/lua-language-server"
 printf '#!/bin/sh\nexec "%s/lua-language-server/bin/lua-language-server" "$@"\n' "$B" > "$D/path/lua-language-server"
 chmod +x "$D/path/lua-language-server"
+curl -fsSL "https://builds.dotnet.microsoft.com/dotnet/Sdk/$DOTNET_SDK/dotnet-sdk-$DOTNET_SDK-$dotnet.tar.gz" \
+  -o "$B/dotnet-sdk.tar.gz"
+echo "$dotnetsum  $B/dotnet-sdk.tar.gz" | shasum -a 512 -c -
+mkdir -p "$B/dotnet" "$B/csharp-ls-package"
+tar -xzf "$B/dotnet-sdk.tar.gz" -C "$B/dotnet"
+curl -fsSL "https://api.nuget.org/v3-flatcontainer/csharp-ls/$CSHARP_LS/csharp-ls.$CSHARP_LS.nupkg" \
+  -o "$B/csharp-ls-package/csharp-ls.$CSHARP_LS.nupkg"
+echo "461bf3070d9656254d1f881f648450289178ea07b262f5aa39ef0e744e91c543  $B/csharp-ls-package/csharp-ls.$CSHARP_LS.nupkg" |
+  shasum -a 256 -c -
+dotnet_env="DOTNET_ROOT=$B/dotnet DOTNET_CLI_HOME=$B/dotnet-home NUGET_PACKAGES=$B/nuget DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1"
+env $dotnet_env "$B/dotnet/dotnet" tool uninstall csharp-ls --tool-path "$B/csharp-ls" >/dev/null 2>&1 || true
+env $dotnet_env "$B/dotnet/dotnet" tool install csharp-ls --version "$CSHARP_LS" --tool-path "$B/csharp-ls" \
+  --add-source "$B/csharp-ls-package"
+rm -f "$D/path/csharp-ls"
+printf '#!/bin/sh\nexport %s PATH="%s/dotnet:$PATH"\nexec "%s/csharp-ls/csharp-ls" "$@"\n' "$dotnet_env" "$B" "$B" \
+  > "$D/path/csharp-ls"
+chmod +x "$D/path/csharp-ls"
 ln -sfn ../lsp-bench/node_modules/pyright/langserver.index.js "$D/path/pyright-langserver"
 ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/basedpyright-langserver"
 ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/intelephense "$D/path/intelephense"
-for server in rust-analyzer typescript-language-server bash-language-server lua-language-server; do
+for server in rust-analyzer typescript-language-server bash-language-server lua-language-server csharp-ls; do
   echo "$server: $("$D/path/$server" --version)"
 done
 echo "gopls: $("$D/path/gopls" version | head -1)"
