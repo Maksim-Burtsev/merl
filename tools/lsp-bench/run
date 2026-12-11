@@ -57,10 +57,15 @@ KEYWORDS = {
     "ruby": set("BEGIN END __ENCODING__ __FILE__ __LINE__ alias and begin break case class def defined do else "
                 "elsif end ensure false for if in module next nil not or redo rescue retry return self super then "
                 "true undef unless until when while yield".split()),
+    "kotlin": set("abstract actual annotation as break by catch class companion const constructor continue "
+                  "crossinline data do else enum expect external false final finally for fun get if import in "
+                  "infix init inline inner interface internal is lateinit noinline null object open operator out "
+                  "override package private protected public reified return sealed set super suspend tailrec this "
+                  "throw true try typealias val value var vararg when where while".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
                ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
-               ".dart": "dart", ".rb": "ruby"}
+               ".dart": "dart", ".rb": "ruby", ".kt": "kotlin"}
 COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 

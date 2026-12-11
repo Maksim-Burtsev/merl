@@ -9,3 +9,4 @@ swift-argument-parser	swift	https://github.com/apple/swift-argument-parser.git	3
 composer	php	https://github.com/composer/composer.git	39ee8baff8e97a1b657bbfcd6a236ff93a5efbb2	1661	60
 pub	dart	https://github.com/dart-lang/pub.git	7ce78044da310f91070906a78e1772c0eccc116c	1661	60
 thor	ruby	https://github.com/rails/thor.git	7028654e3a3a86f8f6833b8198fd893d2545e81d	1661	60
+kotlinpoet	kotlin	https://github.com/square/kotlinpoet.git	71442ec8fa0a50d3b9cacee97a4a8acf82ea17dd	1661	60
