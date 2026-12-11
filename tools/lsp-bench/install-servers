@@ -46,6 +46,10 @@ for server in rust-analyzer typescript-language-server bash-language-server lua-
   echo "$server: $("$D/path/$server" --version)"
 done
 echo "gopls: $("$D/path/gopls" version | head -1)"
+if sourcekit=$(command -v sourcekit-lsp); then
+  ln -sfn "$sourcekit" "$D/path/sourcekit-lsp"
+  echo "sourcekit-lsp: $(swift --version 2>&1 | grep -o 'Swift version [^ ]*')"
+fi
 for server in pyright basedpyright; do
   test -x "$D/path/$server-langserver"
   echo "$server-langserver $(node -p "require('$B/node_modules/$server/package.json').version")"
