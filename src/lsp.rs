@@ -356,6 +356,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "js" | "mjs" | "cjs" => "javascript",
         "jsx" => "javascriptreact",
         "go" => "go",
+        "lua" => "lua",
         "swift" => "swift",
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",

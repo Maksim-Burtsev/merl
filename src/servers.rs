@@ -87,6 +87,15 @@ pub const LANGUAGES: &[Language] = &[
         settings: |_| Value::Null,
     },
     Language {
+        name: "Lua",
+        key: "lua",
+        ids: &["lua"],
+        programs: &[("lua-language-server", &[])],
+        ready: Ready::Initialized,
+        options: || Value::Null,
+        settings: |_| Value::Null,
+    },
+    Language {
         name: "Swift",
         key: "swift",
         ids: &["swift"],
