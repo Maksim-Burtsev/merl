@@ -1,0 +1,61 @@
+diff --git a/src/ui/overlays.rs b/src/ui/overlays.rs
+index 26c75541f..426235f63 100644
+--- a/src/ui/overlays.rs
++++ b/src/ui/overlays.rs
+@@ -189,13 +189,55 @@ pub(super) fn draw_tree(
+         })
+         .collect();
+     frame.render_widget(Paragraph::new(rows).style(base), inner);
++    // ponytail: #1295 prototype, option D counts the whole title toward #399's widening.
++    let title_w = app.review.as_ref().map_or(0, |r| {
++        wrap::width(&format!("{} \u{2190} {}", r.branch, r.base))
++    });
++    if std::env::var("MERL_1295").as_deref() == Ok("d") && title_w > width {
++        return Some(need.max(title_w));
++    }
+     cut_any.then_some(need)
+ }
+ 
++fn end_cut(s: &str, room: usize) -> String {
++    if wrap::width(s) <= room {
++        return s.to_owned();
++    }
++    let fits = wrap::cut(s, 0, room.saturating_sub(1)).0;
++    format!("{}\u{2026}", &s[fits])
++}
++
++fn review_title(branch: &str, base: &str, room: usize) -> String {
++    let whole = format!("{branch} \u{2190} {base}");
++    let mode = std::env::var("MERL_1295").unwrap_or_default();
++    if mode.is_empty() || wrap::width(&whole) <= room {
++        return whole;
++    }
++    let both = |branch_room: usize| {
++        let base_room = room.saturating_sub(3 + branch_room.min(wrap::width(branch)));
++        format!(
++            "{} \u{2190} {}",
++            end_cut(branch, room.saturating_sub(3 + wrap::width(base)).max(branch_room)),
++            end_cut(base, base_room)
++        )
++    };
++    match mode.as_str() {
++        "a" => end_cut(&whole, room),
++        "b" => both(NAME_ROOM),
++        _ => {
++            let left = cut_at_slash(branch, room.saturating_sub(3 + wrap::width(base)));
++            let t = format!("{left} \u{2190} {base}");
++            if wrap::width(&t) <= room { t } else { both(NAME_ROOM) }
++        }
++    }
++}
++
+ fn tree_block(app: &App, theme: &Theme, area: Rect, base: Style) -> Block<'static> {
+     let accent = base.fg(theme.accent);
++    let room = usize::from(area.width.saturating_sub(2));
+     let title = match &app.review {
+-        Some(r) => format!("{} \u{2190} {}", r.branch, r.base),
++        Some(r) => review_title(&r.branch, &r.base, room),
++        None if std::env::var_os("MERL_1295").is_some() => end_cut(&app.root_name(), room),
+         None => app.root_name(),
+     };
+     let mut block = Block::bordered()
