@@ -26,10 +26,13 @@ Ask nothing the repo already answers: invisible work merges when it is green
   'anthropic-beta: oauth-2025-04-20' | jq .limits`. Read `percent_precise`, never the rounded-up
   `percent` or `.seven_day.utilization` (99.1 reads 100): `weekly_all` is the whole account, and
   a `weekly_scoped` limit caps one model (`scope.model.display_name`), whose agents die on HTTP
-  429 at its 100 while the week reads less. Read it at the start, into the ledger, and on every
-  wake: start no new agent once the run's share reaches the budget, or the week or the cap of
-  a model the run uses reaches the hard stop (95 when the owner names none). While it does not
-  answer, start no new agent; the running ones go on.
+  429 at its 100 while the week reads less. Read it at the start, into the ledger, and after
+  that only from `watch`'s `TICK` and `USAGE` lines (**A stuck agent**), never after an agent's
+  result: the endpoint rate-limits, and on 2026-12-11, read by `watch` every 5 minutes and by the
+  dispatcher after every result, it answered `rate_limit_error` for 15 and 25 minutes. Start no
+  new agent once the run's share reaches the budget, or the week or the cap of a model the run
+  uses reaches the hard stop (95 when the owner names none). While it does not answer, start no
+  new agent; the running ones go on.
 - The kind of run, when the owner did not name it:
 
 | Kind | Shape |
@@ -83,7 +86,13 @@ of plan:
   PR with a before/after screencast, left for the owner.
 
 Issues that touch the same code (one language's `d` rules) share a branch and an agent, in
-sequence.
+sequence. Own PRs on the same code (languages on `servers::LANGUAGES`, `servers.json`,
+`install-servers` and the smoke `--servers` step) land strictly one after another: each task
+file names the PR ahead, and its builder starts `/punchcard` only once that one is merged,
+labelled `needs-owner` or closed, or a time the task file names has passed (`implementer.md`).
+On 2026-12-11 three language PRs of #1662 open at once put each other into conflict after their
+reviews: Go and Bash each spent their last Punchcard run on a fallback full review, and clangd
+(#1787) ran out of runs and went to `needs-owner` unmerged.
 
 ## 3. Prepare
 
@@ -261,7 +270,10 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   minutes one `TICK` with the agents, and ends; arm it again on each tick. A `sleep 1800` in the
   background returned after about 4 minutes on 2026-11-19 and woke nobody. An agent silent for
   more than 20 minutes is named in the chat with its last command; unblock it, or stop it and
-  push its worktree's commits. Judge by file times only, never by the machine's load.
+  push its worktree's commits. A message does not free an agent blocked on a permission prompt:
+  stop it, and a fresh agent takes over from a takeover task file (**A cut agent**), as on
+  2026-12-11 for a finder 25 minutes on `rm -rf $S/$1` and an implementer 22 on `rm -rf $D`.
+  Judge by file times only, never by the machine's load.
 - **A cut agent.** An agent keeps the model it started on: after a model switch, or once it
   died on its model's cap, `SendMessage` to it fails with the same 429 (2026-12-07). Resume
   with `SendMessage` only an agent whose model has budget left; any other gets a fresh agent
