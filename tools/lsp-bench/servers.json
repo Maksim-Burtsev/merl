@@ -14,5 +14,6 @@
             "prepare": ["dart", "pub", "get"] },
   "ruby": { "cmd": ["solargraph", "stdio"], "quiescent": false, "options": {}, "ext": [".rb"] },
   "c": { "cmd": ["clangd"], "quiescent": false, "options": {},
-         "ext": [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m", ".mm"] }
+         "ext": [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m", ".mm"] },
+  "csharp": { "cmd": ["csharp-ls"], "quiescent": false, "options": {}, "ext": [".cs"] }
 }

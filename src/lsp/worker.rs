@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -214,6 +215,7 @@ pub fn spawn(
         .env_clear()
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&paths.real_root)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -225,7 +227,7 @@ pub fn spawn(
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
-        drop(child.kill());
+        kill(&mut child);
         drop(child.wait());
         return Err((docs, std::io::Error::other("no pipes to the server")));
     };
@@ -346,6 +348,7 @@ impl Worker {
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "linkSupport": true },
+                        "declaration": { "linkSupport": true },
                         "implementation": { "linkSupport": true },
                     },
                     "window": { "workDoneProgress": true },
@@ -673,7 +676,7 @@ impl Worker {
     fn refused(&mut self, error: &Value) {
         let what = format!("{} refused initialize: {error}", self.command.display());
         note(&self.log, &what);
-        drop(self.child.kill());
+        kill(&mut self.child);
     }
 
     fn on_initialize(&mut self, capabilities: &Value) {
@@ -778,8 +781,20 @@ fn reap(child: &mut Child, by: Instant) -> String {
             _ => break,
         }
     }
-    drop(child.kill());
+    kill(child);
     child
         .wait()
         .map_or_else(|e| e.to_string(), |s| format!("{s}, killed by merl"))
+}
+
+fn kill(child: &mut Child) {
+    let group = format!("-{}", child.id());
+    drop(
+        Command::new("kill")
+            .args(["-KILL", "--", &group])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status(),
+    );
+    drop(child.kill());
 }

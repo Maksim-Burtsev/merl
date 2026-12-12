@@ -192,6 +192,16 @@ pub const LANGUAGES: &[Language] = &[
         ids: &["objective-cpp"],
         ..C
     },
+    Language {
+        name: "C#",
+        key: "csharp",
+        ids: &["csharp"],
+        programs: &[("csharp-ls", &[])],
+        ready: Ready::Initialized,
+        options: |_| Value::Null,
+        settings: |_| Value::Null,
+        lacking: |_, _| None,
+    },
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];

@@ -228,6 +228,37 @@ fn a_ruby_file_is_ruby_as_merl_colours_it_and_roots_at_the_nearest_gemfile() {
 }
 
 #[test]
+fn a_c_sharp_file_is_c_sharp_by_its_extension_and_roots_at_the_repository() {
+    assert_eq!(
+        known_language_id(Path::new("src/Api/Program.cs"), ""),
+        Some("csharp")
+    );
+    let colours = crate::treesitter::for_syntax("C#", Some(Path::new("src/Api/Program.cs")), &[]);
+    assert!(colours.is_some_and(|l| l.name == "c_sharp"));
+    let script = Path::new("build.csx");
+    assert_eq!(
+        (
+            known_language_id(script, ""),
+            crate::treesitter::for_syntax("C#", Some(script), &[]).map(|l| l.name)
+        ),
+        (None, Some("c_sharp")),
+        "a .csx script is coloured as C# and kept from csharp-ls, which loads no script"
+    );
+    let s = Scratch::new("csharp-root");
+    let top = s.root();
+    std::fs::create_dir_all(top.join("app/.git")).unwrap();
+    std::fs::create_dir_all(top.join("app/src/Api")).unwrap();
+    std::fs::write(top.join("app/src/Api/Api.csproj"), "").unwrap();
+    std::fs::write(top.join("app/src/App.sln"), "").unwrap();
+    let nested = top.join("app/src/Api/Program.cs");
+    assert_eq!(
+        root(&nested, &top, []),
+        top.join("app"),
+        "a .csproj or .sln is no root of its own: csharp-ls finds the solution below the root"
+    );
+}
+
+#[test]
 fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
     let s = Scratch::new("ts-root");
     let top = s.root();
@@ -893,6 +924,34 @@ fn a_server_that_never_answers_holds_the_request_and_is_killed_half_a_second_aft
 }
 
 #[test]
+fn a_server_killed_after_quit_takes_its_children_with_it() {
+    let s = Scratch::new("children");
+    let server = s.start(&json!({
+        "initialized": [{ "child": true }],
+        "shutdown": [{ "silent": true }],
+        "exit": [{}],
+    }));
+    let child = child_of(&s);
+    assert!(alive(child));
+    drop(server);
+    wait_gone(child);
+}
+
+fn child_of(s: &Scratch) -> u32 {
+    let got = s.until(|got| got.iter().any(|m| m["child"].is_u64()));
+    let child = got.iter().find_map(|m| m["child"].as_u64()).unwrap();
+    u32::try_from(child).unwrap()
+}
+
+fn wait_gone(pid: u32) {
+    let by = Instant::now() + LONG;
+    while alive(pid) {
+        assert!(Instant::now() < by, "the server's child outlived its kill");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn a_dropped_client_shuts_its_server_down_and_leaves_no_process() {
     let s = Scratch::new("quit");
     let (a, b) = (s.root().join("a.rs"), s.root().join("b.rs"));
@@ -1121,12 +1180,59 @@ fn a_uri_round_trips_and_text_before_a_header_is_skipped() {
 }
 
 #[test]
+fn a_uri_that_names_no_utf_8_path_names_no_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"/p/\xFF/a.rs"));
+    assert_eq!(wire::uri(path), "file:///p/%FF/a.rs");
+    assert_eq!(wire::path(&wire::uri(path)), None);
+    assert_eq!(
+        wire::path("file:///p/%EF%BF%BD.rs").unwrap(),
+        Path::new("/p/\u{FFFD}.rs")
+    );
+}
+
+#[test]
+fn a_garbled_stream_finds_the_next_header_or_ends() {
+    let glued = b"noiseContent-Length: 2\r\n\r\n{}junkContent-Length: 7\r\n\r\n{\"a\":1}";
+    let mut glued = &glued[..];
+    assert_eq!(wire::read(&mut glued), Some(json!({})));
+    assert_eq!(wire::read(&mut glued), Some(json!({ "a": 1 })));
+    assert_eq!(wire::read(&mut glued), None);
+    let twice = b"noiseContent-Length: 5Content-Length: 2\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &twice[..]), Some(json!({})));
+    let unheld = b"Content-Length: 1000000000000000\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &unheld[..]), None);
+    let huge = format!(
+        "Content-Length: {}\r\n\r\n{{}}",
+        isize::MAX.unsigned_abs() + 1
+    );
+    let mut huge = huge.as_bytes();
+    assert_eq!(wire::read(&mut huge), None);
+    assert_eq!(
+        huge, b"{}",
+        "ends at once, never reading on to the stream's end"
+    );
+    let short = b"Content-Length: 99\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &short[..]), None);
+}
+
+#[test]
+fn merl_declares_declarations_as_neovim_does_so_pyright_leaves_the_stub_out() {
+    let s = Scratch::new("declaration");
+    let mut server = s.start(&json!({}));
+    wait_for(&mut server, State::Ready);
+    let asked = &s.first("initialize")["params"]["capabilities"]["textDocument"];
+    assert_eq!(asked["declaration"], json!({ "linkSupport": true }));
+}
+
+#[test]
 fn a_server_that_refuses_initialize_is_logged_and_never_ready() {
     let s = Scratch::new("refused");
     let mut server = s.start(&json!({
-        "initialize": [{ "error": { "code": -32603, "message": "bad options" } }],
+        "initialize": [{ "error": { "code": -32603, "message": "bad options" }, "child": true }],
     }));
     wait_for(&mut server, State::Exited);
+    wait_gone(child_of(&s));
     assert!(!s.methods().contains(&"initialized".to_owned()));
     let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
     assert!(log.contains("refused initialize"), "{log}");

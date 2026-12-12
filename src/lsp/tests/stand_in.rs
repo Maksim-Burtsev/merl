@@ -34,6 +34,7 @@ pub struct Act {
     exit: Option<i32>,
     stderr: String,
     stderr_open_s: u64,
+    child: bool,
 }
 
 impl Table {
@@ -120,6 +121,19 @@ fn serve() {
         let nth = seen.entry(method.clone()).or_default();
         let act = table.act(&method, *nth);
         *nth += 1;
+        if act.child {
+            let held = "sleep 60 </dev/null >/dev/null 2>&1 & echo $!";
+            let started = std::process::Command::new("sh")
+                .args(["-c", held])
+                .output()
+                .unwrap();
+            let child: u64 = String::from_utf8_lossy(&started.stdout)
+                .trim()
+                .parse()
+                .unwrap();
+            log.write_all(format!("{}\n", json!({ "child": child })).as_bytes())
+                .unwrap();
+        }
         if !act.stderr.is_empty() {
             eprintln!("{}", act.stderr);
         }
