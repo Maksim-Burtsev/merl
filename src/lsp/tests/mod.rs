@@ -228,6 +228,37 @@ fn a_ruby_file_is_ruby_as_merl_colours_it_and_roots_at_the_nearest_gemfile() {
 }
 
 #[test]
+fn a_c_sharp_file_is_c_sharp_by_its_extension_and_roots_at_the_repository() {
+    assert_eq!(
+        known_language_id(Path::new("src/Api/Program.cs"), ""),
+        Some("csharp")
+    );
+    let colours = crate::treesitter::for_syntax("C#", Some(Path::new("src/Api/Program.cs")), &[]);
+    assert!(colours.is_some_and(|l| l.name == "c_sharp"));
+    let script = Path::new("build.csx");
+    assert_eq!(
+        (
+            known_language_id(script, ""),
+            crate::treesitter::for_syntax("C#", Some(script), &[]).map(|l| l.name)
+        ),
+        (None, Some("c_sharp")),
+        "a .csx script is coloured as C# and kept from csharp-ls, which loads no script"
+    );
+    let s = Scratch::new("csharp-root");
+    let top = s.root();
+    std::fs::create_dir_all(top.join("app/.git")).unwrap();
+    std::fs::create_dir_all(top.join("app/src/Api")).unwrap();
+    std::fs::write(top.join("app/src/Api/Api.csproj"), "").unwrap();
+    std::fs::write(top.join("app/src/App.sln"), "").unwrap();
+    let nested = top.join("app/src/Api/Program.cs");
+    assert_eq!(
+        root(&nested, &top, []),
+        top.join("app"),
+        "a .csproj or .sln is no root of its own: csharp-ls finds the solution below the root"
+    );
+}
+
+#[test]
 fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
     let s = Scratch::new("ts-root");
     let top = s.root();

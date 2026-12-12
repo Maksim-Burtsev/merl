@@ -48,6 +48,7 @@ const SWIFT: &Language = &LANGUAGES[7];
 const PHP: &Language = &LANGUAGES[8];
 const DART: &Language = &LANGUAGES[9];
 const RUBY: &Language = &LANGUAGES[10];
+const CSHARP: &Language = &LANGUAGES[15];
 
 fn zed(dir: &Path) -> PathBuf {
     Machine {
@@ -313,6 +314,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         "intelephense",
         "dart",
         "solargraph",
+        "csharp-ls",
     ] {
         program(&dir.join("bin").join(name));
     }
@@ -357,6 +359,7 @@ fn each_language_s_server_is_launched_as_its_row_says() {
         (PHP, "intelephense", &["--stdio"]),
         (DART, "dart", &["language-server"]),
         (RUBY, "solargraph", &["stdio"]),
+        (CSHARP, "csharp-ls", &[]),
     ] {
         let s = server(find(lang, &project, &m));
         assert_eq!(
@@ -766,7 +769,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP, Dart, Ruby, C, C++, Objective-C or Objective-C++ files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP, Dart, Ruby, C, C++, Objective-C, Objective-C++ or C# files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");
@@ -904,6 +907,23 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
 ",
             zed(&dir).display(),
             d = dir.display()
+        )
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_listing_names_csharp_ls_for_a_folder_of_c_sharp_files() {
+    let dir = scratch("listing-csharp");
+    let m = machine(&dir, &["bin"]);
+    std::fs::create_dir_all(dir.join("api")).unwrap();
+    std::fs::write(dir.join("api/Program.cs"), "\n").unwrap();
+    program(&dir.join("bin/csharp-ls"));
+    assert_eq!(
+        listing(&dir.join("api"), false, &m),
+        format!(
+            "C#         csharp-ls  {}\n",
+            dir.join("bin/csharp-ls").display()
         )
     );
     std::fs::remove_dir_all(&dir).unwrap();

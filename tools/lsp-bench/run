@@ -68,12 +68,19 @@ perl ruby node bash sh zsh nc socat ssh scp realpath readlink file stat timeout 
              "ifndef include inline int long mutable namespace new noexcept nullptr operator private protected "
              "public register restrict return short signed sizeof static struct switch template this throw true "
              "try typedef typename union unsigned using virtual void volatile while".split()),
+    "csharp": set("abstract as async await base bool break byte case catch char checked class const continue "
+                  "decimal default delegate do double else enum event explicit extern false finally fixed float "
+                  "for foreach get goto if implicit in init int interface internal is lock long namespace new null "
+                  "object operator out override params partial private protected public readonly record ref "
+                  "return sbyte sealed set short sizeof stackalloc static string struct switch this throw true try "
+                  "typeof uint ulong unchecked unsafe ushort using value var virtual void volatile when where while "
+                  "yield".split()),
 }
 LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescriptreact", ".go": "go",
                ".lua": "lua", ".sh": "shellscript", ".bash": "shellscript", ".swift": "swift", ".php": "php",
                ".dart": "dart", ".rb": "ruby", ".c": "c",
                **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"),
-               ".m": "objective-c", ".mm": "objective-cpp"}
+               ".m": "objective-c", ".mm": "objective-cpp", ".cs": "csharp"}
 COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
@@ -1006,7 +1013,7 @@ def main():
     ap.add_argument("--seed", default=week(), help="of the fresh draw: two projects of pool.tsv per language at "
                                                    "their heads and 150-300 cursors in each (default: this week)")
     ap.add_argument("--selftest", action="store_true", help="the referee's columns on a made-up file (CI runs it)")
-    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart,ruby,c")
+    ap.add_argument("--lang", default="python,rust,typescript,go,lua,bash,php,dart,ruby,c,csharp")
     ap.add_argument("--players", default="bare,nvim,client,merl")
     ap.add_argument("--merl", help="merl's release binary: `d` is pressed in it in tmux, under language_servers")
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/merl-lsp-bench"))

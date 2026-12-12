@@ -2059,6 +2059,49 @@ fn a_php_file_goes_to_intelephense_at_the_repository_and_a_jump_into_its_stubs_o
 }
 
 #[test]
+fn a_c_sharp_file_goes_to_csharp_ls_at_the_repository_not_at_its_csproj() {
+    let (dir, mut a) = project_app(
+        "served-csharp",
+        &[
+            (".git/HEAD", "ref: refs/heads/master\n"),
+            (
+                "src/Api/Api.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+            ),
+            (
+                "src/Api/Program.cs",
+                "var greeter = new Greeter();\nConsole.WriteLine(greeter.Hello());\n",
+            ),
+            (
+                "src/Api/Greeter.cs",
+                "namespace Api;\n\npublic class Greeter\n{\n    public string Hello() => \"hi\";\n}\n",
+            ),
+        ],
+    );
+    let greeter = dir.join("src/Api/Greeter.cs");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&greeter), 2, 13)),
+        ("csharp", "csharp-ls"),
+    );
+    d_on(&mut a, "src/Api/Program.cs", "Greeter");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((greeter, 2), "Greeter: via csharp-ls")
+    );
+    let all = got(&log);
+    let initialize = all.iter().find(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(initialize["params"]["rootUri"], uri(&dir));
+    let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "csharp"
+    );
+    assert_eq!(counted(&mut a), ["jump/C#/csharp-ls/waited"]);
+}
+
+#[test]
 fn a_change_on_disk_reaches_the_servers_as_created_or_changed_and_a_read_not_at_all() {
     use crate::app::served::appeared;
     use notify::EventKind;
