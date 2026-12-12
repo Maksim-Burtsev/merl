@@ -47,6 +47,16 @@ bash	https://github.com/docker/docker-bench-security.git
 bash	https://github.com/sdkman/sdkman-cli.git
 bash	https://github.com/pi-hole/pi-hole.git
 bash	https://github.com/shellspec/shellspec.git
+c	https://github.com/DaveGamble/cJSON.git
+c	https://github.com/jqlang/jq.git
+c	https://github.com/tmux/tmux.git
+c	https://github.com/madler/zlib.git
+c	https://github.com/redis/hiredis.git
+c	https://github.com/google/leveldb.git
+c	https://github.com/gabime/spdlog.git
+c	https://github.com/jbeder/yaml-cpp.git
+c	https://github.com/CLIUtils/CLI11.git
+c	https://github.com/google/googletest.git
 lua	https://github.com/folke/lazy.nvim.git
 lua	https://github.com/nvim-lua/plenary.nvim.git
 lua	https://github.com/lewis6991/gitsigns.nvim.git

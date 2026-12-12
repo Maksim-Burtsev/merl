@@ -298,6 +298,41 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
 }
 
 #[test]
+fn c_family_ids_and_a_c_or_c_plus_plus_root_at_the_nearest_compile_commands_else_the_repository() {
+    for (file, text, id) in [
+        ("a.c", "", "c"),
+        ("a.h", "", "cpp"),
+        ("a.cc", "", "cpp"),
+        ("a.hpp", "", "cpp"),
+        ("a.m", "#import <Foundation/Foundation.h>\n", "objective-c"),
+        ("a.m", "function y = f(x)\n  y = x;\nend\n", "m"),
+        ("a.mm", "", "objective-cpp"),
+    ] {
+        assert_eq!(language_id(Path::new(file), text), id, "{file} {text}");
+    }
+    let s = Scratch::new("c-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch(".git/HEAD");
+    touch("build/compile_commands.json");
+    touch("third_party/zlib/compile_commands.json");
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(
+        root("src/main.c"),
+        top,
+        "build/ is where the commands are, not a root"
+    );
+    assert_eq!(
+        root("third_party/zlib/inflate.c"),
+        top.join("third_party/zlib")
+    );
+}
+
+#[test]
 fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
     let s = Scratch::new("go-root");
     let top = s.root();

@@ -436,6 +436,110 @@ fn typescript_and_javascript_are_two_names_for_one_server() {
 }
 
 #[test]
+fn c_c_plus_plus_and_objective_c_share_clangd_told_where_the_compile_commands_are() {
+    let row = |file: &str, text: &str| language(Path::new(file), text).map(|l| (l.name, l.key));
+    for (file, name) in [
+        ("a.c", "C"),
+        ("a.h", "C++"),
+        ("a.cpp", "C++"),
+        ("a.hh", "C++"),
+        ("a.m", "Objective-C"),
+        ("a.mm", "Objective-C++"),
+    ] {
+        assert_eq!(row(file, ""), Some((name, "c")), "{file}");
+    }
+    assert_eq!(row("a.m", "function y = f(x)\nend\n"), None, "MATLAB");
+    let dir = scratch("clangd");
+    let project = dir.join("project");
+    program(&dir.join("bin/clangd"));
+    let m = machine(&dir, &["bin"]);
+    let clangd = server(find(&C, &project, &m));
+    assert_eq!(
+        (clangd.name.as_str(), clangd.args.as_slice()),
+        ("clangd", &[][..])
+    );
+    assert_eq!(
+        (clangd.options, clangd.settings),
+        (Value::Null, Value::Null)
+    );
+    let lacking = |file: &str| (C.lacking)(&project, &project.join(file));
+    assert_eq!(lacking("src/a.c"), Some("no compile commands"));
+    let write = |file: &str| {
+        let file = project.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "[]").unwrap();
+    };
+    write("vendor/build/compile_commands.json");
+    assert_eq!(
+        (lacking("vendor/z.c"), lacking("src/a.c")),
+        (None, Some("no compile commands")),
+        "clangd finds a build/ beside any folder above the file"
+    );
+    write("lib/build/compile_flags.txt");
+    assert_eq!(
+        lacking("lib/l.c"),
+        Some("no compile commands"),
+        "clangd reads no compile_flags.txt in build/"
+    );
+    write("src/compile_flags.txt");
+    assert_eq!(
+        lacking("src/a.c"),
+        None,
+        "but one beside the file's folders"
+    );
+    write("build/compile_commands.json");
+    assert_eq!(
+        server(find(&C, &project, &m)).options,
+        Value::Null,
+        "clangd looks in build/ by itself, and keeps looking beside each file"
+    );
+    std::fs::remove_dir_all(project.join("build")).unwrap();
+    write("cmake-build-debug/compile_commands.json");
+    assert_eq!(
+        server(find(&C, &project, &m)).options,
+        json!({ "compilationDatabasePath": project.join("cmake-build-debug") }),
+        "never in cmake-build-*/ or out/"
+    );
+    assert_eq!(lacking("tests/t.c"), None);
+    for folder in ["vendor", "lib", "src"] {
+        std::fs::remove_dir_all(project.join(folder)).unwrap();
+    }
+    assert_eq!(C.ready, Ready::Initialized);
+    std::fs::write(project.join("a.c"), "\n").unwrap();
+    std::fs::write(project.join("a.cpp"), "\n").unwrap();
+    std::fs::write(project.join("a.mm"), "\n").unwrap();
+    std::fs::write(project.join("f.m"), "function y = f(x)\nend\n").unwrap();
+    std::fs::write(project.join("g.m"), b"\n% M\xfcller\ny = 1;\n").unwrap();
+    assert_eq!(
+        listing(&project, false, &m),
+        format!(
+            "C          clangd  {}/bin/clangd\nC++        the same as C\nObjective-C++ the same as C\n",
+            dir.display()
+        ),
+        "MATLAB's f.m is no Objective-C, nor its Latin-1 g.m"
+    );
+    std::fs::create_dir_all(project.join("ios")).unwrap();
+    std::fs::write(project.join("ios/App.m"), "#import \"App.h\"\n").unwrap();
+    assert_eq!(
+        listing(&project.join("ios"), false, &m),
+        format!("Objective-C clangd  {}/bin/clangd\n", dir.display())
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_root_whose_path_is_not_utf_8_tells_clangd_no_folder_and_does_not_panic() {
+    let dir = scratch("not-utf-8");
+    let name: &OsStr = std::os::unix::ffi::OsStrExt::from_bytes(b"\xff");
+    let project = dir.join(name);
+    std::fs::create_dir_all(project.join("out")).unwrap();
+    std::fs::write(project.join("out/compile_commands.json"), "[]").unwrap();
+    assert_eq!((C.options)(&project), Value::Null);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_client_s_bench_launches_each_server_as_merl_does() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/lsp-bench/servers.json");
     let bench: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -449,7 +553,7 @@ fn the_client_s_bench_launches_each_server_as_merl_does() {
             "{cmd:?}"
         );
         assert_eq!(spec["quiescent"] == true, lang.ready == Ready::Quiescent);
-        let options = Some((lang.options)()).filter(|o| !o.is_null());
+        let options = Some((lang.options)(Path::new("/nowhere"))).filter(|o| !o.is_null());
         assert_eq!(
             spec["options"],
             options.unwrap_or_else(|| json!({})),
@@ -662,7 +766,7 @@ fn the_listing_names_each_language_s_server_or_every_place_looked() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     assert_eq!(
         listing(&dir.join("empty"), false, &m),
-        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP, Dart or Ruby files here\n"
+        "no Python, Rust, TypeScript, JavaScript, Go, Lua, Bash, Swift, PHP, Dart, Ruby, C, C++, Objective-C or Objective-C++ files here\n"
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     let wt = dir.join("wt");

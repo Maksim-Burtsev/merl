@@ -391,6 +391,8 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
         _ if BASH_FILES.contains(&name) => "shellscript",
+        "m" if crate::search::objc_m(text) => "objective-c",
+        "mm" => "objective-cpp",
         _ if crate::treesitter::php(path) => "php",
         _ if crate::treesitter::ruby(path) => "ruby",
         _ if text.lines().next().is_some_and(python) => "python",
