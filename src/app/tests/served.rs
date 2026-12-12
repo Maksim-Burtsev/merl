@@ -431,6 +431,31 @@ fn a_server_s_error_leaves_the_cursor_and_says_the_server_failed() {
 }
 
 #[test]
+fn an_error_to_implementations_on_the_definition_itself_says_no_definition_and_is_logged() {
+    let (dir, mut a, log) = served("impl-error", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let error = json!({ "code": 0, "message": "make is a var, not a type" });
+    let on = json!({
+        "textDocument/definition": [{ "result": [at_(&b, 0, 4)] }],
+        "textDocument/implementation": [{ "error": error }],
+    });
+    serve(&mut a, &on);
+    d_on(&mut a, "b.py", "^def make");
+    answered(&mut a);
+    assert!(asked_for_implementations(&log));
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 0), "make: no definition")
+    );
+    assert_eq!(counted(&mut a), ["no answer/Python/pyright/waited"]);
+    let servers_log = std::fs::read_to_string(log.with_file_name("servers.log")).unwrap();
+    assert!(
+        servers_log.contains("make is a var, not a type"),
+        "{servers_log}"
+    );
+}
+
+#[test]
 fn d_on_the_definition_with_a_server_that_lists_no_implementations_says_no_definition() {
     let (dir, mut a, log) = served("no-impl", &json!({}));
     let b = uri(&dir.join("b.py"));
