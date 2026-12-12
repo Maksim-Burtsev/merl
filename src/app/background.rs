@@ -91,7 +91,7 @@ impl Search {
     fn still_at(&self, now: &Place) -> bool {
         let was = &self.place;
         let saved_since = was.on_disk != now.on_disk;
-        let unsaved_text_was_sent = self.server.is_some();
+        let unsaved_text_was_sent = self.server.is_some() || self.rooting;
         (&was.at, was.edits, was.previewing) == (&now.at, now.edits, now.previewing)
             && (!saved_since || unsaved_text_was_sent)
     }
@@ -536,9 +536,12 @@ impl App {
                 asking.name.clone(),
                 Instant::now(),
             );
+        } else if search.rooting {
+            self.count(&search, Outcome::Dropped, String::new(), Instant::now());
         }
         if search.told.is_none()
             && search.server.is_none()
+            && !search.rooting
             && let Some(searcher) = self.background.searcher.take()
         {
             searcher.dropped.store(true, Ordering::Relaxed);

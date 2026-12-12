@@ -848,21 +848,53 @@ fn a_crate_s_files_wait_for_cargo_without_blocking_and_d_meanwhile_starts_no_ser
     drop(a);
 }
 
-#[test]
-fn a_rust_file_shown_or_asked_while_cargo_answers_opens_once_rooted() {
-    let (dir, mut a) = project_app("served-rooting-app", PATH_MEMBER);
-    let (mut machine, log) = stand_in::as_server(
-        &dir.with_extension("bin"),
-        &json!({}),
-        ("rust", "rust-analyzer"),
-    );
+fn rooting_app(tag: &str) -> (PathBuf, App, PathBuf) {
+    let (dir, mut a) = project_app(tag, PATH_MEMBER);
+    let main = uri(&dir.join("src/main.rs"));
+    let quiescent = json!({ "jsonrpc": "2.0", "method": "experimental/serverStatus",
+                            "params": { "health": "ok", "quiescent": true } });
+    let on = json!({
+        "initialized": [{ "send": [quiescent] }],
+        "textDocument/definition": [{ "result": at_(&main, 0, 3) }],
+    });
+    let (mut machine, log) =
+        stand_in::as_server(&dir.with_extension("bin"), &on, ("rust", "rust-analyzer"));
     machine.toolchains.push(slow_cargo_naming_the_top(&dir));
     a.background.servers = Some(Servers::new(dir.clone(), machine, dir.join("servers.log")));
-    d_on(&mut a, "util/src/lib.rs", "x()");
-    assert!(opened(&log).is_empty(), "opened before cargo answered");
-    tick_until(&mut a, |_| !opened(&log).is_empty());
+    (dir, a, log)
+}
+
+#[test]
+fn a_d_pressed_while_cargo_answers_waits_through_an_autosave_and_lands_once_rooted() {
+    let (dir, mut a, log) = rooting_app("served-rooting-app");
+    a.autosave = Duration::ZERO;
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching() && opened(&log).is_empty(), "{}", a.message);
+    a.buf.lines.push("fn y() {}".into());
+    (a.dirty, a.last_edit) = (true, Some(Instant::now()));
+    a.tick();
+    a.tick();
+    let saved = std::fs::read_to_string(dir.join("util/src/lib.rs")).unwrap();
+    assert!(saved.contains("fn y"), "no autosave: {saved:?}");
+    assert!(a.searching(), "the autosave dropped the d");
+    answered(&mut a);
+    assert_eq!(
+        a.buf.path.as_deref(),
+        Some(&*dir.join("src/main.rs")),
+        "{}",
+        a.message
+    );
     assert_eq!(roots(&log), [uri(&dir)]);
-    assert_eq!(opened(&log), [uri(&dir.join("util/src/lib.rs"))]);
+    assert_eq!(opened(&log)[0], uri(&dir.join("util/src/lib.rs")));
+}
+
+#[test]
+fn a_d_left_while_cargo_answers_is_counted_as_dropped() {
+    let (_, mut a, log) = rooting_app("served-rooting-dropped");
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching(), "{}", a.message);
+    assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
+    assert!(opened(&log).is_empty());
 }
 
 #[test]
