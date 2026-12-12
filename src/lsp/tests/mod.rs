@@ -1086,6 +1086,15 @@ fn a_uri_round_trips_and_text_before_a_header_is_skipped() {
 }
 
 #[test]
+fn merl_declares_declarations_as_neovim_does_so_pyright_leaves_the_stub_out() {
+    let s = Scratch::new("declaration");
+    let mut server = s.start(&json!({}));
+    wait_for(&mut server, State::Ready);
+    let asked = &s.first("initialize")["params"]["capabilities"]["textDocument"];
+    assert_eq!(asked["declaration"], json!({ "linkSupport": true }));
+}
+
+#[test]
 fn a_server_that_refuses_initialize_is_logged_and_never_ready() {
     let s = Scratch::new("refused");
     let mut server = s.start(&json!({

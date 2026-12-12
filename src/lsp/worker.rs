@@ -340,6 +340,9 @@ impl Worker {
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "linkSupport": true },
+                        // Never asked for: declared as Neovim does, so pyright answers `d`
+                        // with the source alone where it also has a typeshed stub (#1748).
+                        "declaration": { "linkSupport": true },
                         "implementation": { "linkSupport": true },
                     },
                     "window": { "workDoneProgress": true },
