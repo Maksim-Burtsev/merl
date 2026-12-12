@@ -39,7 +39,9 @@ type # unused since the service took over
 run git rm -q app/uow.py
 wait app/uow.py gone
 key Escape
-wait app/uow.py ●  21:45  [code]
+# A check and not a screen: the delete can reach merl again after Esc and bring `app/uow.py gone`
+# back beside the notice, or not, by timing (#1836).
+check $SMOKE_TMUX capture-pane -p -t 0 | grep -qF 'app/uow.py ●  21:45  [code]  changed on disk: Ctrl+S overwrites, Ctrl+R reloads'
 check test ! -e app/uow.py
 key C-r
 wait app/uow.py  21:45  [code]  app/uow.py gone
