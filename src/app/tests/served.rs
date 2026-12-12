@@ -227,6 +227,42 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
 }
 
 #[test]
+fn probe_1727_a_read_only_file_changing_on_disk_while_d_waits() {
+    use std::os::unix::fs::PermissionsExt;
+    let locked = std::env::var("PROBE_WRITABLE").is_err();
+    let (dir, mut a, log) = served("probe-1727", &json!({}));
+    let b = dir.join("b.py");
+    let mode = |m| {
+        let m = if locked { m } else { 0o644 };
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode(0o444);
+    let bu = uri(&b);
+    let on = json!({
+        "textDocument/definition": [{ "result": [at_(&bu, std::env::var("PROBE_LINE").map_or(0, |l| l.parse().unwrap()), 4)], "after_ms": 800 }],
+        "textDocument/implementation": [{ "result": [at_(&bu, 7, 4)] }],
+    });
+    serve(&mut a, &on);
+    d_on(&mut a, "b.py", "^def make");
+    eprintln!("PROBE readonly={:?} searching={} msg={:?}", a.buf.readonly, a.searching(), a.message);
+    until(|| methods(&log).contains(&"textDocument/definition".to_owned()));
+    mode(0o644);
+    std::fs::write(&b, format!("def other():\n    return 0\n\n{B}")).unwrap();
+    mode(0o444);
+    a.reload(false);
+    eprintln!("PROBE after reload: searching={} line={} col={}", a.searching(), a.line, a.col);
+    answered(&mut a);
+    for m in got(&log) {
+        if let Some(method) = m["method"].as_str()
+            && method.starts_with("textDocument/")
+        {
+            eprintln!("PROBE sent {method} {}", m["params"]["position"]);
+        }
+    }
+    eprintln!("PROBE end: {:?} msg={:?}", at(&a), a.message);
+}
+
+#[test]
 fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself() {
     for col in [4, 6, 8] {
         let (dir, mut a, _) = served(&format!("in-name-{col}"), &json!({}));
