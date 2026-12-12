@@ -900,13 +900,21 @@ fn a_server_killed_after_quit_takes_its_children_with_it() {
         "shutdown": [{ "silent": true }],
         "exit": [{}],
     }));
-    let got = s.until(|got| got.iter().any(|m| m["child"].is_u64()));
-    let child = got.iter().find_map(|m| m["child"].as_u64()).unwrap();
-    let child = u32::try_from(child).unwrap();
+    let child = child_of(&s);
     assert!(alive(child));
     drop(server);
+    wait_gone(child);
+}
+
+fn child_of(s: &Scratch) -> u32 {
+    let got = s.until(|got| got.iter().any(|m| m["child"].is_u64()));
+    let child = got.iter().find_map(|m| m["child"].as_u64()).unwrap();
+    u32::try_from(child).unwrap()
+}
+
+fn wait_gone(pid: u32) {
     let by = Instant::now() + LONG;
-    while alive(child) {
+    while alive(pid) {
         assert!(Instant::now() < by, "the server's child outlived its kill");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1159,6 +1167,10 @@ fn a_garbled_stream_finds_the_next_header_or_ends() {
     assert_eq!(wire::read(&mut glued), Some(json!({})));
     assert_eq!(wire::read(&mut glued), Some(json!({ "a": 1 })));
     assert_eq!(wire::read(&mut glued), None);
+    let twice = b"noiseContent-Length: 5Content-Length: 2\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &twice[..]), Some(json!({})));
+    let unheld = b"Content-Length: 1000000000000000\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &unheld[..]), None);
     let huge = format!(
         "Content-Length: {}\r\n\r\n{{}}",
         isize::MAX.unsigned_abs() + 1
@@ -1186,9 +1198,10 @@ fn merl_declares_declarations_as_neovim_does_so_pyright_leaves_the_stub_out() {
 fn a_server_that_refuses_initialize_is_logged_and_never_ready() {
     let s = Scratch::new("refused");
     let mut server = s.start(&json!({
-        "initialize": [{ "error": { "code": -32603, "message": "bad options" } }],
+        "initialize": [{ "error": { "code": -32603, "message": "bad options" }, "child": true }],
     }));
     wait_for(&mut server, State::Exited);
+    wait_gone(child_of(&s));
     assert!(!s.methods().contains(&"initialized".to_owned()));
     let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
     assert!(log.contains("refused initialize"), "{log}");
