@@ -894,7 +894,7 @@ fn a_d_left_while_cargo_answers_is_counted_as_dropped() {
     d_on(&mut a, "util/src/lib.rs", "x|()");
     assert!(a.searching(), "{}", a.message);
     assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
-    assert!(opened(&log).is_empty());
+    assert_eq!(opened(&log), Vec::<String>::new());
 }
 
 #[test]
