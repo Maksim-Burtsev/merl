@@ -1,6 +1,7 @@
 {
   "python": { "cmd": ["pyright-langserver", "--stdio"], "quiescent": false, "options": {}, "ext": [".py"] },
-  "rust": { "cmd": ["rust-analyzer"], "quiescent": true, "options": {}, "ext": [".rs"] },
+  "rust": { "cmd": ["rust-analyzer"], "quiescent": true, "options": { "files": { "watcher": "server" } },
+            "ext": [".rs"] },
   "typescript": { "cmd": ["typescript-language-server", "--stdio"], "quiescent": false,
                   "options": { "tsserver": { "useSyntaxServer": "never" }, "disableAutomaticTypingAcquisition": true },
                   "ext": [".ts", ".tsx"] },

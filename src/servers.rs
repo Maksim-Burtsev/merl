@@ -96,7 +96,7 @@ pub const LANGUAGES: &[Language] = &[
         ids: &["rust"],
         programs: &[("rust-analyzer", &[])],
         ready: Ready::Quiescent,
-        options: |_| Value::Null,
+        options: |_| json!({ "files": { "watcher": "server" } }),
         settings: |_| Value::Null,
         lacking: |_, _| None,
     },
@@ -195,6 +195,7 @@ pub const LANGUAGES: &[Language] = &[
 ];
 
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];
+const CARGO_WAITS: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct Machine {
@@ -360,6 +361,59 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
             .map(|p| p.path().to_path_buf())
             .collect(),
     }
+}
+
+pub fn cargo(machine: &Machine) -> Option<PathBuf> {
+    places(machine).iter().find_map(|p| p.find("cargo"))
+}
+
+pub fn cargo_workspace(
+    cargo: &Path,
+    package: &Path,
+    top: &Path,
+    machine: &Machine,
+) -> Option<PathBuf> {
+    let mut cargo = std::process::Command::new(cargo)
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--manifest-path",
+        ])
+        .arg(package.join("Cargo.toml"))
+        .current_dir(package)
+        .env_clear()
+        .envs(
+            (machine.env.iter())
+                .filter(|(k, _)| !STRIPPED.iter().any(|s| k == s))
+                .map(|(k, v)| (k, v)),
+        )
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = cargo.stdout.take()?;
+    let read = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut stdout, &mut bytes).map(|_| bytes)
+    });
+    let deadline = std::time::Instant::now() + CARGO_WAITS;
+    while cargo.try_wait().ok()?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            drop(cargo.kill());
+            drop(cargo.wait());
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let metadata: Value = serde_json::from_slice(&read.join().ok()?.ok()?).ok()?;
+    let real = canonicalize(Path::new(metadata["workspace_root"].as_str()?)).ok()?;
+    (package.ancestors())
+        .take_while(|d| d.starts_with(top))
+        .find(|d| canonicalize(d).is_ok_and(|d| d == real))
+        .map(Path::to_path_buf)
 }
 
 fn places(machine: &Machine) -> Vec<Place> {

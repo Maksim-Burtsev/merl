@@ -1,5 +1,6 @@
 #[cfg(test)]
 pub mod tests;
+mod watched;
 mod wire;
 mod worker;
 
@@ -115,6 +116,10 @@ impl Server {
         if self.tell(Event::Close(path.to_path_buf())).is_err() {
             drop(self.parked.close(path));
         }
+    }
+
+    pub fn on_disk(&mut self, paths: &[PathBuf], appeared: bool) {
+        drop(self.tell(Event::OnDisk(paths.to_vec(), appeared)));
     }
 
     fn tell(&mut self, event: Event) -> Result<(), Event> {
@@ -254,12 +259,8 @@ pub fn root<'a>(
     language_id: &str,
     top: &Path,
     running_for_its_language: impl IntoIterator<Item = &'a PathBuf>,
+    cargo_said: Option<&Path>,
 ) -> PathBuf {
-    let under = (running_for_its_language.into_iter())
-        .filter(|r| r.starts_with(top) && file.starts_with(r));
-    if let Some(r) = under.max_by_key(|r| r.components().count()) {
-        return r.clone();
-    }
     let markers = markers(language_id);
     let in_node_modules = |d: &Path| {
         (d.strip_prefix(top).into_iter())
@@ -279,12 +280,28 @@ pub fn root<'a>(
     };
     let nearest = markers.iter().find_map(|tier| found(tier));
     let workspace = (language_id == "rust")
-        .then(|| workspace(nearest.as_deref()?, &dirs))
+        .then(|| {
+            let package = nearest.as_deref()?;
+            (cargo_said.filter(|w| package.starts_with(w) && w.starts_with(top)))
+                .map(Path::to_path_buf)
+                .or_else(|| workspace(package, &dirs))
+        })
         .flatten();
-    workspace
-        .or(nearest)
+    if let Some(own) = workspace.or(nearest) {
+        return own;
+    }
+    let under = (running_for_its_language.into_iter())
+        .filter(|r| r.starts_with(top) && file.starts_with(r));
+    (under.max_by_key(|r| r.components().count()).cloned())
         .or_else(|| found(&[".git"]))
         .unwrap_or_else(|| top.to_path_buf())
+}
+
+pub fn cargo_package(file: &Path, top: &Path) -> Option<PathBuf> {
+    (file.ancestors().skip(1))
+        .take_while(|d| d.starts_with(top))
+        .find(|d| d.join("Cargo.toml").exists())
+        .map(Path::to_path_buf)
 }
 
 fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
@@ -344,7 +361,16 @@ pub fn language_id<'a>(path: &'a Path, text: &str) -> &'a str {
     known_language_id(path, text).unwrap_or_else(|| extension(path))
 }
 
+const BASH_FILES: &[&str] = &[
+    ".bashrc",
+    ".bash_profile",
+    ".bash_logout",
+    ".bash_aliases",
+    ".profile",
+];
+
 pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
+    let name = (path.file_name().and_then(|n| n.to_str())).unwrap_or_default();
     let python = |first: &str| {
         crate::treesitter::hashbang(first)
             .and_then(|program| program.strip_prefix("python"))
@@ -364,6 +390,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
+        _ if BASH_FILES.contains(&name) => "shellscript",
         "m" if crate::search::objc_m(text) => "objective-c",
         "mm" => "objective-cpp",
         _ if crate::treesitter::php(path) => "php",
@@ -371,7 +398,11 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         _ if text.lines().next().is_some_and(python) => "python",
         _ => match text.lines().next().and_then(crate::treesitter::hashbang) {
             Some("node") => "javascript",
-            Some("sh" | "bash") if path.extension().is_none() => "shellscript",
+            Some("sh" | "bash")
+                if path.extension().is_none() || crate::buffer::by_name(path, text).is_none() =>
+            {
+                "shellscript"
+            }
             _ => match text.lines().next().and_then(crate::treesitter::interpreter) {
                 Some(id) if path.extension().is_none() => id,
                 _ => return None,

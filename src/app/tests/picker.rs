@@ -621,6 +621,41 @@ fn a_recent_file_matched_by_name_is_marked_in_its_name() {
 }
 
 #[test]
+fn a_whole_path_typed_comes_before_the_recent_files_it_fuzzy_matches() {
+    let names = [
+        "src/r.rs",
+        "src/rust_rebound.rs",
+        "src/c/stock.c",
+        "src/c/stock.cc",
+    ];
+    let (dir, mut a) = project_app("recent-whole", &names.map(|n| (n, "x\n")));
+    for f in ["src/rust_rebound.rs", "src/c/stock.cc"] {
+        a.jump_to(&dir.join(f), 1);
+    }
+    assert_eq!(
+        files_listed(&mut a, "src/r.rs"),
+        [
+            ("src/r.rs".to_owned(), ""),
+            ("src/rust_rebound.rs".to_owned(), "recently opened"),
+        ]
+    );
+    assert_eq!(
+        rows(&files_listed(&mut a, "src/c/stock.c")),
+        ["src/c/stock.c", "src/c/stock.cc"]
+    );
+    assert_eq!(
+        files_listed(&mut a, "r.rs")[0],
+        ("src/rust_rebound.rs".to_owned(), "recently opened")
+    );
+    press(&mut a, KeyCode::Char('o'), KeyModifiers::NONE);
+    typed(&mut a, "src/r.rs");
+    a.picker.as_mut().unwrap().settle();
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(a.rel_path(), "src/r.rs");
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
 fn an_erased_query_puts_the_cursor_back_on_the_file_before() {
     let (dir, mut a) = recent_app("recent-erased");
     a.jump_to(&dir.join("cc.txt"), 1);
