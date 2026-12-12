@@ -127,13 +127,18 @@ impl Docs {
 pub struct Paths {
     pub root: PathBuf,
     pub real_root: PathBuf,
+    pub outside: Mutex<HashMap<PathBuf, PathBuf>>,
 }
 
 impl Paths {
     pub fn doc(&self, path: PathBuf, text: String) -> Doc {
-        let real = match path.strip_prefix(&self.root) {
-            Ok(rest) => self.real_root.join(rest),
-            Err(_) => std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()),
+        let real = if let Ok(rest) = path.strip_prefix(&self.root) {
+            self.real_root.join(rest)
+        } else {
+            let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let mut outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+            outside.insert(real.clone(), path.clone());
+            real
         };
         Doc {
             uri: wire::uri(&real),
@@ -144,10 +149,11 @@ impl Paths {
     }
 
     fn caller_path(&self, real: PathBuf) -> PathBuf {
-        match real.strip_prefix(&self.real_root) {
-            Ok(rest) => self.root.join(rest),
-            Err(_) => real,
+        if let Ok(rest) = real.strip_prefix(&self.real_root) {
+            return self.root.join(rest);
         }
+        let outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+        outside.get(&real).cloned().unwrap_or(real)
     }
 }
 

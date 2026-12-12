@@ -84,6 +84,7 @@ impl Server {
         let paths = Paths {
             root: root.to_path_buf(),
             real_root: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+            outside: Mutex::default(),
         };
         let mut server = Self {
             launch,
