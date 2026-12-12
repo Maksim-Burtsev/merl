@@ -262,7 +262,8 @@ class Bare:
         uri = "file://" + quote(job["top"])
         caps = {"general": {"positionEncodings": ["utf-8", "utf-16"]},
                 "textDocument": {"synchronization": {"dynamicRegistration": False},
-                                 "definition": {"linkSupport": True}},
+                                 "definition": {"linkSupport": True},
+                                 "declaration": {"linkSupport": True}},
                 "window": {"workDoneProgress": True},
                 "workspace": {"configuration": True, "workspaceFolders": True},
                 "experimental": {"serverStatusNotification": job["quiescent"]}}
