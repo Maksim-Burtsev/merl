@@ -143,9 +143,34 @@ def drawable(line, lang):
     return words
 
 
+def hashbang(first):
+    words = first[2:].split() if first.startswith("#!") else []
+    program = re.split(r"[/\\]", words[0])[-1] if words else None
+    if program != "env":
+        return program
+    return re.match(r"\w*", next((w for w in words[1:] if not w.startswith("-") and "=" not in w), "")).group(0)
+
+
+def first_line(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.readline()
+    except OSError:
+        return ""
+
+
+def language_id(path):
+    ext = os.path.splitext(path)[1]
+    if ext:
+        return LANGUAGE_ID.get(ext)
+    return "shellscript" if hashbang(first_line(path)) in ("sh", "bash") else None
+
+
 def draw(root, lang, ext, seed, n):
+    ids = {LANGUAGE_ID[e] for e in ext}
     files = sorted(f for f in subprocess.run(["git", "-C", root, "ls-files"], capture_output=True,
-                                             text=True).stdout.split("\n") if os.path.splitext(f)[1] in ext)
+                                             text=True).stdout.split("\n") if os.path.splitext(f)[1] in ext
+                   or f and not os.path.splitext(f)[1] and language_id(os.path.join(root, f)) in ids)
     rng, cursors, seen = random.Random(seed), [], set()
     for _ in range(n * 200):
         if len(cursors) == n:
@@ -284,10 +309,15 @@ class Bare:
         self.id += 1
         rid = self.id
         self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-        until = time.time() + timeout
+        until, configured = time.time() + timeout, False
         while (m := self.read(until)) is not None:
             if m.get("id") == rid and "method" not in m:
-                return {"error": m["error"]} if "error" in m else m.get("result")
+                if "error" in m:
+                    return {"error": m["error"]}
+                if configured and not m.get("result"):
+                    return self.request(method, params, until - time.time())
+                return m.get("result")
+            configured |= m.get("method") == "workspace/configuration"
             self.handle(m)
         return None
 
@@ -303,7 +333,7 @@ class Bare:
         if path not in self.opened:
             self.opened.add(path)
             self.send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
-                "uri": uri, "languageId": LANGUAGE_ID[os.path.splitext(path)[1]], "version": 1, "text": text}}})
+                "uri": uri, "languageId": language_id(path), "version": 1, "text": text}}})
         before = text.split("\n")[line].encode()[:col].decode(errors="ignore")
         units = len(before.encode("utf-16-le")) // 2 if self.encoding == "utf-16" else len(before.encode())
         result = self.request("textDocument/definition", {"textDocument": {"uri": uri},
@@ -431,6 +461,22 @@ def selftest():
     assert [code(line, "bash").rstrip() for line in ("echo a;# c", 'echo "x"#word')] == ["echo a;", 'echo    #word'], \
         "a comment starts a word after ;, and # inside a word is none"
     assert LANGUAGE_ID[".sh"] == LANGUAGE_ID[".bash"] == "shellscript", "the bare referee opens bash files as such"
+    with tempfile.TemporaryDirectory() as d:
+        scripts = {"a.sh": "", "b": "#!/bin/bash", "c": "#!/usr/bin/env -S bash -e", "d": "#!/bin/sh", "e": "#!bash",
+                   "f": "#!/usr/bin/env python3", "g": "#!/usr/bin/env bashful", "h": "my_fn", "i.py": "",
+                   "j.txt": "#!/bin/bash", "bin/k": "#!/usr/bin/env FOO=1 bash"}
+        os.makedirs(os.path.join(d, "bin"))
+        for name, first in scripts.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(f"{first}\nmy_fn\n")
+        subprocess.run(["git", "init", "-q", d], check=True)
+        subprocess.run(["git", "-C", d, "add", "."], check=True)
+        drawn = lambda lang, ext: {c[0] for c in draw(d, lang, ext, 1, 50)}
+        assert drawn("bash", [".sh", ".bash"]) == {"a.sh", "b", "c", "d", "e", "bin/k"}, \
+            "the bash draw takes a script with no extension whose #! runs sh or bash"
+        assert drawn("python", [".py"]) == {"i.py"}, "and every other draw goes by the extension alone"
+        assert [language_id(os.path.join(d, f)) for f in ("b", "f", "h", "j.txt", "nowhere")] == [
+            "shellscript", None, None, None, None], "the bare referee opens such a script as shellscript"
     assert code("x = '#' # c", "python").split() == ["x", "="], "python keeps its escapes and comments"
     with tempfile.TemporaryDirectory() as d:
         top = os.path.realpath(d)
@@ -522,6 +568,20 @@ def selftest():
         bare_server.p, bare_server.id, bare_server.buf = argparse.Namespace(stdin=stdin, stdout=stdout), 1, b""
         assert bare_server.request("textDocument/definition", {}, 5) == {"error": {
             "code": 0, "message": "no package metadata"}}, "the bare referee keeps a server's error reply"
+    place = {"uri": "file:///p/a.sh", "range": {"start": {"line": 27, "character": 8}}}
+    configuration = {"jsonrpc": "2.0", "id": 0, "method": "workspace/configuration", "params": {"items": [{}]}}
+    for first, replies, want in (
+            (configuration, [None, [place]], [place]), (configuration, [[place], []], [place]),
+            ({"jsonrpc": "2.0", "method": "window/logMessage", "params": {}}, [None, [place]], None)):
+        r, w = os.pipe()
+        for m in [first, *({"jsonrpc": "2.0", "id": i, "result": x} for i, x in enumerate(replies, 2))]:
+            body = json.dumps(m).encode()
+            os.write(w, b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        os.close(w)
+        with os.fdopen(r, "rb") as stdout, open(os.devnull, "wb") as stdin:
+            bare_server.p, bare_server.id, bare_server.buf = argparse.Namespace(stdin=stdin, stdout=stdout), 1, b""
+            assert bare_server.request("textDocument/definition", {}, 5) == want, \
+                "an empty answer given while the server asked for its configuration is asked once more"
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
