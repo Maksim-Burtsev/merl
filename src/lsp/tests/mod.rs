@@ -1146,7 +1146,10 @@ fn a_uri_that_names_no_utf_8_path_names_no_file() {
     let path = Path::new(std::ffi::OsStr::from_bytes(b"/p/\xFF/a.rs"));
     assert_eq!(wire::uri(path), "file:///p/%FF/a.rs");
     assert_eq!(wire::path(&wire::uri(path)), None);
-    assert_eq!(wire::path("file:///p/%EF%BF%BD.rs").unwrap(), Path::new("/p/\u{FFFD}.rs"));
+    assert_eq!(
+        wire::path("file:///p/%EF%BF%BD.rs").unwrap(),
+        Path::new("/p/\u{FFFD}.rs")
+    );
 }
 
 #[test]
@@ -1156,10 +1159,16 @@ fn a_garbled_stream_finds_the_next_header_or_ends() {
     assert_eq!(wire::read(&mut glued), Some(json!({})));
     assert_eq!(wire::read(&mut glued), Some(json!({ "a": 1 })));
     assert_eq!(wire::read(&mut glued), None);
-    let huge = format!("Content-Length: {}\r\n\r\n{{}}", isize::MAX.unsigned_abs() + 1);
+    let huge = format!(
+        "Content-Length: {}\r\n\r\n{{}}",
+        isize::MAX.unsigned_abs() + 1
+    );
     let mut huge = huge.as_bytes();
     assert_eq!(wire::read(&mut huge), None);
-    assert_eq!(huge, b"{}", "ends at once, never reading on to the stream's end");
+    assert_eq!(
+        huge, b"{}",
+        "ends at once, never reading on to the stream's end"
+    );
     let short = b"Content-Length: 99\r\n\r\n{}";
     assert_eq!(wire::read(&mut &short[..]), None);
 }
