@@ -324,7 +324,11 @@ fn each_language_s_server_is_launched_as_its_row_says() {
     let venv = json!({ "python": { "pythonPath": project.join(".venv/bin/python") } });
     assert_eq!(server(find(PYTHON, &project, &m)).settings, venv);
     let rust = server(find(RUST, &project, &m));
-    assert_eq!((rust.options, rust.settings), (Value::Null, Value::Null));
+    assert_eq!(
+        (rust.options, rust.settings),
+        (json!({ "files": { "watcher": "server" } }), Value::Null),
+        "rust-analyzer keeps its own watcher: merl's misses what it used to see"
+    );
     let ts = server(find(&TYPESCRIPT, &project, &m));
     assert_eq!(
         ts.options,
@@ -763,6 +767,7 @@ fn the_listing_names_only_the_languages_of_the_folder_s_files() {
         ("dart", "lib/main.dart", "Dart", "dart"),
         ("gem", "Gemfile", "Ruby", "solargraph"),
         ("scripts", "install.sh", "Bash", "bash-language-server"),
+        ("dotfiles", ".bashrc", "Bash", "bash-language-server"),
         ("web", "index.php", "PHP", "intelephense"),
     ] {
         let file = dir.join(folder).join(file);

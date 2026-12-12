@@ -40,6 +40,7 @@ struct Search {
     told: Option<Told>,
     server: Option<Asking>,
     language: String,
+    rooting: bool,
 }
 
 #[derive(PartialEq)]
@@ -90,7 +91,7 @@ impl Search {
     fn still_at(&self, now: &Place) -> bool {
         let was = &self.place;
         let saved_since = was.on_disk != now.on_disk;
-        let unsaved_text_was_sent = self.server.is_some();
+        let unsaved_text_was_sent = self.server.is_some() || self.rooting;
         (&was.at, was.edits, was.previewing) == (&now.at, now.edits, now.previewing)
             && (!saved_since || unsaved_text_was_sent)
     }
@@ -198,7 +199,7 @@ impl App {
     }
 
     pub fn searching_on_disk(&self) -> bool {
-        (self.background.search.as_ref()).is_some_and(|s| s.server.is_none())
+        (self.background.search.as_ref()).is_some_and(|s| s.server.is_none() && !s.rooting)
     }
 
     fn place(&self) -> Place {
@@ -244,18 +245,16 @@ impl App {
                 self.drop_search();
                 if served {
                     let language = self.served_language().unwrap_or_default().to_owned();
-                    let since = Instant::now();
-                    let (told, server) = match self.ask_server() {
-                        Ok(asking) => (None, Some(asking)),
-                        Err(told) => (Some(*told), None),
-                    };
-                    Search {
+                    let mut search = Search {
                         place,
-                        since,
-                        told,
-                        server,
+                        since: Instant::now(),
+                        told: None,
+                        server: None,
                         language,
-                    }
+                        rooting: true,
+                    };
+                    self.root_again(&mut search);
+                    search
                 } else {
                     self.ask(self.place())
                 }
@@ -264,7 +263,7 @@ impl App {
         self.wait_for(search, wait);
     }
 
-    fn ask_server(&mut self) -> Result<Asking, Box<Told>> {
+    fn ask_server(&mut self) -> Result<Option<Asking>, Box<Told>> {
         if let Some(said) = self.said_on_a_deleted_line() {
             return Err(Box::new(Told::served(Outcome::Deleted, "", said)));
         }
@@ -284,14 +283,16 @@ impl App {
         let at = (self.line, self.col);
         let servers = (self.background.servers.as_mut())
             .ok_or_else(|| Box::new(Told::said(String::new())))?;
-        servers
-            .ask(&path, text, at, word, false)
-            .map_err(|refused| match refused {
-                Refused::NoServer => no_server(),
-                Refused::Exited(name) => {
-                    Box::new(Told::served(Outcome::Died, &name, format!("{name} exited")))
-                }
-            })
+        match servers.ask(&path, text, at, word, false) {
+            Ok(asking) => Ok(Some(asking)),
+            Err(Refused::Rooting) => Ok(None),
+            Err(Refused::NoServer) => Err(no_server()),
+            Err(Refused::Exited(name)) => Err(Box::new(Told::served(
+                Outcome::Died,
+                &name,
+                format!("{name} exited"),
+            ))),
+        }
     }
 
     fn hear(&mut self, asking: &mut Asking, wait: Duration) -> Option<Told> {
@@ -318,7 +319,7 @@ impl App {
             let word = std::mem::take(&mut asking.word);
             match servers.ask(&asking.path, text, asking.at, word, true) {
                 Ok(again) => *asking = again,
-                Err(Refused::NoServer) => {
+                Err(Refused::NoServer | Refused::Rooting) => {
                     let message = "no definition".into();
                     return Some(Told::served(Outcome::NoAnswer, &asking.name, message));
                 }
@@ -420,8 +421,9 @@ impl App {
             return;
         };
         let text = self.served_text();
-        if let Some(servers) = &mut self.background.servers {
-            servers.show(&at.0, text, now);
+        if let Some(servers) = &mut self.background.servers
+            && servers.show(&at.0, text, now)
+        {
             servers.synced = Some(at);
         }
     }
@@ -454,6 +456,18 @@ impl App {
             told: None,
             server: None,
             language: String::new(),
+            rooting: false,
+        }
+    }
+
+    fn root_again(&mut self, search: &mut Search) {
+        if !search.rooting {
+            return;
+        }
+        match self.ask_server() {
+            Ok(Some(asking)) => (search.server, search.rooting) = (Some(asking), false),
+            Ok(None) => {}
+            Err(told) => (search.told, search.rooting) = (Some(*told), false),
         }
     }
 
@@ -463,7 +477,7 @@ impl App {
             && let Some(asking) = &mut search.server
         {
             search.told = self.hear(asking, left);
-        } else if search.told.is_none() {
+        } else if search.told.is_none() && !search.rooting {
             let Some(searcher) = &self.background.searcher else {
                 return;
             };
@@ -522,9 +536,12 @@ impl App {
                 asking.name.clone(),
                 Instant::now(),
             );
+        } else if search.rooting {
+            self.count(&search, Outcome::Dropped, String::new(), Instant::now());
         }
         if search.told.is_none()
             && search.server.is_none()
+            && !search.rooting
             && let Some(searcher) = self.background.searcher.take()
         {
             searcher.dropped.store(true, Ordering::Relaxed);
@@ -587,11 +604,12 @@ impl App {
             self.drop_search();
             return true;
         }
+        self.root_again(&mut search);
         if search.told.is_none()
             && let Some(asking) = &mut search.server
         {
             search.told = self.hear(asking, Duration::ZERO);
-        } else if search.told.is_none() {
+        } else if search.told.is_none() && !search.rooting {
             let got = (self.background.searcher.as_ref()).map(|s| s.told.try_recv());
             match got {
                 Some(Ok(told)) => search.told = Some(told),

@@ -36,8 +36,14 @@ KEYWORDS = {
               "interface iota map nil package range return select struct switch true type var".split()),
     "lua": set("and break do else elseif end false for function goto if in local nil not or repeat return then "
                "true until while self".split()),
-    "bash": set("if then else elif fi case esac for select while until do done in function time coproc declare "
-                "local export readonly typeset unset return".split()),
+    "bash": set("""if then else elif fi case esac for select while until do done in function time coproc
+local declare typeset export readonly unset return exit shift set eval exec source trap wait break continue
+echo printf read cd pwd test true false command builtin type hash alias unalias let getopts shopt ulimit umask
+kill jobs disown bg fg mapfile readarray caller compgen complete enable help history logout popd pushd dirs
+suspend times grep sed awk cat cut tr sort uniq head tail wc rm mv cp mkdir rmdir ln ls find xargs chmod
+chown touch date sleep env basename dirname printenv mktemp tee diff curl wget openssl base64 od hexdump
+git tput stty uname id whoami ps tar gzip gunzip sha256sum shasum md5sum dd seq expr bc jq python python3
+perl ruby node bash sh zsh nc socat ssh scp realpath readlink file stat timeout which install make""".split()),
     "php": set("abstract and array as break callable case catch class clone const continue declare default do echo "
                "else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum extends false final "
                "finally fn for foreach function global goto if implements include include_once instanceof "
@@ -102,19 +108,69 @@ def ensure(cache, p):
 
 
 def code(line, lang):
-    single = r"'[^']*'" if lang == "bash" else r"'([^'\\]|\\.)*'"
-    line = re.sub(rf"(\"([^\"\\]|\\.)*\"|{single}|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
     if lang == "bash":
-        comment = re.search(r"(^|\s)#", line)
-        cut = comment.end() - 1 if comment else -1
-    else:
-        cut = line.find(COMMENT.get(lang, "//"))
+        return BASH.sub(bash_code, line)
+    line = re.sub(r"(\"([^\"\\]|\\.)*\"|'([^'\\]|\\.)*'|`[^`]*`)", lambda m: " " * len(m.group(0)), line)
+    cut = line.find(COMMENT.get(lang, "//"))
     return line if cut < 0 else line[:cut]
 
 
+SUBSTITUTION = r"\$\(((?:[^()]|\([^()]*\))*)\)"
+BASH = re.compile(rf"""\$'([^'\\]|\\.)*'|'[^']*'|(?P<quoted>"([^"\\$]|\\.|{SUBSTITUTION}|\$(?!\())*")"""
+                  r"""|"([^"\\]|\\.)*"|`[^`]*`|(^|(?<=[\s;|&()<>]))#.*""")
+QUOTED = re.compile(rf"\\.|{SUBSTITUTION}|\$\{{[#!]?[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*")
+
+
+def bash_code(m):
+    text = m.group(0)
+    if text.startswith("#"):
+        return ""
+    out = [" "] * len(text)
+    for e in QUOTED.finditer(text) if m.group("quoted") else ():
+        inner = e.group(1)
+        if e.group(0).startswith("$"):
+            out[e.start():e.end()] = e.group(0) if inner is None else "$(" + code(inner, "bash").ljust(len(inner)) + ")"
+    return "".join(out)
+
+
+def drawable(line, lang):
+    text, words = code(line, lang), []
+    for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", text):
+        before = text[:m.start()] if lang == "bash" else ""
+        if re.search(r"\$\{?[#!]?$", before) or m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit() \
+                and not re.search(r"(^|\s)--?$", before):
+            words.append(m)
+    return words
+
+
+def hashbang(first):
+    words = first[2:].split() if first.startswith("#!") else []
+    program = re.split(r"[/\\]", words[0])[-1] if words else None
+    if program != "env":
+        return program
+    return re.match(r"\w*", next((w for w in words[1:] if not w.startswith("-") and "=" not in w), "")).group(0)
+
+
+def first_line(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.readline()
+    except OSError:
+        return ""
+
+
+def language_id(path):
+    ext = os.path.splitext(path)[1]
+    if ext:
+        return LANGUAGE_ID.get(ext)
+    return "shellscript" if hashbang(first_line(path)) in ("sh", "bash") else None
+
+
 def draw(root, lang, ext, seed, n):
+    ids = {LANGUAGE_ID[e] for e in ext}
     files = sorted(f for f in subprocess.run(["git", "-C", root, "ls-files"], capture_output=True,
-                                             text=True).stdout.split("\n") if os.path.splitext(f)[1] in ext)
+                                             text=True).stdout.split("\n") if os.path.splitext(f)[1] in ext
+                   or f and not os.path.splitext(f)[1] and language_id(os.path.join(root, f)) in ids)
     rng, cursors, seen = random.Random(seed), [], set()
     for _ in range(n * 200):
         if len(cursors) == n:
@@ -122,8 +178,7 @@ def draw(root, lang, ext, seed, n):
         f = rng.choice(files)
         lines = open(os.path.join(root, f), encoding="utf-8", errors="replace").read().split("\n")
         i = rng.randrange(len(lines))
-        words = [m for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", code(lines[i], lang))
-                 if m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit()]
+        words = drawable(lines[i], lang)
         if not words:
             continue
         m = rng.choice(words)
@@ -254,10 +309,15 @@ class Bare:
         self.id += 1
         rid = self.id
         self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-        until = time.time() + timeout
+        until, configured = time.time() + timeout, False
         while (m := self.read(until)) is not None:
             if m.get("id") == rid and "method" not in m:
-                return {"error": m["error"]} if "error" in m else m.get("result")
+                if "error" in m:
+                    return {"error": m["error"]}
+                if configured and not m.get("result"):
+                    return self.request(method, params, until - time.time())
+                return m.get("result")
+            configured |= m.get("method") == "workspace/configuration"
             self.handle(m)
         return None
 
@@ -273,7 +333,7 @@ class Bare:
         if path not in self.opened:
             self.opened.add(path)
             self.send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
-                "uri": uri, "languageId": LANGUAGE_ID[os.path.splitext(path)[1]], "version": 1, "text": text}}})
+                "uri": uri, "languageId": language_id(path), "version": 1, "text": text}}})
         before = text.split("\n")[line].encode()[:col].decode(errors="ignore")
         units = len(before.encode("utf-16-le")) // 2 if self.encoding == "utf-16" else len(before.encode())
         result = self.request("textDocument/definition", {"textDocument": {"uri": uri},
@@ -379,6 +439,44 @@ def selftest():
     assert code("if [ $# -gt 0 ]; then do_thing; fi  # done", "bash").split() == [
         "if", "[", "$#", "-gt", "0", "];", "then", "do_thing;", "fi"], "$# and ${#x} are no comment in bash"
     assert code("echo 'a\\' b_word 'c'", "bash").split() == ["echo", "b_word"], "a bash single quote has no escape"
+    assert code("n=${#x} # c", "bash").rstrip() == "n=${#x}", "${#x} is no comment in bash"
+    words = lambda line: [m.group(0) for m in drawable(line, "bash")]
+    assert words('version="$(get_version "$plugin")"') == ["version", "get_version", "plugin"] and words(
+        'echo "$ASDF_DIR/lib/${plugin_name}"') == ["ASDF_DIR", "plugin_name"], \
+        "a bash cursor lands on an expansion inside double quotes, never on their text"
+    assert words('if [ -n "$x" ] && git diff --quiet; then cd "$d"; printf "%s" "$y"; fi') == ["x", "d", "y"], \
+        "never on a command no server answers or an option's letters"
+    assert [words(line) for line in ('x="${name:-some default text}"', 'echo "${x//old_text/new_text}"',
+                                     'x="$(sed \'s/a b/c/\' in_file)"', 'x="$(foo "a b" bar)"', 'echo "\\$HOME is\\n"')] == [
+        ["x", "name"], ["x"], ["x", "in_file"], ["x", "foo", "bar"], []], \
+        "a default, a pattern, a quote inside $(...) and an escaped $ are text"
+    assert [words(line) for line in ('echo "a_word $(f $(g)) b_word"', 'echo "c_word $(f $(g $(h))) d_word"')] == [
+        ["f", "g"], []], "a $(...) inside another is code; a string nested deeper than that is all text"
+    assert words('echo "$file" "${type}" $id') == ["file", "type", "id"], "a parameter named like a command is drawn"
+    assert words("n=$((total-count)) && my-fn") == ["n", "total", "count", "my", "fn"], \
+        "only a - that starts a word is an option's"
+    assert code("echo '$x' `get_v $p`", "bash").split() == ["echo"], "no expansion in single quotes or backticks"
+    assert [code(line, "bash") for line in ("foo|# c", "(# c")] == ["foo|", "("], "a comment starts after | or ("
+    assert words("printf $'a\\'b' my_fn 'c' other_fn") == ["my_fn", "other_fn"], "$'...' has escapes in bash"
+    assert [code(line, "bash").rstrip() for line in ("echo a;# c", 'echo "x"#word')] == ["echo a;", 'echo    #word'], \
+        "a comment starts a word after ;, and # inside a word is none"
+    assert LANGUAGE_ID[".sh"] == LANGUAGE_ID[".bash"] == "shellscript", "the bare referee opens bash files as such"
+    with tempfile.TemporaryDirectory() as d:
+        scripts = {"a.sh": "", "b": "#!/bin/bash", "c": "#!/usr/bin/env -S bash -e", "d": "#!/bin/sh", "e": "#!bash",
+                   "f": "#!/usr/bin/env python3", "g": "#!/usr/bin/env bashful", "h": "my_fn", "i.py": "",
+                   "j.txt": "#!/bin/bash", "bin/k": "#!/usr/bin/env FOO=1 bash"}
+        os.makedirs(os.path.join(d, "bin"))
+        for name, first in scripts.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(f"{first}\nmy_fn\n")
+        subprocess.run(["git", "init", "-q", d], check=True)
+        subprocess.run(["git", "-C", d, "add", "."], check=True)
+        drawn = lambda lang, ext: {c[0] for c in draw(d, lang, ext, 1, 50)}
+        assert drawn("bash", [".sh", ".bash"]) == {"a.sh", "b", "c", "d", "e", "bin/k"}, \
+            "the bash draw takes a script with no extension whose #! runs sh or bash"
+        assert drawn("python", [".py"]) == {"i.py"}, "and every other draw goes by the extension alone"
+        assert [language_id(os.path.join(d, f)) for f in ("b", "f", "h", "j.txt", "nowhere")] == [
+            "shellscript", None, None, None, None], "the bare referee opens such a script as shellscript"
     assert code("x = '#' # c", "python").split() == ["x", "="], "python keeps its escapes and comments"
     with tempfile.TemporaryDirectory() as d:
         top = os.path.realpath(d)
@@ -420,6 +518,10 @@ def selftest():
     erred = {"file": "c.rs", "line": 0, "col": 0, "result": {"error": {"code": 0, "message": "no package metadata"}}}
     assert [judged(failed, "/p", [r], "/q")[0][1] for r in (erred, bare[1])] == ["same", "another outcome"], \
         "merl saying the server failed is the same as the referee's error reply, never as its empty one"
+    no_definition = [{**failed[0], "outcome": "no answer"}]
+    assert [judged(no_definition, "/p", [r], "/q")[0][1:3] for r in (erred, bare[1])] == [
+        ("another outcome", "merl: no answer, the referee: an error"), ("same", "")], \
+        "merl's no definition is the same as the referee's empty reply, never as its error"
     for shown in (True, False):
         with redirect_stdout(StringIO()) as printed:
             print_judged(verdicts, "bare", shown)
@@ -451,6 +553,35 @@ def selftest():
             raise AssertionError("a failed prepare must stop the project")
         except subprocess.CalledProcessError:
             pass
+        with open(os.path.join(servers, "gopls"), "w") as f:
+            f.write('#!/bin/sh\ntest "$1" = version && echo "golang.org/x/tools/gopls v0.21.0"\n')
+        os.chmod(os.path.join(servers, "gopls"), 0o755)
+        assert server_named(servers, {"cmd": ["gopls"]}) == os.path.realpath(
+            os.path.join(servers, "gopls")) + " golang.org/x/tools/gopls v0.21.0", \
+            "a server that prints nothing on --version is asked its version"
+    bare_server = Bare.__new__(Bare)
+    r, w = os.pipe()
+    reply = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {"code": 0, "message": "no package metadata"}}).encode()
+    os.write(w, b"Content-Length: %d\r\n\r\n" % len(reply) + reply)
+    os.close(w)
+    with os.fdopen(r, "rb") as stdout, open(os.devnull, "wb") as stdin:
+        bare_server.p, bare_server.id, bare_server.buf = argparse.Namespace(stdin=stdin, stdout=stdout), 1, b""
+        assert bare_server.request("textDocument/definition", {}, 5) == {"error": {
+            "code": 0, "message": "no package metadata"}}, "the bare referee keeps a server's error reply"
+    place = {"uri": "file:///p/a.sh", "range": {"start": {"line": 27, "character": 8}}}
+    configuration = {"jsonrpc": "2.0", "id": 0, "method": "workspace/configuration", "params": {"items": [{}]}}
+    for first, replies, want in (
+            (configuration, [None, [place]], [place]), (configuration, [[place], []], [place]),
+            ({"jsonrpc": "2.0", "method": "window/logMessage", "params": {}}, [None, [place]], None)):
+        r, w = os.pipe()
+        for m in [first, *({"jsonrpc": "2.0", "id": i, "result": x} for i, x in enumerate(replies, 2))]:
+            body = json.dumps(m).encode()
+            os.write(w, b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        os.close(w)
+        with os.fdopen(r, "rb") as stdout, open(os.devnull, "wb") as stdin:
+            bare_server.p, bare_server.id, bare_server.buf = argparse.Namespace(stdin=stdin, stdout=stdout), 1, b""
+            assert bare_server.request("textDocument/definition", {}, 5) == want, \
+                "an empty answer given while the server asked for its configuration is asked once more"
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
@@ -656,8 +787,11 @@ def judged(rows, top, ref_rows, ref_top, below=frozenset()):
         row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
         got, want = places(row, top), places(ref, ref_top, ends=True)
         kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"], "col": ref["col"]}, got, want)
-        if row.get("outcome") == "failed" and "error" in (ref.get("result") or {}) and not want:
+        erred = "error" in (ref.get("result") or {}) and not want
+        if erred and row.get("outcome") == "failed":
             kind, cause = "same", "both failed"
+        elif erred and kind == "same":
+            kind, cause = "another outcome", "merl: no answer, the referee: an error"
         if ref["file"] in below and kind not in ("same", "not placed", *pressed.UNSCORED):
             cause = ROOTED
         out.append((ref, kind, cause, got, want))

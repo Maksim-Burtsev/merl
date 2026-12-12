@@ -1,6 +1,6 @@
 use super::review_deleted::{on_deleted, orders_review};
 use super::*;
-use crate::app::served::{Asking, Servers};
+use crate::app::served::{Asking, Refused, Servers};
 use crate::lsp::tests::stand_in;
 use crate::servers::Machine;
 use crate::theme::ServerSetting;
@@ -658,12 +658,16 @@ fn no_server_is_left_once_merl_quits_or_panics() {
     }
 }
 
+fn nested(n: usize) -> String {
+    (1..=n).map(|k| format!("p{k}/")).collect()
+}
+
 fn projects(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
     let files: Vec<(String, &str)> = (1..=4)
         .flat_map(|n| {
             [
-                (format!("p{n}/pyproject.toml"), ""),
-                (format!("p{n}/m.py"), "x = 1\n"),
+                (format!("{}pyproject.toml", nested(n)), ""),
+                (format!("{}m.py", nested(n)), "x = 1\n"),
             ]
         })
         .collect();
@@ -674,11 +678,15 @@ fn projects(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
 }
 
 fn shown(servers: &mut Servers, dir: &Path, n: usize, now: Instant) {
-    servers.show(&dir.join(format!("p{n}/m.py")), "x = 1\n".into(), now);
+    servers.show(
+        &dir.join(format!("{}m.py", nested(n))),
+        "x = 1\n".into(),
+        now,
+    );
 }
 
 fn asked_in(servers: &mut Servers, dir: &Path, n: usize) -> Asking {
-    let path = dir.join(format!("p{n}/m.py"));
+    let path = dir.join(format!("{}m.py", nested(n)));
     let Ok(asking) = servers.ask(&path, "x = 1\n".into(), (0, 0), "x".into(), false) else {
         panic!("no server for p{n}");
     };
@@ -686,7 +694,7 @@ fn asked_in(servers: &mut Servers, dir: &Path, n: usize) -> Asking {
 }
 
 #[test]
-fn a_fourth_server_stops_the_one_asked_longest_ago() {
+fn a_fourth_nested_project_stops_the_server_asked_longest_ago() {
     let (dir, mut a, log) = projects("fourth", &json!({}));
     let servers = a.background.servers.as_mut().unwrap();
     let now = Instant::now();
@@ -763,8 +771,149 @@ fn opened(log: &Path) -> Vec<String> {
         .collect()
 }
 
+fn rust_servers(dir: &Path, cargo: Option<PathBuf>) -> (Servers, PathBuf) {
+    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    let python = machine.config.remove("python").unwrap();
+    machine.config.insert("rust".to_owned(), python);
+    machine.toolchains.extend(cargo);
+    let servers = Servers::new(dir.to_path_buf(), machine, dir.join("servers.log"));
+    (servers, log)
+}
+
+fn shown_once_rooted(servers: &mut Servers, file: &Path) {
+    let gives_up = Instant::now() + Duration::from_secs(30);
+    while !servers.show(file, "pub fn x() {}\n".into(), Instant::now()) {
+        assert!(Instant::now() < gives_up, "{} never rooted", file.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn roots(log: &Path) -> Vec<String> {
+    let mut roots: Vec<String> = (got(log).iter())
+        .filter(|m| m["method"] == "initialize")
+        .map(|m| m["params"]["rootUri"].as_str().unwrap().to_owned())
+        .collect();
+    roots.sort();
+    roots
+}
+
+fn stand_in_cargo(dir: &Path, script: &str) -> PathBuf {
+    let bin = dir.with_extension("cargo");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("cargo"), format!("#!/bin/sh\n{script}\n")).unwrap();
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("cargo"), executable).unwrap();
+    bin
+}
+
+const PATH_MEMBER: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[workspace]\n",
+    ),
+    ("src/main.rs", "fn main() {}\n"),
+    ("util/Cargo.toml", "[package]\nname = \"util\"\n"),
+    ("util/src/lib.rs", "pub fn x() {}\n"),
+];
+
+fn slow_cargo_naming_the_top(dir: &Path) -> PathBuf {
+    let real = std::fs::canonicalize(dir).unwrap();
+    let answer = format!("{{\"workspace_root\":\"{}\"}}", real.display());
+    stand_in_cargo(dir, &format!("sleep 1\necho '{answer}'"))
+}
+
 #[test]
-fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server() {
+fn a_crate_s_files_wait_for_cargo_without_blocking_and_d_meanwhile_starts_no_server() {
+    let (dir, a) = project_app("served-rooting", PATH_MEMBER);
+    let (mut servers, log) = rust_servers(&dir, Some(slow_cargo_naming_the_top(&dir)));
+    let util = dir.join("util/src/lib.rs");
+    let begun = Instant::now();
+    assert!(!servers.show(&util, "pub fn x() {}\n".into(), Instant::now()));
+    assert!(
+        begun.elapsed() < Duration::from_millis(500),
+        "show waited for cargo"
+    );
+    let asked = servers.ask(&util, "pub fn x() {}\n".into(), (0, 7), "x".into(), false);
+    assert!(
+        matches!(asked, Err(Refused::Rooting)),
+        "d started a server before cargo answered"
+    );
+    shown_once_rooted(&mut servers, &util);
+    until(|| opened(&log).len() == 1);
+    assert_eq!(
+        roots(&log),
+        [uri(&dir)],
+        "cargo's /private/var answer maps onto the folder's /var form"
+    );
+    drop(a);
+}
+
+fn rooting_app(tag: &str) -> (PathBuf, App, PathBuf) {
+    let (dir, mut a) = project_app(tag, PATH_MEMBER);
+    let main = uri(&dir.join("src/main.rs"));
+    let quiescent = json!({ "jsonrpc": "2.0", "method": "experimental/serverStatus",
+                            "params": { "health": "ok", "quiescent": true } });
+    let on = json!({
+        "initialized": [{ "send": [quiescent] }],
+        "textDocument/definition": [{ "result": at_(&main, 0, 3) }],
+    });
+    let (mut machine, log) =
+        stand_in::as_server(&dir.with_extension("bin"), &on, ("rust", "rust-analyzer"));
+    machine.toolchains.push(slow_cargo_naming_the_top(&dir));
+    a.background.servers = Some(Servers::new(dir.clone(), machine, dir.join("servers.log")));
+    (dir, a, log)
+}
+
+#[test]
+fn a_d_pressed_while_cargo_answers_waits_through_an_autosave_and_lands_once_rooted() {
+    let (dir, mut a, log) = rooting_app("served-rooting-app");
+    a.autosave = Duration::ZERO;
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching() && opened(&log).is_empty(), "{}", a.message);
+    a.buf.lines.push("fn y() {}".into());
+    (a.dirty, a.last_edit) = (true, Some(Instant::now()));
+    a.tick();
+    a.tick();
+    let saved = std::fs::read_to_string(dir.join("util/src/lib.rs")).unwrap();
+    assert!(saved.contains("fn y"), "no autosave: {saved:?}");
+    assert!(a.searching(), "the autosave dropped the d");
+    answered(&mut a);
+    assert_eq!(
+        a.buf.path.as_deref(),
+        Some(&*dir.join("src/main.rs")),
+        "{}",
+        a.message
+    );
+    assert_eq!(roots(&log), [uri(&dir)]);
+    assert_eq!(opened(&log)[0], uri(&dir.join("util/src/lib.rs")));
+}
+
+#[test]
+fn a_d_left_while_cargo_answers_is_counted_as_dropped() {
+    let (_, mut a, log) = rooting_app("served-rooting-dropped");
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching(), "{}", a.message);
+    assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
+    assert_eq!(opened(&log), Vec::<String>::new());
+}
+
+#[test]
+fn cargo_is_not_run_for_a_language_with_its_server_off() {
+    let (dir, a) = project_app("served-cargo-off", PATH_MEMBER);
+    let ran = dir.with_extension("ran");
+    let cargo = stand_in_cargo(&dir, &format!("touch {}\nexit 101", ran.display()));
+    let (mut machine, _) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    machine.config = HashMap::from([("rust".to_owned(), ServerSetting::On(false))]);
+    machine.toolchains.push(cargo);
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    assert!(servers.show(&dir.join("util/src/lib.rs"), "x\n".into(), Instant::now()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!ran.exists(), "cargo ran for a language with no server");
+    drop(a);
+}
+
+#[test]
+fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server_when_cargo_fails() {
     let (dir, a) = project_app(
         "served-workspace",
         &[
@@ -775,38 +924,157 @@ fn two_members_of_one_cargo_workspace_shown_in_turn_start_one_server() {
             ("crates/b/src/lib.rs", "pub fn b() {}\n"),
         ],
     );
-    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
-    let python = machine.config.remove("python").unwrap();
-    machine.config.insert("rust".to_owned(), python);
-    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
-    let now = Instant::now();
+    let failing = stand_in_cargo(&dir, "exit 101");
+    let (mut servers, log) = rust_servers(&dir, Some(failing));
     for member in ["a", "b"] {
-        let file = dir.join(format!("crates/{member}/src/lib.rs"));
-        servers.show(&file, "pub fn x() {}\n".into(), now);
+        shown_once_rooted(
+            &mut servers,
+            &dir.join(format!("crates/{member}/src/lib.rs")),
+        );
     }
     until(|| opened(&log).len() == 2);
-    assert_eq!(pids(&log).len(), 1, "{:?}", opened(&log));
+    assert_eq!(roots(&log), [uri(&dir)], "{:?}", opened(&log));
     drop(a);
 }
 
 #[test]
-fn a_nested_project_s_file_goes_to_the_server_running_above_it() {
+fn a_nested_project_gets_a_server_of_its_own_in_either_order() {
+    for (n, order) in [["m.py", "tools/n.py"], ["tools/n.py", "m.py"]]
+        .iter()
+        .enumerate()
+    {
+        let (dir, a) = project_app(
+            &format!("served-nested-{n}"),
+            &[
+                ("pyproject.toml", ""),
+                ("m.py", "x = 1\n"),
+                ("tools/pyproject.toml", ""),
+                ("tools/n.py", "y = 2\n"),
+            ],
+        );
+        let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+        let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+        for file in order {
+            servers.show(&dir.join(file), "x = 1\n".into(), Instant::now());
+        }
+        until(|| opened(&log).len() == 2);
+        let both = [uri(&dir), uri(&dir.join("tools"))];
+        assert_eq!(roots(&log), both, "{order:?}");
+        drop(a);
+    }
+}
+
+#[test]
+fn a_rust_file_s_root_is_cargo_s_workspace_root_in_either_order() {
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nedition = \"2021\"\n");
+    let app = format!(
+        "{}\n[dependencies]\nutil = {{ path = \"util\" }}\n\n[workspace]\nmembers = [\"tools/gen\"]\nexclude = [\"old\"]\n",
+        package("app")
+    );
+    let generator = package("gen").replace("[package]\n", "[package]\nworkspace = \"../..\"\n");
+    let fuzz = format!("{}\n[workspace]\n", package("fuzz"));
+    let files = [
+        ("src/main.rs", "fn main() {}\n"),
+        ("util/src/lib.rs", "pub fn u() {}\n"),
+        ("old/src/lib.rs", "pub fn o() {}\n"),
+        ("fuzz/src/lib.rs", "pub fn f() {}\n"),
+        ("tools/gen/src/lib.rs", "pub fn g() {}\n"),
+    ];
+    let cargo = PathBuf::from(std::env::var_os("CARGO").expect("tests run by cargo"));
+    for reversed in [false, true] {
+        let (dir, a) = project_app(
+            &format!("served-cargo-{reversed}"),
+            &[
+                ("Cargo.toml", app.as_str()),
+                ("util/Cargo.toml", package("util").as_str()),
+                ("old/Cargo.toml", package("old").as_str()),
+                ("fuzz/Cargo.toml", fuzz.as_str()),
+                ("tools/gen/Cargo.toml", generator.as_str()),
+                files[0],
+                files[1],
+                files[2],
+                files[3],
+                files[4],
+            ],
+        );
+        let (mut servers, log) = rust_servers(&dir, cargo.parent().map(Path::to_path_buf));
+        let mut order: Vec<&str> = files.iter().map(|(f, _)| *f).collect();
+        if reversed {
+            order.reverse();
+        }
+        for file in &order {
+            shown_once_rooted(&mut servers, &dir.join(file));
+        }
+        until(|| opened(&log).len() == 5);
+        let three = [uri(&dir), uri(&dir.join("fuzz")), uri(&dir.join("old"))];
+        assert_eq!(
+            roots(&log),
+            three,
+            "{order:?}: util, a path dependency, and gen, naming its workspace, on the top server; old, excluded, and fuzz, a [workspace] of its own, on theirs"
+        );
+        drop(a);
+    }
+}
+
+#[test]
+fn a_file_outside_the_opened_folder_goes_to_a_running_server_and_starts_none() {
     let (dir, a) = project_app(
-        "served-nested",
+        "served-outside",
         &[
-            ("pyproject.toml", ""),
-            ("m.py", "x = 1\n"),
-            ("tools/pyproject.toml", ""),
-            ("tools/n.py", "y = 2\n"),
+            ("pkg/pyproject.toml", ""),
+            ("pkg/m.py", "x = 1\n"),
+            ("other/pyproject.toml", ""),
+            ("other/n.py", "x = 1\n"),
         ],
     );
+    let outside = dir.with_extension("site-packages").join("lib.py");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside, "x = 1\n").unwrap();
     let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
     let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
-    let now = Instant::now();
-    servers.show(&dir.join("m.py"), "x = 1\n".into(), now);
-    servers.show(&dir.join("tools/n.py"), "y = 2\n".into(), now);
-    until(|| opened(&log).len() == 2);
-    assert_eq!(pids(&log).len(), 1, "{:?}", opened(&log));
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
+    };
+    servers.show(&outside, "x = 1\n".into(), Instant::now());
+    assert!(ask(&mut servers, &outside).is_err(), "no server runs yet");
+    for file in ["pkg/m.py", "other/n.py"] {
+        drop(ask(&mut servers, &dir.join(file)));
+    }
+    servers.show(&outside, "x = 1\n".into(), Instant::now());
+    assert!(ask(&mut servers, &outside).is_ok());
+    until(|| opened(&log).len() == 3);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        roots(&log),
+        [uri(&dir.join("other")), uri(&dir.join("pkg"))]
+    );
+    drop(a);
+}
+
+#[test]
+fn d_on_a_file_outside_the_folder_brings_back_the_server_that_idled_out() {
+    let (dir, a) = project_app(
+        "served-outside-idle",
+        &[("pkg/pyproject.toml", ""), ("pkg/m.py", "x = 1\n")],
+    );
+    let outside = dir.with_extension("site-packages").join("lib.py");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside, "x = 1\n").unwrap();
+    let (machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
+    };
+    drop(ask(&mut servers, &dir.join("pkg/m.py")));
+    until(|| pids(&log).len() == 1);
+    servers.tick(Instant::now() + Duration::from_secs(601), None);
+    until(|| !alive(pids(&log)[0]));
+    servers.show(&outside, "x = 1\n".into(), Instant::now());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(pids(&log).len(), 1, "a file shown started it again");
+    assert!(ask(&mut servers, &outside).is_ok());
+    until(|| pids(&log).len() == 2);
+    assert_eq!(roots(&log), [uri(&dir.join("pkg")), uri(&dir.join("pkg"))]);
     drop(a);
 }
 
@@ -890,6 +1158,78 @@ fn a_move_drops_a_press_held_while_the_server_loads() {
     assert_eq!(at(&a), (dir.join("a.py"), 3));
     assert!(!a.message.starts_with("searching"), "{}", a.message);
     assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"]);
+}
+
+#[test]
+fn an_empty_answer_in_the_server_s_first_seconds_waits_saying_it_loads_then_lands() {
+    let (dir, mut a, _) = served("reading-grace", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let on =
+        json!({ "textDocument/definition": [{ "result": null }, { "result": at_(&b, 4, 4) }] });
+    serve(&mut a, &on);
+    d_on(&mut a, "a.py", "value = make");
+    let mut said = vec![a.message.clone()];
+    while a.searching() {
+        std::thread::sleep(Duration::from_millis(5));
+        a.tick();
+        if said.last() != Some(&a.message) {
+            said.push(a.message.clone());
+        }
+    }
+    assert!(
+        said.contains(&"searching… pyright is loading".to_owned()),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|m| m.contains("no definition")),
+        "{said:?}"
+    );
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 4), "make: via pyright")
+    );
+}
+
+#[test]
+fn esc_or_a_move_drops_a_press_waiting_for_the_server_to_read_the_project() {
+    let progress = |kind: &str| {
+        json!({ "jsonrpc": "2.0", "method": "$/progress",
+            "params": { "token": "index", "value": { "kind": kind } } })
+    };
+    for (tag, key) in [("esc", KeyCode::Esc), ("move", KeyCode::Down)] {
+        let (dir, mut a, _) = served(&format!("reading-{tag}"), &json!({}));
+        let log = serve(
+            &mut a,
+            &json!({
+                "initialized": [{ "send": [progress("begin")] }],
+                "textDocument/didClose": [{ "send": [progress("report")] }],
+                "textDocument/definition": [{ "result": null }],
+            }),
+        );
+        let asks = || {
+            (methods(&log).into_iter())
+                .filter(|m| m == "textDocument/definition")
+                .count()
+        };
+        d_on(&mut a, "a.py", "value = make");
+        until(|| asks() == 1);
+        for _ in 0..30 {
+            a.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(a.searching(), "{tag}");
+        assert_eq!(a.message, "searching… pyright is loading", "{tag}");
+        press(&mut a, key, KeyModifiers::NONE);
+        a.tick();
+        assert!(!a.searching(), "{tag}");
+        assert!(!a.message.starts_with("searching"), "{tag}: {}", a.message);
+        a.jump_to(&dir.join("b.py"), 1);
+        a.tick();
+        until(|| methods(&log).contains(&"textDocument/didClose".to_owned()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(asks(), 1, "{tag}: the dropped press is not asked again");
+        assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"], "{tag}");
+    }
 }
 
 #[test]
@@ -992,7 +1332,7 @@ fn a_file_left_for_a_binary_one_is_closed_and_opened_again_on_return() {
 #[test]
 fn a_file_left_for_another_project_is_closed_in_its_own_server() {
     let (dir, mut a, log) = projects("left-other", &json!({}));
-    let (p1, p2) = (dir.join("p1/m.py"), dir.join("p2/m.py"));
+    let (p1, p2) = (dir.join("p1/m.py"), dir.join("p1/p2/m.py"));
     shown_once(&mut a, &log, &p1);
     shown_once(&mut a, &log, &p2);
     a.jump_to(&p1, 1);
@@ -1481,6 +1821,35 @@ fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_reposito
 }
 
 #[test]
+fn a_bashrc_goes_to_bash_language_server_by_its_name() {
+    let (dir, mut a) = project_app(
+        "served-bashrc",
+        &[(".bashrc", "greet() {\n  echo \"hi $1\"\n}\n\ngreet world\n")],
+    );
+    a.no_external();
+    let bashrc = dir.join(".bashrc");
+    let log = serve_as(
+        &mut a,
+        &definition(&at_(&uri(&bashrc), 0, 0)),
+        ("bash", "bash-language-server"),
+    );
+    d_on(&mut a, ".bashrc", "^|greet world");
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((bashrc, 0), "greet: via bash-language-server")
+    );
+    let open = got(&log)
+        .into_iter()
+        .find(|m| m["method"] == "textDocument/didOpen");
+    assert_eq!(
+        open.unwrap()["params"]["textDocument"]["languageId"],
+        "shellscript"
+    );
+    assert_eq!(counted(&mut a), ["jump/Bash/bash-language-server/waited"]);
+}
+
+#[test]
 fn a_lua_file_goes_to_lua_language_server_at_the_repository_and_a_jump_into_its_meta_opens_it() {
     let (dir, mut a) = project_app(
         "served-lua",
@@ -1562,4 +1931,19 @@ fn a_php_file_goes_to_intelephense_at_the_repository_and_a_jump_into_its_stubs_o
     let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "php");
     assert_eq!(counted(&mut a), ["jump/PHP/intelephense/waited"]);
+}
+
+#[test]
+fn a_change_on_disk_reaches_the_servers_as_created_or_changed_and_a_read_not_at_all() {
+    use crate::app::served::appeared;
+    use notify::EventKind;
+    use notify::event::{AccessKind, CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};
+    let rename = |mode| EventKind::Modify(ModifyKind::Name(mode));
+    assert_eq!(appeared(EventKind::Access(AccessKind::Any)), None);
+    assert_eq!(appeared(EventKind::Create(CreateKind::File)), Some(true));
+    assert_eq!(appeared(rename(RenameMode::To)), Some(true));
+    assert_eq!(appeared(rename(RenameMode::Any)), Some(true));
+    let written = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+    assert_eq!(appeared(written), Some(false));
+    assert_eq!(appeared(EventKind::Remove(RemoveKind::File)), Some(false));
 }

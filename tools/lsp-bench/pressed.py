@@ -311,6 +311,21 @@ def selftest():
             "d is pressed once merl shows the cursor it was started on, at its delay after start"
         assert pressed_after(Scripted("x\nsrc/b.py  1:1  [code]\n"), top, ("src/b.py", 3, 5, ""), 0, 0) == {
             "said": "the status line showed another line"}, "a start that never shows the cursor presses nothing"
+        started = []
+
+        @contextlib.contextmanager
+        def started_on(job, lang, merl, home, meter, *args):
+            started.append(args)
+            yield Scripted("\tx := r()\nsrc/t.go  1:10  [code]  Tab\n", "x\nsrc/r.rs  1:4  [code]  r: via gopls\n"), \
+                time.monotonic() - 9, None, []
+
+        real, globals()["session"] = session, started_on
+        try:
+            rows = early({"top": top}, "go", "merl", top, None, [(("src/t.go", 0, 6), [("src/r.rs", 0, 3)])])[0]
+        finally:
+            globals()["session"] = real
+        assert started == [("src/t.go:1:7",)] * len(DELAYS) and [r["outcome"] for r in rows] == ["jump"] * len(
+            DELAYS), "merl starts at the tab's one character and is pressed once it shows the cursor four columns on"
         b, r = os.path.join(top, "src", "b.py"), os.path.join(top, "src", "r.rs")
         pane = Scripted("x\nsrc/b.py ●  4:5  [code]\n", "x\nsrc/b.py ●  2:1  [code]  get: via pyright\n",
                         "x\nsrc/b.py  2:1  [code]  reloaded\n", "x\nsrc/b.py  2:1  [code]  reloaded\n")
@@ -320,6 +335,11 @@ def selftest():
             [(":",), ("1",), ("Enter", "Enter", "Enter", "Escape"), (":",), ("4",)]), \
             "a line goes in above the file's first and d is pressed on the moved cursor, for the moved place"
         assert open(b).read() == "x\n\ny = get(1)\n" and os.access(b, os.W_OK), "the file is left as it was"
+        pane = Scripted("x\nsrc/t.go ●  2:10  [code]  Tab\n", "x\nsrc/t.go ●  2:10  [code]  Tab  r: via gopls\n",
+                        "x\nsrc/t.go  2:10  [code]  reloaded\n", "x\nsrc/t.go  2:10  [code]  reloaded\n")
+        got = inserted(pane, top, ("src/t.go", 0, 6), [("src/t.go", 0, 6)])[2]
+        assert got["places"] == [[os.path.join(top, "src/t.go"), 1, 6]], \
+            "a jump merl shows on line 2 of a tab-indented file with a line inserted unsaved reads line 1 on disk"
         pane = Scripted("x\nsrc/b.py ●  4:5  [code]\n", "x\nsrc/b.py ●  2:1  [code]  get: via pyright\n",
                         "x\nsrc/b.py  2:1  [code]  reloaded\n", "x\nsrc/b.py  2:1  [code]  reloaded\n")
         until, pressing_now = pane.until, iter([False, True, False, False])
