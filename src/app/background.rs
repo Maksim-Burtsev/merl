@@ -301,6 +301,7 @@ impl App {
             let left = by.saturating_duration_since(Instant::now());
             let places = match asking.asked.answer.recv_timeout(left) {
                 Ok(Ok(places)) => places,
+                Ok(Err(Failed)) if asking.implementations => Vec::new(),
                 Ok(Err(Failed)) => {
                     let said = format!("{}: {} failed", asking.word, asking.name);
                     return Some(Told::served(Outcome::Failed, &asking.name, said));
