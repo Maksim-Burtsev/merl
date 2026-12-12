@@ -594,6 +594,10 @@ impl Watching {
             }
             Heard::Fs(ev) => {
                 let dirty = concerns_open_file(app, &ev) && app.reload(false);
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(servers) = &mut app.background.servers {
+                    servers.on_disk(&ev);
+                }
                 self.project.event(&ev, Instant::now());
                 if let Some(r) = &mut self.repo {
                     r.event(&ev, self.project.touched(&ev), Instant::now());
@@ -1497,7 +1501,7 @@ mod tests {
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
-    const EXPECTS: usize = 155;
+    const EXPECTS: usize = 154;
 
     fn expected_lints(text: &str) -> usize {
         let b = text.as_bytes();

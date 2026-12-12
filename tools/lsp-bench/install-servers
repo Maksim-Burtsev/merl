@@ -64,6 +64,7 @@ cp "$HERE/servers/Gemfile" "$HERE/servers/Gemfile.lock" "$B/"
 ruby_env=$(printf 'export GEM_HOME="%s/ruby-gems" GEM_PATH="%s/ruby-gems" GEM_SPEC_CACHE="%s/ruby-gems/specs" BUNDLE_USER_HOME="%s/ruby-bundle" SOLARGRAPH_CACHE="%s/solargraph-cache" PATH="%s/ruby-gems/bin:%s/ruby/portable-ruby/%s/bin:$PATH"' \
   "$B" "$B" "$B" "$B" "$B" "$B" "$B" "$RUBY")
 (eval "$ruby_env" && BUNDLE_GEMFILE="$B/Gemfile" BUNDLE_FROZEN=true bundle install --quiet)
+clangd=$(command -v clangd)
 ln -sfn ../lsp-bench/rust-analyzer "$D/path/rust-analyzer"
 ln -sfn ../lsp-bench/gopls "$D/path/gopls"
 ln -sfn ../lsp-bench/dart-sdk/bin/dart "$D/path/dart"
@@ -72,6 +73,7 @@ printf '#!/bin/sh\nexec "%s/lua-language-server/bin/lua-language-server" "$@"\n'
 chmod +x "$D/path/lua-language-server"
 printf '#!/bin/sh\n%s\nexec solargraph "$@"\n' "$ruby_env" > "$D/path/solargraph"
 chmod +x "$D/path/solargraph"
+ln -sfn "$clangd" "$D/path/clangd"
 curl -fsSL "https://builds.dotnet.microsoft.com/dotnet/Sdk/$DOTNET_SDK/dotnet-sdk-$DOTNET_SDK-$dotnet.tar.gz" \
   -o "$B/dotnet-sdk.tar.gz"
 echo "$dotnetsum  $B/dotnet-sdk.tar.gz" | shasum -a 512 -c -
@@ -100,7 +102,7 @@ ln -sfn ../lsp-bench/node_modules/basedpyright/langserver.index.js "$D/path/base
 ln -sfn ../lsp-bench/node_modules/.bin/typescript-language-server "$D/path/typescript-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/bash-language-server "$D/path/bash-language-server"
 ln -sfn ../lsp-bench/node_modules/.bin/intelephense "$D/path/intelephense"
-for server in rust-analyzer typescript-language-server bash-language-server lua-language-server csharp-ls; do
+for server in rust-analyzer typescript-language-server bash-language-server lua-language-server clangd csharp-ls; do
   echo "$server: $("$D/path/$server" --version)"
 done
 echo "gopls: $("$D/path/gopls" version | head -1)"
