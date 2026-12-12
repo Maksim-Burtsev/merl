@@ -340,6 +340,7 @@ impl Worker {
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "linkSupport": true },
+                        "declaration": { "linkSupport": true },
                         "implementation": { "linkSupport": true },
                     },
                     "window": { "workDoneProgress": true },
