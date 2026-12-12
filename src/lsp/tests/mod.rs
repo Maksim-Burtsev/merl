@@ -1421,3 +1421,27 @@ fn an_answer_in_an_open_file_outside_the_root_keeps_the_caller_s_path_and_text()
     };
     assert_eq!(answer(&asked), vec![place]);
 }
+
+#[test]
+fn an_answer_in_a_closed_file_outside_the_root_lands_on_the_path_it_was_shown_under() {
+    let s = Scratch::new("outside-closed");
+    let outside = s.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, s.0.join("linked")).unwrap();
+    let lib = s.0.join("linked/lib.rs");
+    std::fs::write(&lib, "pub fn a() {}\n").unwrap();
+    let real = std::fs::canonicalize(&lib).unwrap();
+    let mut server = s.start(&definition_replies(&at(&wire::uri(&real), 0, 7)));
+    server.open(&lib, "pub fn a() {}\n".into());
+    server.close(&lib);
+    let asked = server
+        .definition(&s.root().join("a.rs"), "fn b() { a() }\n".into(), 0, 9)
+        .unwrap();
+    let place = Place {
+        path: lib,
+        line: 0,
+        col: 7,
+        end: (0, 7),
+    };
+    assert_eq!(answer(&asked), vec![place]);
+}
