@@ -20,6 +20,14 @@ points your task to.
 - Never `rm` a glob (`rm -rf *`, `rm -f $S/*`): it asks for permission even in bypass mode,
   and on 10-13..10-16 eight agents waited on that prompt for 24 minutes to 10 hours; zsh also
   fails on an empty one. Remove the folder itself (`rm -rf "$S/e2"`) or write into a new one.
+  A path built from shell variables prompts too, inside a skill as well: on 2026-12-11 an
+  implementer sat 22 minutes inside `/punchcard:verify` on `rm -rf $D`, and a finder 25 on
+  `rm -rf $S/$1`. Every finder you start gets the line **never run `rm`; write into a new
+  folder** in its prompt.
+- Never call the `advisor` tool, and every finder you start gets that line too. A definition's
+  `tools:` list does not take it away, and it runs on the dispatcher's model, not the one you
+  were started on: on 2026-12-11 every Opus implementer under a Fable dispatcher carried it,
+  against the owner's word that agents run on Opus. A second look is a `merl-finder`.
 - Keep shell commands plain. On 2026-11-21 two agents stopped for good on a permission prompt
   nobody answered: one on a `for` loop that `cat`-ed files in another agent's scratch, one on
   nested zsh expansions (`${#${l%%x*}}`). Read files with the Read tool, never another agent's
@@ -37,6 +45,13 @@ points your task to.
   clipboard (#1506). Cargo and git keep the real `HOME`, and so do merl's toolchains:
   `CARGO_HOME`, `RUSTUP_HOME` and `GOPATH` point at the real ones, or `d` answers from another
   sysroot and no crate registry.
+- A runtime you bring into the bench's folder (`~/.cache/merl-d-bench/servers`) writes into the
+  real home on its first run unless its environment is set first. Before that run, list what it
+  would write and point it into your scratch or the bench's folder; after it, check the home
+  (`ls -lat ~ | head -20`) and say in the report what you found. On 2026-12-11 Java wrote
+  `~/.m2` and `~/.gradle` (it takes home from the user record, not `$HOME`: pass
+  `-Duser.home`), .NET `~/.dotnet`, Bundler `~/.bundle/cache` and intelephense
+  `~/.config/intelephense`.
 - Visible also means a key that starts working in a new language, a new detail in a list row,
   and a changed answer by default (a jump where merl said "no definition", or the reverse).
   Such a change needs the owner's pick like any other visible one: do not build it in an
@@ -119,6 +134,16 @@ before/after screencasts and `needs-owner`. The decisions are in the issue: the 
 comment overrides the body, and what the issue does not decide is not yours to add to the
 screen.
 
+Your task file may name **the PR ahead**, one on the same code. Build, measure, open your PR and
+run step 1 without waiting; start step 2 only once the PR ahead is merged, labelled `needs-owner`
+or closed (`gh pr view N --json state,labels`; while you wait, a bounded `gh pr checks N --watch`
+every few minutes, no busy loop), or once the time your task file names has passed, and say
+which in the report. Then `git fetch origin`, `git merge origin/master` (a merge, never a
+rebase), `.claude/skills/batch/bin/recount` if `src/main.rs`'s `EXPECTS` or `LONG_FILES`
+conflict, `tools/heavy tools/ci-local`, push: `git diff --stat origin/master...HEAD` then lists
+only your task's files. On 2026-12-11 three language PRs open at once spent their last runs on
+fallback reviews after each other's merges, and one ran out of runs.
+
 Run the interleaved loop (`D 0/2 → P 0/2 → D 1/2 → V 1/2 → D 2/2 → V 2/2`, at most 6 runs logged
 in `<scratch>/punchcard-runs`):
 1. Run the initial design read (`0/2`, `--output <scratch>/design.md full`). On
@@ -126,7 +151,9 @@ in `<scratch>/punchcard-runs`):
    bounded reshape pass (at most one commit per `🟠` card, one concern per commit), run
    `tools/heavy tools/ci-local`, push, and move to step 2.
 2. Run `/punchcard --output <scratch>/review.md`, its finders `merl-finder` agents in the
-   foreground (`run_in_background: false`). A finding that asks whether a change is the owner's
+   foreground (`run_in_background: false`). Its small-diff mode, without finders, only for a
+   diff under ~40 changed lines of non-test code: on 2026-12-11 it reviewed a whole language PR
+   (#1798). A finding that asks whether a change is the owner's
    call is not yours to answer: take that change out of the PR and name it in the report (that
    edit goes through step 3 before auto-merge). A finding outside the branch becomes an issue.
    Three outcomes:
