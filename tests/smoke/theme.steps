@@ -75,3 +75,12 @@ wait find_by_customer: by name, 3 declarations (3/3)
 key Escape o
 type models
 wait > models
+# Dark themes monet and komau are listed in T and open with --theme (#1849).
+key Escape
+merl --theme monet app/models.py
+wait A refund.patch
+key T
+type komau
+wait > komau
+key Enter
+wait theme komau saved

@@ -49,12 +49,14 @@ one.
 | `iceberg`<br>[cocopon/iceberg.vim](https://github.com/cocopon/iceberg.vim) | <img src="../assets/themes/iceberg.png" alt="merl in iceberg" width="480"> |
 | `jellybeans`<br>[WTFox/jellybeans.nvim](https://github.com/WTFox/jellybeans.nvim) | <img src="../assets/themes/jellybeans.png" alt="merl in jellybeans" width="480"> |
 | `koda-dark`<br>[oskarnurm/koda.nvim](https://github.com/oskarnurm/koda.nvim) | <img src="../assets/themes/koda-dark.png" alt="merl in koda-dark" width="480"> |
+| `komau`<br>[ntk148v/komau.vim](https://github.com/ntk148v/komau.vim) | <img src="../assets/themes/komau.png" alt="merl in komau" width="480"> |
 | `lackluster`<br>[slugbyte/lackluster.nvim](https://github.com/slugbyte/lackluster.nvim) | <img src="../assets/themes/lackluster.png" alt="merl in lackluster" width="480"> |
 | `lucerna`<br>merl's own, after [huyvohcmc/atlas.vim](https://github.com/huyvohcmc/atlas.vim) | <img src="../assets/themes/lucerna.png" alt="merl in lucerna" width="480"> |
 | `mellifluous`<br>[ramojus/mellifluous.nvim](https://github.com/ramojus/mellifluous.nvim) | <img src="../assets/themes/mellifluous.png" alt="merl in mellifluous" width="480"> |
 | `mellow`<br>[mellow-theme/mellow.nvim](https://github.com/mellow-theme/mellow.nvim) | <img src="../assets/themes/mellow.png" alt="merl in mellow" width="480"> |
 | `miasma`<br>[xero/miasma.nvim](https://github.com/xero/miasma.nvim) | <img src="../assets/themes/miasma.png" alt="merl in miasma" width="480"> |
 | `minischeme`<br>[nvim-mini/mini.nvim](https://github.com/nvim-mini/mini.nvim) | <img src="../assets/themes/minischeme.png" alt="merl in minischeme" width="480"> |
+| `monet`<br>[fynnfluegge/monet.nvim](https://github.com/fynnfluegge/monet.nvim) | <img src="../assets/themes/monet.png" alt="merl in monet" width="480"> |
 | `moonfly`<br>[bluz71/vim-moonfly-colors](https://github.com/bluz71/vim-moonfly-colors) | <img src="../assets/themes/moonfly.png" alt="merl in moonfly" width="480"> |
 | `nightfly`<br>[bluz71/vim-nightfly-colors](https://github.com/bluz71/vim-nightfly-colors) | <img src="../assets/themes/nightfly.png" alt="merl in nightfly" width="480"> |
 | `papercolor`<br>[pappasam/papercolor-theme-slim](https://github.com/pappasam/papercolor-theme-slim) | <img src="../assets/themes/papercolor.png" alt="merl in papercolor" width="480"> |
@@ -206,6 +208,7 @@ The ported themes keep their authors' licences, shipped next to them in `themes/
   [vim-moonfly-colors](../themes/LICENSE-vim-moonfly-colors),
   [vim-nightfly-colors](../themes/LICENSE-vim-nightfly-colors), [vscode](../themes/LICENSE-vscode)
 - Apache-2.0: [ayu-vim](../themes/LICENSE-ayu-vim), [jellybeans](../themes/LICENSE-jellybeans),
+  [komau.vim](../themes/LICENSE-komau.vim), [monet](../themes/LICENSE-monet),
   [neomodern](../themes/LICENSE-neomodern), [soviet](../themes/LICENSE-soviet),
   [tokyonight](../themes/LICENSE-tokyonight)
 - BSD-3-Clause: [token](../themes/LICENSE-token)
