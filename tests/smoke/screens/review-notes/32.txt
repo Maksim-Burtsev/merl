@@ -52,6 +52,6 @@ wait a 409, not a ValueError
 │                            │
 │                            │
 │                            │
-└────────────────────────────┘
+└ 8 files · +70 −41 ─────────┘
 app/service.py  44:1  [code]  hunk 4/6  viewed 1/7                                                                                                                                 14:32
 cursor (x,y,shown) 33,28,0
