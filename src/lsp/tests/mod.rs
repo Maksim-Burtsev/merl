@@ -445,6 +445,13 @@ fn a_go_root_is_the_nearest_go_work_else_the_nearest_go_mod_else_the_repository(
         api,
         "a go.work above the opened folder is no root"
     );
+    touch("go.work");
+    assert_eq!(root("cmd/app/main.go"), top);
+    assert_eq!(
+        root("staging/api/types.go"),
+        top.join("staging"),
+        "the nearer of two go.work"
+    );
 }
 
 #[test]
@@ -537,6 +544,22 @@ fn a_member_of_a_pub_workspace_roots_at_the_pubspec_that_lists_the_workspace() {
         super::root(&member.join("lib/protobuf.dart"), "dart", &member, [], None),
         member,
         "a workspace above the opened folder is no root"
+    );
+    write("local/pubspec.yaml", "name: local\nresolution: local\n");
+    assert_eq!(
+        root("local/lib/local.dart"),
+        top.join("local"),
+        "a resolution other than workspace makes no member"
+    );
+    write("vend/pubspec.yaml", "name: vend\nworkspace:\n  - m\n");
+    write(
+        "vend/m/pubspec.yaml",
+        "name: m\nresolution: \"workspace\"\n",
+    );
+    assert_eq!(
+        root("vend/m/lib/m.dart"),
+        top.join("vend"),
+        "the nearer of two workspaces"
     );
 }
 
