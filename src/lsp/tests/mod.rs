@@ -439,6 +439,58 @@ fn a_dart_root_is_the_nearest_pubspec_yaml_else_the_repository() {
     assert_eq!(root("lib/src/app.dart"), top, "else the repository");
 }
 
+#[test]
+fn a_member_of_a_pub_workspace_roots_at_the_pubspec_that_lists_the_workspace() {
+    let s = Scratch::new("pub-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(
+        "pubspec.yaml",
+        "name: _\nworkspace:\n  - protobuf\n  - tools\n",
+    );
+    write(
+        "protobuf/pubspec.yaml",
+        "name: protobuf\nresolution: workspace\n",
+    );
+    write(
+        "tools/pubspec.yaml",
+        "name: tools\nresolution: 'workspace' # with the rest\nworkspace: [gen]\n",
+    );
+    write(
+        "tools/gen/pubspec.yaml",
+        "name: gen\nresolution: workspace\n",
+    );
+    write(
+        "example/pubspec.yaml",
+        "name: example\ndependencies:\n  protobuf:\n    path: ../protobuf\n",
+    );
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("tool/release.dart"), top);
+    assert_eq!(root("protobuf/lib/protobuf.dart"), top);
+    assert_eq!(
+        root("tools/lib/tools.dart"),
+        top,
+        "a member that lists members of its own is still a member"
+    );
+    assert_eq!(root("tools/gen/lib/gen.dart"), top, "and so are they");
+    assert_eq!(
+        root("example/lib/main.dart"),
+        top.join("example"),
+        "a package that is no member keeps a server of its own"
+    );
+    let member = top.join("protobuf");
+    assert_eq!(
+        super::root(&member.join("lib/protobuf.dart"), "dart", &member, [], None),
+        member,
+        "a workspace above the opened folder is no root"
+    );
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {

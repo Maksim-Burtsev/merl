@@ -280,14 +280,13 @@ pub fn root<'a>(
             .map(|d| d.to_path_buf())
     };
     let nearest = markers.iter().find_map(|tier| found(tier));
-    let workspace = (language_id == "rust")
-        .then(|| {
-            let package = nearest.as_deref()?;
-            (cargo_said.filter(|w| package.starts_with(w) && w.starts_with(top)))
-                .map(Path::to_path_buf)
-                .or_else(|| workspace(package, &dirs))
-        })
-        .flatten();
+    let workspace = nearest.as_deref().and_then(|package| match language_id {
+        "rust" => (cargo_said.filter(|w| package.starts_with(w) && w.starts_with(top)))
+            .map(Path::to_path_buf)
+            .or_else(|| cargo_workspace(package, &dirs)),
+        "dart" => pub_workspace(package, &dirs),
+        _ => None,
+    });
     if let Some(own) = workspace.or(nearest) {
         return own;
     }
@@ -305,7 +304,7 @@ pub fn cargo_package(file: &Path, top: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
+fn cargo_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
     let at = dirs.iter().position(|d| *d == package)?;
     dirs[at..].iter().find_map(|d| {
         let text = std::fs::read_to_string(d.join("Cargo.toml")).ok()?;
@@ -334,6 +333,25 @@ fn workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
                     .any(|e| Path::new(rel).starts_with(e));
         member.then(|| d.to_path_buf())
     })
+}
+
+fn pub_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
+    let pubspec = |d: &Path| std::fs::read_to_string(d.join("pubspec.yaml")).unwrap_or_default();
+    let is_member = |text: &str| {
+        (text.lines().filter_map(|l| l.strip_prefix("resolution:")))
+            .filter_map(|v| v.split('#').next())
+            .any(|v| v.trim().trim_matches(['"', '\'']) == "workspace")
+    };
+    let lists_members = |text: &str| text.lines().any(|l| l.starts_with("workspace:"));
+    if !is_member(&pubspec(package)) {
+        return None;
+    }
+    (dirs.iter())
+        .find(|d| {
+            let text = pubspec(d);
+            lists_members(&text) && !is_member(&text)
+        })
+        .map(|d| d.to_path_buf())
 }
 
 fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
