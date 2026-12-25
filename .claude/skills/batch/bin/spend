@@ -44,17 +44,21 @@ def read_limits(models):
     reply = json.loads(curl.stdout)
     if reply.get("error"):
         raise ValueError(f"error {reply['error']['type']}")
-    week, caps = None, {}
+    week, resets_at, caps = None, None, {}
     for limit in reply["limits"]:
         if limit["kind"] == "weekly_all":
-            week = float(limit["percent_precise"])
+            week, resets_at = float(limit["percent_precise"]), limit.get("resets_at")
         elif limit["kind"] == "weekly_scoped" and limit.get("is_active"):
             name = ((limit.get("scope") or {}).get("model") or {}).get("display_name") or limit["kind"]
             if not models or name in models:
-                caps[name] = float(limit["percent_precise"])
+                caps[name] = max(caps.get(name, 0), float(limit["percent_precise"]))
     if week is None:
         raise ValueError("no weekly_all limit")
-    return week, caps
+    return week, resets_at, caps
+
+
+def is_over(resets_at):
+    return bool(resets_at) and datetime.now(timezone.utc) >= datetime.fromisoformat(resets_at)
 
 
 def model_name(call):
@@ -122,17 +126,20 @@ def main():
     parser.add_argument("--hard", type=float, default=95, help="the stop for the week and for a model's cap")
     args = parser.parse_intermixed_args()
     state = args.run_dir / "spend.json"
-    start = None if args.init else json.loads(state.read_text())
+    start = json.loads(state.read_text()) if state.exists() or not args.init else {"sessions": []}
     try:
-        week, caps = read_limits(args.models)
+        week, resets_at, caps = read_limits(args.models)
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"UNREAD usage, {type(e).__name__}: {e}")
         sys.exit(2)
     percents = [f"{name} {percent:.1f}" for name, percent in caps.items()]
+    is_begun = "week0" in start
+    restarted = is_begun and (is_over(start.get("resets_at")) or week < start["week0"] - 1)
     if args.init:
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        if restarted or not is_begun:
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+            start |= {"start": now, "week0": week, "resets_at": resets_at}
         args.run_dir.mkdir(parents=True, exist_ok=True)
-        start = json.loads(state.read_text()) if state.exists() else {"start": now, "week0": week, "sessions": []}
         start["sessions"] = sorted({*start["sessions"], os.environ["CLAUDE_CODE_SESSION_ID"]})
         state.write_text(json.dumps(start))
         begun = f"start {start['start']} UTC at {start['week0']:.1f}"
@@ -141,12 +148,12 @@ def main():
     calls = calls_since(start["start"], start["sessions"])
     run = sum(cost(call) for call, ours in calls if ours)
     mac = sum(cost(call) for call, _ in calls)
-    rise = max(week - start["week0"], 0)
+    rise = 0 if restarted else max(week - start["week0"], 0)
     points = rise * run / mac if mac else 0
     unpriced = sorted({call[0] for call, _ in calls if cost(call)} - INPUT_OUTPUT_CACHED.keys())
     flags = ["BUDGET"] * (points >= args.budget) + ["HARDSTOP"] * (week >= args.hard)
     flags += [f"CAP {name}" for name, percent in caps.items() if percent >= args.hard]
-    flags += ["RESET"] * (week < start["week0"] - 1) + [f"UNPRICED {name}" for name in unpriced]
+    flags += ["RESET"] * restarted + [f"UNPRICED {name}" for name in unpriced]
     parts = [
         f"week {week:.1f} (start {start['week0']:.1f}, +{rise:.1f})",
         f"run ${run:.2f} of ${mac:.2f} on this Mac",

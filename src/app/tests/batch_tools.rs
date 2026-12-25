@@ -153,7 +153,8 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
         | swift | #3 | epic | b/swift-family | a57225e6 -> a998829b | merged | 1 | 1 |\n\
         | kettle | #4 | epic | b/kettle-family | x | merged | 1 | 1 |\n\
         | wj | #5 | epic | b/wj | x | merged | 1 | 1 |\n\
-        | plain | #6 | epic | b/plain | x | merged | 1 | 1 |\n",
+        | plain | #6 | epic | b/plain | x | merged | 1 | 1 |\n\
+        | oneline | #7 | epic | b/oneline | x | merged | 1 | 1 |\n",
         COMMON,
         &[
             ("a9129306686dd2957", vec![prompt("dartcs"), report("Dart")]),
@@ -201,6 +202,17 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
                     said("end_turn", "Moved the file, no fields here."),
                 ],
             ),
+            (
+                "a6666666666666666",
+                vec![
+                    prompt("oneline"),
+                    said(
+                        "end_turn",
+                        "- **Before / after:** Joined before, joined after",
+                    ),
+                    said("end_turn", "That was my last watcher."),
+                ],
+            ),
         ],
     );
     assert!(
@@ -209,7 +221,7 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
         String::from_utf8_lossy(&run.stderr)
     );
     let body = std::fs::read_to_string(dir.join("epic-body.md")).unwrap();
-    for what in ["Dart", "String", "Swift", "Kettle", "Motion"] {
+    for what in ["Dart", "String", "Swift", "Kettle", "Motion", "Joined"] {
         assert!(body.contains(&format!("**Today** {what} before")), "{body}");
     }
     assert!(body.contains("> Moved the file, no fields here."), "{body}");
@@ -266,13 +278,18 @@ const LATER: &str = "2999-01-01T00:00:00.000Z";
 const CAPS: &str = "hard stop 95 | Fable 85.0 | weekly_scoped 5.0";
 
 fn limits(week: f64) -> String {
+    limits_until("2999-01-01T12:00:00+00:00", week)
+}
+
+fn limits_until(resets_at: &str, week: f64) -> String {
     json!({"seven_day": {"utilization": 100}, "limits": [
-        {"kind": "weekly_all", "is_active": true, "percent": 100, "percent_precise": week},
+        {"kind": "weekly_all", "is_active": true, "percent": 100, "percent_precise": week, "resets_at": resets_at},
         {"kind": "weekly_scoped", "is_active": true, "percent_precise": 85,
             "scope": {"model": {"display_name": "Fable"}}},
         {"kind": "weekly_scoped", "is_active": false, "percent_precise": 99,
             "scope": {"model": {"display_name": "Idle"}}},
         {"kind": "weekly_scoped", "is_active": true, "percent_precise": 5, "scope": {"model": null}},
+        {"kind": "weekly_scoped", "is_active": true, "percent_precise": 4},
         {"kind": "weekly_scoped", "percent_precise": 99},
     ], "weekly_scoped_shares": [{"used_percent_of_weekly": 12}]})
     .to_string()
@@ -327,6 +344,7 @@ fn write_transcripts(dir: &Path) {
                     "claude-opus-5-6",
                     &output(9_000_000),
                 ),
+                said("m1", LATER, "claude-opus-5-6", &output(10)),
                 said("m1", LATER, "claude-opus-5-6[1m]", &output(500_000)),
                 said("m1", LATER, "claude-opus-5-6", &output(10)),
             ],
@@ -407,6 +425,28 @@ fn spend_counts_the_run_s_own_messages_and_flags_each_limit_it_reaches() {
     assert!(
         out.contains("run $21.50 of $131.00 ") && out.ends_with(" | UNPRICED claude-next-9\n"),
         "{out}"
+    );
+}
+
+#[test]
+fn spend_names_a_restarted_week_until_an_init_moves_the_start() {
+    let dir = run_of_two_sessions("reset");
+    write_transcripts(&dir);
+    let past = limits_until("2000-01-08T12:00:00+00:00", 10.0);
+    let (_, out) = spend(&dir, "ours", &past, &["--init"]);
+    assert!(out.contains(" UTC at 10.0 | sessions cut ours |"), "{out}");
+    let share = "run $21.50 of $81.00 on this Mac";
+    assert_eq!(
+        spend(&dir, "ours", &limits(60.0), &["Opus"]).1,
+        format!(
+            "week 60.0 (start 10.0, +0.0) | {share} | run 0.0 of 15 pts | hard stop 95 | RESET\n"
+        )
+    );
+    let (_, out) = spend(&dir, "ours", &limits(60.0), &["--init"]);
+    assert!(out.contains(" UTC at 60.0 | sessions cut ours |"), "{out}");
+    assert_eq!(
+        spend(&dir, "ours", &limits(62.0), &["Opus"]).1,
+        format!("week 62.0 (start 60.0, +2.0) | {share} | run 0.5 of 15 pts | hard stop 95\n")
     );
 }
 
