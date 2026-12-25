@@ -44,7 +44,8 @@ def report_text(path):
         parts = [c.get("text", "") for c in entry["message"].get("content", []) if c.get("type") == "text"]
         if any(parts):
             last = "\n".join(parts)
-            if lifted(last).keys() >= {"before", "after"}:
+            labels = " ".join(re.findall(r"\*\*([^*]+)\*\*", last)).lower()
+            if lifted(last) and {"before", "after"} <= set(re.findall(r"\w+", labels)):
                 report = last
     return report or last
 
