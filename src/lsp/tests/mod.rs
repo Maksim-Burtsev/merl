@@ -364,7 +364,7 @@ fn c_family_ids_and_a_c_or_c_plus_plus_root_at_the_nearest_compile_commands_else
 }
 
 #[test]
-fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
+fn a_go_root_is_the_nearest_go_work_else_the_nearest_go_mod_else_the_repository() {
     let s = Scratch::new("go-root");
     let top = s.root();
     let touch = |f: &str| {
@@ -380,6 +380,22 @@ fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
     assert_eq!(root("tools/gen/gen.go"), top.join("tools"));
     std::fs::remove_file(top.join("go.mod")).unwrap();
     assert_eq!(root("cmd/app/main.go"), top, "else the repository");
+    touch("staging/go.work");
+    touch("staging/api/go.mod");
+    touch("staging/unlisted/go.mod");
+    for module in ["api", "unlisted"] {
+        assert_eq!(
+            root(&format!("staging/{module}/types.go")),
+            top.join("staging"),
+            "{module}: one gopls answers for the workspace and a module go.work does not list"
+        );
+    }
+    let api = top.join("staging/api");
+    assert_eq!(
+        super::root(&api.join("types.go"), "go", &api, [], None),
+        api,
+        "a go.work above the opened folder is no root"
+    );
 }
 
 #[test]

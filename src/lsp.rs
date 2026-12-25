@@ -343,7 +343,7 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
         "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => {
             &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
         }
-        "go" => &[&["go.mod"]],
+        "go" => &[&["go.work"], &["go.mod"]],
         "swift" => &[&["Package.swift"]],
         "dart" => &[&["pubspec.yaml"]],
         "ruby" => &[&["Gemfile", "gems.rb"]],
