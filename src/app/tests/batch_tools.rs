@@ -151,7 +151,9 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
         | dartcs | #1 | epic | b/dartcs-family | x | merged | 1 | 1 |\n\
         | str | #2 | epic | b/str1530 | x | merged | 1 | 1 |\n\
         | swift | #3 | epic | b/swift-family | a57225e6 -> a998829b | merged | 1 | 1 |\n\
-        | kettle | #4 | epic | b/kettle-family | x | merged | 1 | 1 |\n",
+        | kettle | #4 | epic | b/kettle-family | x | merged | 1 | 1 |\n\
+        | wj | #5 | epic | b/wj | x | merged | 1 | 1 |\n\
+        | plain | #6 | epic | b/plain | x | merged | 1 | 1 |\n",
         COMMON,
         &[
             ("a9129306686dd2957", vec![prompt("dartcs"), report("Dart")]),
@@ -179,6 +181,26 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
                     stopped,
                 ],
             ),
+            (
+                "a4444444444444444",
+                vec![
+                    prompt("wj"),
+                    report("Early"),
+                    report("Motion"),
+                    said(
+                        "end_turn",
+                        "That notice was only the watcher. The report above stands.\n- **Test:** still green",
+                    ),
+                ],
+            ),
+            (
+                "a5555555555555555",
+                vec![
+                    prompt("plain"),
+                    said("end_turn", "Waiting for CI."),
+                    said("end_turn", "Moved the file, no fields here."),
+                ],
+            ),
         ],
     );
     assert!(
@@ -187,13 +209,16 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
         String::from_utf8_lossy(&run.stderr)
     );
     let body = std::fs::read_to_string(dir.join("epic-body.md")).unwrap();
-    for what in ["Dart", "String", "Swift", "Kettle"] {
+    for what in ["Dart", "String", "Swift", "Kettle", "Motion"] {
         assert!(body.contains(&format!("**Today** {what} before")), "{body}");
     }
     assert!(
-        !body.contains("limit") && !body.contains("Checking"),
+        body.contains("> Moved the file, no fields here."),
         "{body}"
     );
+    for stray in ["limit", "Checking", "Early", "watcher", "Waiting"] {
+        assert!(!body.contains(stray), "{stray}: {body}");
+    }
 }
 
 #[cfg(target_os = "macos")]

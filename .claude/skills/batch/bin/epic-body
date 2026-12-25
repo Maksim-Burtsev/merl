@@ -31,16 +31,22 @@ def first_line(path):
         return f.readline()
 
 
-def last_text(path):
-    text = ""
+def lifted(text):
+    return {k.lower().rstrip("s"): v[:1].upper() + v[1:].strip() for k, v in reversed(FIELD.findall(text))}
+
+
+def report_text(path):
+    last = report = ""
     for line in path.read_text().splitlines():
         entry = json.loads(line)
         if entry.get("type") != "assistant" or entry["message"].get("stop_reason") != "end_turn":
             continue
         parts = [c.get("text", "") for c in entry["message"].get("content", []) if c.get("type") == "text"]
         if any(parts):
-            text = "\n".join(parts)
-    return text
+            last = "\n".join(parts)
+            if lifted(last).keys() & {"before", "after"}:
+                report = last
+    return report or last
 
 
 def reports(run):
@@ -48,7 +54,7 @@ def reports(run):
     for path in sorted(TRANSCRIPTS.glob("*/*/subagents/agent-*.jsonl"), key=lambda p: p.stat().st_mtime):
         task = re.search(re.escape(str(run)) + r"/task-([\w.-]+)\.md", first_line(path))
         if task:
-            text = last_text(path)
+            text = report_text(path)
             if text:
                 found[task.group(1)] = text
                 found[path.stem.removeprefix("agent-")[:8]] = text
@@ -109,7 +115,7 @@ def main():
         head = f"{name}: {title(issues[0])}" if issues else row.get("Task", "")
         keys = [row.get("Name", ""), row["Branch"].rsplit("/", 1)[-1], row.get("Agent", "").rsplit(" ", 1)[-1][:8]]
         report = next((texts[k] for k in keys if k in texts), "")
-        fields = {k.lower().rstrip("s"): v[:1].upper() + v[1:].strip() for k, v in reversed(FIELD.findall(report))}
+        fields = lifted(report)
         gifs = " ".join(f"![{Path(u).stem}]({u})" for u in dict.fromkeys(GIF.findall(report)))
         if "before" in fields or "after" in fields:
             body = [f"**Today** {fields.get('before', '')}", f"**Now** {fields.get('after', '')} {fields.get('test', '')}".rstrip()]
