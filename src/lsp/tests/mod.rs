@@ -259,7 +259,7 @@ fn a_c_sharp_file_is_c_sharp_by_its_extension_and_roots_at_the_repository() {
 }
 
 #[test]
-fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
+fn a_typescript_or_javascript_root_is_the_nearest_lockfile_else_the_repository() {
     let s = Scratch::new("ts-root");
     let top = s.root();
     let touch = |f: &str| {
@@ -267,27 +267,83 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, "").unwrap();
     };
-    touch(".git/HEAD");
-    touch("tsconfig.json");
-    touch("packages/ui/package.json");
-    touch("packages/api/package.json");
-    touch("packages/api/tsconfig.json");
-    touch("site/jsconfig.json");
+    touch("work/.git/HEAD");
+    touch("work/packages/ui/package.json");
+    touch("work/packages/ui/tsconfig.json");
+    let work = top.join("work");
+    let ui = "work/packages/ui/src/button.tsx";
     let root = |f: &str| root(&top.join(f), &top, []);
-    assert_eq!(root("src/index.ts"), top);
+    assert_eq!(root(ui), work, "with no lockfile, the repository");
     assert_eq!(
-        root("packages/ui/src/button.tsx"),
-        top,
-        "a package.json under a tsconfig.json is no root: tsserver looks for a file's tsconfig \
-         no higher than the root"
+        super::root(&top.join(ui), "typescriptreact", &top, [&top], None),
+        work,
+        "whichever server runs already"
     );
-    assert_eq!(root("packages/api/src/main.ts"), top.join("packages/api"));
-    assert_eq!(root("site/js/menu.js"), top.join("site"));
-    assert_eq!(root("scripts/build.mjs"), top);
-    touch("node_modules/zod/package.json");
-    touch("node_modules/zod/tsconfig.json");
-    touch("node_modules/@types/node/package.json");
+    assert_eq!(root("notes/a.ts"), top, "else the opened folder");
+    for lockfile in [
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+        "bun.lock",
+    ] {
+        let web = top.join(lockfile.replace('.', "-"));
+        let rel = |f: &str| {
+            web.join(f)
+                .strip_prefix(&top)
+                .unwrap()
+                .display()
+                .to_string()
+        };
+        touch(&rel(lockfile));
+        touch(&rel("packages/ui/package.json"));
+        touch(&rel("packages/ui/tsconfig.json"));
+        touch(&rel("packages/ui/.git"));
+        touch(&rel("packages/site/jsconfig.json"));
+        for file in [
+            "packages/ui/src/button.tsx",
+            "packages/site/menu.js",
+            "scripts/build.mjs",
+        ] {
+            assert_eq!(root(&rel(file)), web, "{lockfile}: one server for {file}");
+        }
+    }
+    touch("package-lock.json");
+    touch("packages/api/yarn.lock");
     let api = top.join("packages/api");
+    assert_eq!(
+        root("packages/api/src/main.ts"),
+        api,
+        "a package with a lockfile of its own is a project of its own"
+    );
+    assert_eq!(
+        super::root(
+            &top.join(ui),
+            "typescriptreact",
+            &top.join("work/packages"),
+            [],
+            None
+        ),
+        top.join("work/packages"),
+        "a lockfile or a .git above the opened folder is no root"
+    );
+}
+
+#[test]
+fn a_package_in_node_modules_is_never_a_root_of_its_own() {
+    let s = Scratch::new("node-modules-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch("package-lock.json");
+    touch("packages/api/yarn.lock");
+    let api = top.join("packages/api");
+    touch("node_modules/zod/package.json");
+    touch("node_modules/zod/yarn.lock");
+    touch("node_modules/@types/node/package.json");
     for dependency in [
         "node_modules/zod/index.d.ts",
         "node_modules/@types/node/fs.d.ts",
@@ -295,7 +351,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         assert_eq!(
             super::root(&top.join(dependency), "typescript", &top, [&api], None),
             top,
-            "{dependency}: a package in node_modules is never a root of its own"
+            "{dependency}: the lockfile above, not the one the package ships"
         );
     }
     touch("pyproject.toml");
@@ -307,7 +363,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         "in every language"
     );
     let inside = top.join("node_modules/lit");
-    touch("node_modules/lit/packages/core/package.json");
+    touch("node_modules/lit/packages/core/yarn.lock");
     assert_eq!(
         super::root(
             &inside.join("packages/core/index.ts"),
@@ -319,13 +375,6 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         inside.join("packages/core"),
         "unless merl was opened inside node_modules"
     );
-    std::fs::remove_file(top.join("tsconfig.json")).unwrap();
-    assert_eq!(
-        root("packages/ui/src/button.tsx"),
-        top.join("packages/ui"),
-        "with no tsconfig or jsconfig above it, the nearest package.json"
-    );
-    assert_eq!(root("scripts/build.mjs"), top, "else the repository");
 }
 
 #[test]

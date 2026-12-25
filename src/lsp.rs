@@ -358,9 +358,16 @@ fn markers(language_id: &str) -> &'static [&'static [&'static str]] {
     match language_id {
         "python" => &[&["pyproject.toml"]],
         "rust" => &[&["Cargo.toml"]],
-        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => {
-            &[&["tsconfig.json", "jsconfig.json"], &["package.json"]]
-        }
+        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => &[
+            &[
+                "package-lock.json",
+                "yarn.lock",
+                "pnpm-lock.yaml",
+                "bun.lockb",
+                "bun.lock",
+            ],
+            &[".git"],
+        ],
         "go" => &[&["go.work"], &["go.mod"]],
         "swift" => &[&["Package.swift"]],
         "dart" => &[&["pubspec.yaml"]],
