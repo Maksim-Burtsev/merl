@@ -189,7 +189,7 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
                     report("Motion"),
                     said(
                         "end_turn",
-                        "That notice was only the watcher. The report above stands.\n- **Test:** still green",
+                        "That was only the watcher.\n- **After that notice:** nothing changes",
                     ),
                 ],
             ),
@@ -213,14 +213,14 @@ fn epic_body_finds_a_report_by_name_by_branch_and_by_the_agent_after_a_restart()
         assert!(body.contains(&format!("**Today** {what} before")), "{body}");
     }
     assert!(body.contains("> Moved the file, no fields here."), "{body}");
-    for stray in ["limit", "Checking", "Early", "watcher", "Waiting"] {
+    for stray in ["limit", "Checking", "Early", "watcher", "notice", "Waiting"] {
         assert!(!body.contains(stray), "{stray}: {body}");
     }
 }
 
-fn usage_replies(dir: &Path, reply: &Value) -> String {
+fn usage_replies(dir: &Path, reply: &str) -> String {
     std::fs::create_dir_all(dir.join("bin")).unwrap();
-    std::fs::write(dir.join("reply.json"), reply.to_string()).unwrap();
+    std::fs::write(dir.join("reply.json"), reply).unwrap();
     let token = json!({"claudeAiOauth": {"accessToken": "t"}});
     for (tool, says) in [
         ("security", format!("echo '{token}'")),
@@ -230,6 +230,9 @@ fn usage_replies(dir: &Path, reply: &Value) -> String {
         ),
     ] {
         let path = dir.join("bin").join(tool);
+        if path.exists() {
+            continue;
+        }
         std::fs::write(&path, format!("#!/bin/sh\n{says}\n")).unwrap();
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
@@ -241,7 +244,7 @@ fn usage_replies(dir: &Path, reply: &Value) -> String {
     )
 }
 
-fn spend(dir: &Path, reply: &Value, args: &[&str]) -> (Option<i32>, String) {
+fn spend(dir: &Path, session: &str, reply: &str, args: &[&str]) -> (Option<i32>, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let run = std::process::Command::new("python3")
         .arg(root.join(".claude/skills/batch/bin/spend"))
@@ -249,7 +252,7 @@ fn spend(dir: &Path, reply: &Value, args: &[&str]) -> (Option<i32>, String) {
         .args(args)
         .env("PATH", usage_replies(dir, reply))
         .env("HOME", dir)
-        .env("CLAUDE_CODE_SESSION_ID", "ours")
+        .env("CLAUDE_CODE_SESSION_ID", session)
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&run.stdout).into_owned();
@@ -259,30 +262,61 @@ fn spend(dir: &Path, reply: &Value, args: &[&str]) -> (Option<i32>, String) {
     )
 }
 
-#[test]
-fn spend_counts_the_run_s_own_messages_and_flags_each_limit_it_reaches() {
-    let dir = std::env::temp_dir().join(format!("merl-spend-{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&dir));
-    let limits = |week: f64| {
-        json!({"seven_day": {"utilization": 100}, "limits": [
-            {"kind": "weekly_all", "is_active": true, "percent": 100, "percent_precise": week},
-            {"kind": "weekly_scoped", "is_active": true, "percent_precise": 85,
-                "scope": {"model": {"display_name": "Fable"}}},
-            {"kind": "weekly_scoped", "is_active": false, "percent_precise": 99,
-                "scope": {"model": {"display_name": "Idle"}}},
-        ], "weekly_scoped_shares": [{"used_percent_of_weekly": 12}]})
-    };
-    let (code, out) = spend(&dir, &limits(40.0), &["--init"]);
-    assert_eq!(code, Some(0), "{out}");
-    assert!(out.starts_with("init: week 40.0, session ours, "), "{out}");
+const LATER: &str = "2999-01-01T00:00:00.000Z";
+const CAPS: &str = "hard stop 95 | Fable 85.0 | weekly_scoped 5.0";
 
-    let said = |id: &str, at: &str, model: &str, usage: Value| json!({"type": "assistant", "timestamp": at, "message": {"id": id, "model": model, "usage": usage}});
-    let output = |tokens: u64| json!({"input_tokens": 0, "output_tokens": tokens});
-    let later = "2999-01-01T00:00:00.000Z";
+fn limits(week: f64) -> String {
+    json!({"seven_day": {"utilization": 100}, "limits": [
+        {"kind": "weekly_all", "is_active": true, "percent": 100, "percent_precise": week},
+        {"kind": "weekly_scoped", "is_active": true, "percent_precise": 85,
+            "scope": {"model": {"display_name": "Fable"}}},
+        {"kind": "weekly_scoped", "is_active": false, "percent_precise": 99,
+            "scope": {"model": {"display_name": "Idle"}}},
+        {"kind": "weekly_scoped", "is_active": true, "percent_precise": 5, "scope": {"model": null}},
+        {"kind": "weekly_scoped", "percent_precise": 99},
+    ], "weekly_scoped_shares": [{"used_percent_of_weekly": 12}]})
+    .to_string()
+}
+
+fn said(id: &str, at: &str, model: &str, usage: &Value) -> Value {
+    json!({"type": "assistant", "timestamp": at, "message": {"id": id, "model": model, "usage": usage}})
+}
+
+fn output(tokens: u64) -> Value {
+    json!({"input_tokens": 0, "output_tokens": tokens})
+}
+
+fn run_of_two_sessions(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("merl-spend-{name}-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    for (session, week, wanted) in [
+        ("cut", 40.0, "init: week 40.0 | start 2"),
+        ("ours", 50.0, "init: week 50.0 | start 2"),
+    ] {
+        let (code, out) = spend(&dir, session, &limits(week), &["--init"]);
+        assert_eq!(code, Some(0), "{out}");
+        assert!(
+            out.starts_with(wanted) && out.contains(" UTC at 40.0 | sessions cut"),
+            "{out}"
+        );
+        assert!(
+            out.ends_with(" | Fable 85.0 | weekly_scoped 5.0\n"),
+            "{out}"
+        );
+    }
+    dir
+}
+
+fn write_transcripts(dir: &Path) {
     let long_haiku =
         json!({"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 20_000_000});
     let cached = json!({"input_tokens": 1_000_000, "output_tokens": 0, "cache_read_input_tokens": 5_000_000,
         "cache_creation_input_tokens": 1_000_000, "cache_creation": {"ephemeral_1h_input_tokens": 500_000}});
+    let advised = json!({"input_tokens": 0, "output_tokens": 4_800_000, "iterations": [
+        {"type": "message", "input_tokens": 0, "output_tokens": 4_800_000},
+        {"type": "advisor_message", "model": "claude-fable-5-2", "input_tokens": 0, "output_tokens": 250_000},
+    ]});
+    let projects = dir.join(".claude/projects");
     for (file, lines) in [
         (
             "p/ours.jsonl",
@@ -291,90 +325,108 @@ fn spend_counts_the_run_s_own_messages_and_flags_each_limit_it_reaches() {
                     "before",
                     "2000-01-01T00:00:00.000Z",
                     "claude-opus-5-6",
-                    output(9_000_000),
+                    &output(9_000_000),
                 ),
-                said("m1", later, "claude-opus-5-6", output(10)),
-                said("m1", later, "claude-opus-5-6[1m]", output(500_000)),
+                said("m1", LATER, "claude-opus-5-6[1m]", &output(500_000)),
+                said("m1", LATER, "claude-opus-5-6", &output(10)),
             ],
         ),
         (
-            "p/ours/subagents/agent-a1.jsonl",
-            vec![said("m2", later, "claude-opus-5-6", cached)],
+            "p/cut/subagents/agent-a1.jsonl",
+            vec![said("m2", LATER, "claude-opus-5-6", &cached)],
         ),
         (
             "q/theirs.jsonl",
             vec![
-                said("m1", later, "claude-opus-5-6", output(500_000)),
-                said("m3", later, "claude-sonnet-5-5", output(5_850_000)),
-                said("m4", later, "claude-haiku-5-5-20260901", long_haiku),
+                said("m1", LATER, "claude-opus-5-6", &output(10)),
+                said("m3", LATER, "claude-sonnet-5-5", &advised),
+                said("m4", LATER, "claude-haiku-5-5-20260901", &long_haiku),
+                said("m5", LATER, "claude-haiku-5-5", &output(1_000_000)),
+                said("m6", LATER, "<synthetic>", &output(0)),
             ],
         ),
     ] {
-        let path = dir.join(".claude/projects").join(file);
+        let path = projects.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         std::fs::write(path, text).unwrap();
     }
+    std::fs::write(
+        projects.join("q/half.jsonl"),
+        "{\"message\": {\"usage\": {\"out",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(dir.join("gone"), projects.join("q/gone.jsonl")).unwrap();
+}
+
+#[test]
+fn spend_counts_the_run_s_own_messages_and_flags_each_limit_it_reaches() {
+    let dir = run_of_two_sessions("share");
+    assert_eq!(
+        spend(&dir, "ours", &limits(41.0), &[]).1,
+        format!(
+            "week 41.0 (start 40.0, +1.0) | run $0.00 of $0.00 on this Mac | run 0.0 of 15 pts | {CAPS}\n"
+        )
+    );
+    write_transcripts(&dir);
     let share = "run $21.50 of $81.00 on this Mac";
-    let line = |week: &str, points: &str, limits: &str| {
-        format!("week {week} | {share} | run {points} pts | {limits}\n")
-    };
-    for (week, args, wanted) in [
-        (
-            60.0,
-            &[][..],
-            line(
-                "60.0 (start 40.0, +20.0)",
-                "5.3 of 15",
-                "hard stop 95 | Fable 85.0",
-            ),
-        ),
+    for (week, args, rise, points, limits_line) in [
+        (60.0, &[][..], "+20.0", "5.3 of 15", CAPS),
         (
             60.0,
             &["--budget", "5", "--hard", "60", "Fable"][..],
-            line(
-                "60.0 (start 40.0, +20.0)",
-                "5.3 of 5",
-                "hard stop 60 | Fable 85.0 | BUDGET | HARDSTOP | CAP Fable",
-            ),
+            "+20.0",
+            "5.3 of 5",
+            "hard stop 60 | Fable 85.0 | BUDGET | HARDSTOP | CAP Fable",
         ),
         (
             60.0,
             &["--hard", "80", "Opus"][..],
-            line("60.0 (start 40.0, +20.0)", "5.3 of 15", "hard stop 80"),
+            "+20.0",
+            "5.3 of 15",
+            "hard stop 80",
         ),
+        (39.5, &["Opus"][..], "+0.0", "0.0 of 15", "hard stop 95"),
         (
             10.0,
             &["Opus"][..],
-            line(
-                "10.0 (start 40.0, +10.0 since its reset)",
-                "2.7 of 15",
-                "hard stop 95",
-            ),
+            "+0.0",
+            "0.0 of 15",
+            "hard stop 95 | RESET",
         ),
     ] {
-        assert_eq!(spend(&dir, &limits(week), args), (Some(0), wanted));
+        let wanted = format!(
+            "week {week:.1} (start 40.0, {rise}) | {share} | run {points} pts | {limits_line}\n"
+        );
+        assert_eq!(spend(&dir, "ours", &limits(week), args), (Some(0), wanted));
     }
 
-    let new = said("m5", later, "claude-next-9", output(1_000_000));
+    let new = said("m7", LATER, "claude-next-9", &output(1_000_000));
     std::fs::write(dir.join(".claude/projects/q/new.jsonl"), format!("{new}\n")).unwrap();
-    let (_, out) = spend(&dir, &limits(60.0), &[]);
+    let (_, out) = spend(&dir, "ours", &limits(60.0), &[]);
     assert!(
         out.contains("run $21.50 of $131.00 ") && out.ends_with(" | UNPRICED claude-next-9\n"),
         "{out}"
     );
+}
+
+#[test]
+fn spend_is_unread_on_any_reply_without_the_precise_week() {
+    let dir = run_of_two_sessions("unread");
     for (reply, why) in [
         (
-            json!({"error": {"type": "rate_limit_error"}}),
+            r#"{"error": {"type": "rate_limit_error"}}"#,
             "error rate_limit_error",
         ),
-        (json!({"limits": []}), "no weekly_all limit"),
+        (r#"{"limits": []}"#, "no weekly_all limit"),
         (
-            json!({"limits": [{"kind": "weekly_all", "percent": 100}]}),
+            r#"{"limits": [{"kind": "weekly_all", "percent": 100}]}"#,
             "'percent_precise'",
         ),
+        ("", "JSONDecodeError"),
+        ("null", "AttributeError"),
     ] {
-        let (code, out) = spend(&dir, &reply, &[]);
+        let (code, out) = spend(&dir, "ours", reply, &[]);
         assert_eq!(code, Some(2), "{out}");
         assert!(
             out.starts_with("UNREAD usage, ") && out.contains(why),
@@ -389,7 +441,7 @@ fn watch(name: &str, reply: &Value, args: &[&str]) -> String {
     let dir = std::env::temp_dir().join(format!("merl-watch-{name}-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(dir.join("tasks")).unwrap();
-    let path = usage_replies(&dir, reply);
+    let path = usage_replies(&dir, &reply.to_string());
     let run = std::process::Command::new("zsh")
         .arg(root.join(".claude/skills/batch/bin/watch"))
         .arg("100")
