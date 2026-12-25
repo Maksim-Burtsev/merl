@@ -136,8 +136,8 @@ impl Model<'_, '_> {
             _ => false,
         };
         let top = parent.is_none_or(|p| {
-            let start = self.chain_start(p - 1);
-            self.tx(start) == "namespace"
+            p.checked_sub(1)
+                .is_some_and(|name| self.tx(self.chain_start(name)) == "namespace")
         });
         head && self.first[k] && top && !matches!(self.tx(k + 1), "(" | "var")
     }
