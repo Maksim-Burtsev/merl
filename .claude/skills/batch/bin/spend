@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+TRANSCRIPTS = Path.home() / ".claude/projects"
+ENDPOINT = "https://api.anthropic.com/api/oauth/usage"
+INPUT_OUTPUT_CACHED = {
+    "claude-fable-5-2": (8, 40, 0.20),
+    "claude-fable-5-1": (10, 50, 0.25),
+    "claude-fable-5": (10, 50, 1),
+    "claude-opus-5-6": (4, 20, 0.20),
+    "claude-opus-5-5": (4, 20, 0.20),
+    "claude-opus-5": (5, 25, 0.50),
+    "claude-opus-4-8": (5, 25, 0.50),
+    "claude-sonnet-5-6": (2, 10, 0.10),
+    "claude-sonnet-5-5": (2, 10, 0.10),
+    "claude-sonnet-5": (2, 10, 0.20),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "claude-haiku-4-5": (1, 5, 0.10),
+}
+DEAREST = "claude-fable-5"
+LONG_PROMPT = {"claude-haiku-5-5": (100_000, 5)}
+
+
+def read_limits(models):
+    keychain = subprocess.run(
+        ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+        capture_output=True,
+        text=True,
+    )
+    token = json.loads(keychain.stdout)["claudeAiOauth"]["accessToken"]
+    curl = subprocess.run(
+        ["curl", "-s", "--max-time", "20", ENDPOINT]
+        + ["-H", f"Authorization: Bearer {token}", "-H", "anthropic-beta: oauth-2025-04-20"],
+        capture_output=True,
+        text=True,
+    )
+    reply = json.loads(curl.stdout)
+    if reply.get("error"):
+        raise ValueError(f"error {reply['error']['type']}")
+    week, caps = None, {}
+    for limit in reply["limits"]:
+        if limit["kind"] == "weekly_all":
+            week = float(limit["percent_precise"])
+        elif limit["kind"] == "weekly_scoped" and limit["is_active"]:
+            name = limit["scope"]["model"]["display_name"]
+            if not models or name in models:
+                caps[name] = float(limit["percent_precise"])
+    if week is None:
+        raise ValueError("no weekly_all limit")
+    return week, caps
+
+
+def model_name(message):
+    return re.sub(r"(-\d{8})?(\[1m\])?$", "", message.get("model") or "")
+
+
+def cost(message):
+    usage, model = message["usage"], model_name(message)
+    price_in, price_out, price_cached = INPUT_OUTPUT_CACHED.get(model, INPUT_OUTPUT_CACHED[DEAREST])
+    fresh = usage.get("input_tokens", 0)
+    cached = usage.get("cache_read_input_tokens", 0)
+    written = usage.get("cache_creation_input_tokens", 0)
+    for_an_hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0)
+    dollars = (
+        fresh * price_in
+        + usage.get("output_tokens", 0) * price_out
+        + cached * price_cached
+        + (written - for_an_hour) * price_in * 1.25
+        + for_an_hour * price_in * 2
+    ) / 1e6
+    threshold, times = LONG_PROMPT.get(model, (0, 1))
+    return dollars * times if fresh + cached + written > threshold else dollars
+
+
+def messages_since(start, session):
+    since = datetime.fromisoformat(start + "+00:00").timestamp()
+    found = {}
+    for path in TRANSCRIPTS.rglob("*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        ours = path.stem == session or session in path.parts
+        for line in path.open(errors="ignore"):
+            if '"usage"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            message = entry.get("message")
+            if not isinstance(message, dict) or not message.get("usage") or (entry.get("timestamp") or "") < start:
+                continue
+            key = message.get("id") or entry.get("uuid")
+            seen, was_ours = found.get(key, (message, False))
+            fuller = max(seen, message, key=lambda m: m["usage"].get("output_tokens", 0))
+            found[key] = (fuller, ours or was_ours)
+    return found.values()
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="spend", description="The run's own share of the weekly limit.")
+    parser.add_argument("run_dir", type=Path)
+    parser.add_argument("models", nargs="*", metavar="MODEL", help="as the endpoint names it; none: every active cap")
+    parser.add_argument("--init", action="store_true", help="record the week, the time and this session")
+    parser.add_argument("--budget", type=float, default=15, help="the run's points of the week")
+    parser.add_argument("--hard", type=float, default=95, help="the stop for the week and for a model's cap")
+    args = parser.parse_intermixed_args()
+    state = args.run_dir / "spend.json"
+    start = None if args.init else json.loads(state.read_text())
+    try:
+        week, caps = read_limits(args.models)
+    except (ValueError, KeyError, TypeError) as e:
+        print(f"UNREAD usage, {type(e).__name__}: {e}")
+        sys.exit(2)
+    if args.init:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        start = {"start": now, "week0": week, "session": os.environ["CLAUDE_CODE_SESSION_ID"]}
+        state.write_text(json.dumps(start))
+        print(f"init: week {week:.1f}, session {start['session']}, start {now} UTC")
+        return
+    found = messages_since(start["start"], start["session"])
+    run = sum(cost(m) for m, ours in found if ours)
+    mac = sum(cost(m) for m, _ in found)
+    was_reset = week < start["week0"]
+    rise = week if was_reset else week - start["week0"]
+    points = rise * run / mac if mac else 0
+    unpriced = sorted({model_name(m) for m, _ in found if cost(m)} - INPUT_OUTPUT_CACHED.keys())
+    flags = ["BUDGET"] * (points >= args.budget) + ["HARDSTOP"] * (week >= args.hard)
+    flags += [f"CAP {name}" for name, percent in caps.items() if percent >= args.hard]
+    flags += [f"UNPRICED {name}" for name in unpriced]
+    parts = [
+        f"week {week:.1f} (start {start['week0']:.1f}, +{rise:.1f}{' since its reset' if was_reset else ''})",
+        f"run ${run:.2f} of ${mac:.2f} on this Mac",
+        f"run {points:.1f} of {args.budget:g} pts",
+        f"hard stop {args.hard:g}",
+        *(f"{name} {percent:.1f}" for name, percent in caps.items()),
+        *flags,
+    ]
+    print(" | ".join(parts))
+
+
+main()
