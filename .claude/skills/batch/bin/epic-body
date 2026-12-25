@@ -44,7 +44,7 @@ def report_text(path):
         parts = [c.get("text", "") for c in entry["message"].get("content", []) if c.get("type") == "text"]
         if any(parts):
             last = "\n".join(parts)
-            if lifted(last).keys() & {"before", "after"}:
+            if lifted(last).keys() >= {"before", "after"}:
                 report = last
     return report or last
 
