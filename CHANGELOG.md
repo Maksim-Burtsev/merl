@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `d` in SQL on a quoted name no longer jumps to a definition that spells it in another case: the column `"role"` landed on `CREATE TYPE "Role"`, and `"ID"` on a table's `"id"`, which Postgres keeps apart. A quoted name now matches a `CREATE`, a `RENAME TO`, a `WITH` query or a column of a `CREATE TABLE` only in its own case, an unquoted definition read in lower case as Postgres reads it, and says `no definition` otherwise; an unquoted name still matches in any case (#1698)
 - `o`: a file's whole path typed, such as `src/search/r.rs`, is the first row, above `recently opened`, so Enter opens it. A file you opened before whose path only fuzzy-matches it, such as `src/search/rust_rebound.rs`, came first and Enter opened that one instead (#1753)
 - `--review`: the line merl prints when you quit counts only the notes that wait for your agent: a note it has not answered, or your answer under its own. A round where you only read its answers no longer ends with `merl: 2 notes for your agent`, and prints no line (#1769)
+- `f` on a C# file that starts with an attribute, such as `[assembly: CLSCompliant(true)]`, folds the block under the cursor or says there is nothing to fold. merl crashed (#1846)
 
 ## [0.11.0] - 2026-12-06
 
