@@ -158,7 +158,7 @@ impl Model<'_, '_> {
                     } else {
                         j
                     };
-                    j -= 1;
+                    j = j.saturating_sub(1);
                 }
                 class
             }
