@@ -58,7 +58,7 @@ jobs:
         with:
           fetch-depth: 0
       - if: ${{ !env.DOCS_ONLY }}
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
       - if: ${{ !env.DOCS_ONLY }}
