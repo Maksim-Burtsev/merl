@@ -1,0 +1,57 @@
+wait docs/logo.svg  120×60  [preview]
+┌orders──────────────────────┐
+│▸ .github                   │
+│▸ .venv                     │
+│▸ app                       │
+│▸ data                      │
+│▸ deploy                    │
+│▾ docs                      │
+│    architecture.png        │
+│  A links.md                │
+│  A logo.svg                │
+│    notes.md                │
+│  A policy.mdx              │
+│  A tiles.svg               │
+│▸ scripts                   │
+│▸ tests                     │
+│▸ web                       │
+│▸ worker                    │
+│  .env                      │
+│  .gitignore                │
+│  docker-compose.yml        │
+│  Dockerfile                │
+│  Makefile                  │
+│  pyproject.toml            │
+│  README.md                 │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+└────────────────────────────┘
+docs/logo.svg  120×60  [preview]                                                                                                                                                   14:32
+cursor (x,y,shown) 32,54,0

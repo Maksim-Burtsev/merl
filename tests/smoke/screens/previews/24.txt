@@ -1,0 +1,57 @@
+wait docs/tiles.svg  1:1
+┌orders──────────────────────┐1 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+│▸ .github                   │2   <g fill="url(#tile)">
+│▸ .venv                     │3     <pattern id="tile" patternUnits="userSpaceOnUse" width="40" height="40">
+│▸ app                       │4       <rect width="16" height="16" stroke="blue"/>
+│▸ data                      │5     </pattern>
+│▸ deploy                    │6     <rect width="160" height="160" stroke="navy"/>
+│▾ docs                      │7   </g>
+│    architecture.png        │8 </svg>
+│  A links.md                │
+│  A logo.svg                │
+│    notes.md                │
+│  A policy.mdx              │
+│  A tiles.svg               │
+│▸ scripts                   │
+│▸ tests                     │
+│▸ web                       │
+│▸ worker                    │
+│  .env                      │
+│  .gitignore                │
+│  docker-compose.yml        │
+│  Dockerfile                │
+│  Makefile                  │
+│  pyproject.toml            │
+│  README.md                 │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+└────────────────────────────┘
+docs/tiles.svg  1:1  [code]                                                                                                                                                        14:32
+cursor (x,y,shown) 32,0,0

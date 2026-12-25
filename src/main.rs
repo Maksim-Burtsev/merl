@@ -167,6 +167,7 @@ struct Cli {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
+    picture::apart::draw_if_started_for_it();
     if let Err(e) = run() {
         eprintln!("merl: {e:#}");
         std::process::exit(1);

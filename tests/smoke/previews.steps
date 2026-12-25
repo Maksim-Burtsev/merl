@@ -59,3 +59,19 @@ wait [preview]
 key C-End
 key d
 wait link docs/notes.md#170
+# An SVG is drawn, and one that refers to itself, whose drawing overflows the stack, is said to be
+# broken while merl lives on (#1668). merl draws no picture inside tmux, so its pane is started
+# again as a Ghostty window's.
+run printf '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">\n  <circle cx="30" cy="30" r="24" fill="teal"/>\n</svg>\n' > docs/logo.svg && printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">\n  <g fill="url(#tile)">\n    <pattern id="tile" patternUnits="userSpaceOnUse" width="40" height="40">\n      <rect width="16" height="16" stroke="blue"/>\n    </pattern>\n    <rect width="160" height="160" stroke="navy"/>\n  </g>\n</svg>\n' > docs/tiles.svg
+merl docs/logo.svg
+wait A tiles.svg
+run eval "$SMOKE_TMUX respawn-pane -k -t 0 $($SMOKE_TMUX display -p -t 0 '#{pane_start_command}' | sed 's/ HOME=/ -u TMUX TERM=xterm-ghostty HOME=/')"
+wait A tiles.svg
+key p
+wait docs/logo.svg  120×60  [preview]
+key o
+type tiles.svg
+key Enter
+wait docs/tiles.svg  1:1
+key p
+wait SVG not drawn: broken file
