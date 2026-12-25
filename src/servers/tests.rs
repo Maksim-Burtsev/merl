@@ -1082,8 +1082,8 @@ fn a_bare_repository_s_worktree_lacks_node_modules_and_borrows_no_venv() {
         ],
     );
     git(&dir, &["clone", "-q", "--bare", "main", "x.git"]);
-    let bare = dir.join("x.git");
-    git(&bare, &["worktree", "add", "-q", "--detach", "../wt"]);
+    let add = ["worktree", "add", "-q", "--detach", "wt"];
+    git(&dir, &[&["--git-dir=x.git"][..], &add].concat());
     program(&dir.join(".venv/bin/python"));
     program(&dir.join("bin/pylsp"));
     let mut m = machine(&dir, &["bin"]);
