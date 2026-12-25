@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-26
+
+### Added
+
+- `merl --servers` prints, for each language of the folder's files, the language server merl finds and where (the real program behind its name), the venv it would hand Python's server, or the names it looked for and every place it looked; in a git worktree with no `node_modules`, it says so for TypeScript (#1658)
+
+### Fixed
+
+- In `merl --review`, `Ctrl+C` on a selection of the whole file (`Ctrl+A`, `Ctrl+Home` then `Ctrl+Shift+End`, or `v` grown to the file) copies the file as the branch has it: the rows the branch deleted, drawn red, came along, and the clipboard held neither the old file nor the new one (`copied 59 lines` for a file of 31). Any selection short of the whole file still copies every row it holds, red ones included, and `Ctrl+X` over red rows still cuts nothing (#1265)
+- `d` no longer holds the screen still while it searches a big tree: merl keeps taking keys, after 250 ms without an answer the status line says `searching…`, and Esc or a key that moves the cursor drops the search. The keys pressed meanwhile used to wait and were played into whatever `d` opened, and merl ignored a closed terminal until the search ended (#1553)
+- On the selected row of a list (`d`, `u`, `s`), the line number and the class at the row's end, and the Files picker's `recently opened` and `file results` tags, are drawn in the theme's own selected-text colour in the 11 themes that give one, as the row's code already was: in miasma, papercolor-light and papercolor they could not be read on the selection. The other 86 themes, the default one among them, draw as before (#1618)
+- `d` in SQL on a quoted name no longer jumps to a definition that spells it in another case: the column `"role"` landed on `CREATE TYPE "Role"`, and `"ID"` on a table's `"id"`, which Postgres keeps apart. A quoted name now matches a `CREATE`, a `RENAME TO`, a `WITH` query or a column of a `CREATE TABLE` only in its own case, an unquoted definition read in lower case as Postgres reads it, and says `no definition` otherwise; an unquoted name still matches in any case (#1698)
+- `o`: a file's whole path typed, such as `src/search/r.rs`, is the first row, above `recently opened`, so Enter opens it. A file you opened before whose path only fuzzy-matches it, such as `src/search/rust_rebound.rs`, came first and Enter opened that one instead (#1753)
+- `--review`: the line merl prints when you quit counts only the notes that wait for your agent: a note it has not answered, or your answer under its own. A round where you only read its answers no longer ends with `merl: 2 notes for your agent`, and prints no line (#1769)
+
 ## [0.11.0] - 2026-12-06
 
 ### Added
@@ -3575,7 +3590,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scroll position, the jump history and the find pattern.
 - Help overlay on `?`, listing every binding; Esc in normal mode clears the find highlights.
 
-[Unreleased]: https://github.com/Maksim-Burtsev/merl/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Maksim-Burtsev/merl/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.9.0
