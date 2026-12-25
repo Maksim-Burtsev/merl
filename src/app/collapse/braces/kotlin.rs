@@ -260,7 +260,7 @@ impl Model<'_, '_> {
                     "," if angle == 0 => return false,
                     _ => {}
                 }
-                j -= 1;
+                j = j.saturating_sub(1);
             }
             if self.tx(j) != ":" || j == 0 {
                 return false;

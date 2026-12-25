@@ -580,6 +580,36 @@ fn f_survives_every_prefix_of_the_listed_fold_fixtures() {
 }
 
 #[test]
+fn f_survives_a_bracket_or_an_arrow_as_the_first_token_of_a_file() {
+    let files = [
+        (
+            "cs",
+            "[assembly: System.CLSCompliant(true)]\nclass A { }\n",
+            None,
+        ),
+        ("cs", "[System.Flags]\nenum A {\n    B,\n}\n", Some((1, 3))),
+        ("cs", "{\n    int x;\n}\n", Some((0, 2))),
+        ("java", "(a) B {\n    int x;\n}\n", Some((0, 2))),
+        ("kt", "->\n= f\n", None),
+    ];
+    for (ext, text, fold) in files {
+        let mut a = app_as(ext, text);
+        for l in 0..text.lines().count() {
+            a.collapsed.clear();
+            a.go((l, 0));
+            key(&mut a, KeyCode::Char('f'));
+            let inside = fold.filter(|&(h, e)| (h..=e).contains(&l));
+            assert_eq!(
+                a.collapsed,
+                Vec::from_iter(inside),
+                "f on line {} of {text}",
+                l + 1
+            );
+        }
+    }
+}
+
+#[test]
 fn f_in_rbs_survives_an_annotation_opened_by_a_non_ascii_char() {
     let mut a = app_as("rbs", "class A\n  %aé\nend\n");
     a.go((1, 2));
