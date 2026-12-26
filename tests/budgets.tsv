@@ -1,11 +1,11 @@
 # measure	median ms: the last release's `time_budgets` (#314)
-startup	53
-startup on a 10 MB file	78
-o filter	6
-s first hits	5
-s done	452
-D open	220
-D query	508
-d first, paperless-ngx	316
-d next, slowest	475
-review of 1,000 files	336
+startup	57
+startup on a 10 MB file	91
+o filter	8
+s first hits	7
+s done	432
+D open	225
+D query	511
+d first, paperless-ngx	335
+d next, slowest	474
+review of 1,000 files	339
