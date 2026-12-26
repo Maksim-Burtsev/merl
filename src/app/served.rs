@@ -221,8 +221,11 @@ impl Servers {
         let same = |r: &Running| r.language == language.key && r.root == root;
         let compile_commands = (language.compile_commands)(&root);
         let same = self.running.iter().position(same);
-        let restarts =
-            |i: usize| why == Why::Pressed && self.running[i].compile_commands != compile_commands;
+        let restarts = |i: usize| {
+            why == Why::Pressed
+                && self.running[i].compile_commands != compile_commands
+                && root.is_dir()
+        };
         if same.is_some_and(|i| !restarts(i)) {
             return Ok(same);
         }
@@ -237,7 +240,7 @@ impl Servers {
             return Ok(None);
         }
         let Found::Server(found) = servers::find(language, &key.1, &self.machine) else {
-            if !self.missing.contains(&key) {
+            if same.is_none() && !self.missing.contains(&key) {
                 self.missing.push(key);
             }
             return Ok(same);

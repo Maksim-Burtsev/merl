@@ -1501,7 +1501,8 @@ fn d_on_a_file_outside_the_folder_brings_back_the_server_three_others_stopped() 
     until(|| pids(&log).len() == 10);
     three_others(&mut servers, 10);
     std::fs::remove_dir_all(dir.join("pkg")).unwrap();
-    assert!(ask(&mut servers, &outside).is_err(), "its folder is gone");
+    let refused = ask(&mut servers, &outside);
+    assert!(matches!(refused, Err(Refused::NoServer)), "folder gone");
     drop(a);
 }
 
@@ -2196,9 +2197,34 @@ fn the_next_d_restarts_clangd_once_the_compile_commands_it_started_with_are_not_
     assert_eq!(ask(&mut servers, &dir.join("m.py")).0, 9, "not C's");
     assert!(pids(&log)[..2].iter().all(|&pid| alive(pid)));
     forget("out");
+    assert_eq!(ask(&mut servers, &main), (10, true), "deleted, once told");
+    assert_eq!(told(), Value::Null);
+    until(|| !pids(&log)[2..9].iter().any(|&pid| alive(pid)));
+    write("out");
     std::fs::remove_file(bin.join("clangd")).unwrap();
-    assert_eq!(ask(&mut servers, &main).0, 9, "no program to restart");
-    assert!(alive(pids(&log)[8]));
+    assert_eq!(ask(&mut servers, &main).0, 10, "no program to restart");
+    assert!(alive(pids(&log)[9]));
+    drop(a);
+}
+
+#[test]
+fn a_clangd_whose_folder_is_deleted_is_not_stopped_for_one_that_cannot_start_there() {
+    let (dir, a) = project_app(
+        "served-c-deleted",
+        &[("sub/x.c", "x\n"), ("sub/compile_commands.json", "[]")],
+    );
+    let bin = dir.with_extension("bin");
+    let (machine, log) = stand_in::as_server(&bin, &json!({}), ("c", "clangd"));
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x\n".into(), (0, 0), "x".into(), false)
+    };
+    assert!(ask(&mut servers, &dir.join("sub/x.c")).is_ok());
+    until(|| roots(&log) == [uri(&dir.join("sub"))]);
+    std::fs::remove_dir_all(dir.join("sub")).unwrap();
+    let outside = dir.with_extension("sdk").join("stdio.h");
+    assert!(ask(&mut servers, &outside).is_ok());
+    assert!(alive(pids(&log)[0]));
     drop(a);
 }
 
