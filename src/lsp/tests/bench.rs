@@ -124,6 +124,7 @@ struct Job {
     env: Vec<(String, String)>,
     options: Value,
     settings: Value,
+    per_root: bool,
     quiescent: bool,
     pause_ms: u64,
     cursors: Vec<(String, usize, usize)>,
@@ -190,7 +191,7 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
                 find(lang, &root, &machine)
             });
             let settings = match found {
-                Some(Found::Server(found)) if job.settings.is_null() => found.settings,
+                Some(Found::Server(found)) if job.per_root => found.settings,
                 _ => job.settings.clone(),
             };
             Server::start(launch(settings), &root, job.log.clone())

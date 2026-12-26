@@ -224,7 +224,7 @@ def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
     return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log,
-            "pause_ms": PAUSE_MS, "settings": spec.get("settings")}
+            "pause_ms": PAUSE_MS, "settings": spec.get("settings"), "per_root": False}
 
 
 SLOW_SERVER = """import json, os, sys, time
@@ -997,8 +997,8 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown,
         job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"), home)
         if lang == "python" and a.merl:
             venv = venv_python(job, lang, os.path.abspath(a.merl), f"{home}-asked")
-            job["settings"] = None if player == "client" else {
-                **job["settings"], "python": {**job["settings"]["python"], "pythonPath": venv}}
+            job["settings"] = {**job["settings"], "python": {**job["settings"]["python"], "pythonPath": venv}}
+            job["per_root"] = True
         job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
         json.dump(job, open(job_file, "w"))
         if player == "merl":
