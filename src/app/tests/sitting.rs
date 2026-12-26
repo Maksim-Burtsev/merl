@@ -391,11 +391,9 @@ fn read_of_the_open_file(open: &mut Open, heard: &Receiver<Msg>) -> Heard {
 #[test]
 fn a_file_written_many_times_in_a_row_holds_up_no_key_and_ends_as_it_is_on_disk() {
     let (file, _sitting, heard, mut a) = a_file_open("growing");
-    let mut text = "0\n".to_owned();
     for n in 1..=100 {
-        text += &format!("{n}\n");
         assert_eq!(
-            written(&mut a, &file, &text),
+            written(&mut a, &file, &"line\n".repeat(n)),
             ControlFlow::Continue(false),
             "the event itself reads nothing on the thread that takes the keys"
         );
@@ -403,11 +401,11 @@ fn a_file_written_many_times_in_a_row_holds_up_no_key_and_ends_as_it_is_on_disk(
     }
     let read = read_of_the_open_file(&mut a, &heard);
     assert_eq!(told(&mut a, read), ControlFlow::Continue(true), "drawn");
-    assert_eq!(a.app.buf.lines.len(), 101, "one read for them all");
+    assert_eq!(a.app.buf.lines.len(), 100, "one read for them all");
     assert_eq!(a.app.message, "reloaded");
     std::fs::remove_file(&file).unwrap();
     hear(&mut a, &heard, |a| a.message == "app.log gone");
-    assert_eq!(a.app.buf.lines.len(), 101, "a deleted file stays on screen");
+    assert_eq!(a.app.buf.lines.len(), 100, "a deleted file stays on screen");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
