@@ -80,7 +80,8 @@ pub fn diff(root: &Path, path: &Path, base: Option<&str>, old: Option<&Path>) ->
     cmd.args(READ_ONLY).arg("--literal-pathspecs");
     cmd.arg("-C")
         .arg(root)
-        .args(["diff", "-U0", "-M", "--no-color", "--no-ext-diff"])
+        .args(["diff", "-U0", "-M", "--no-color"])
+        .args(["--no-ext-diff", "--no-textconv"])
         .arg("--inter-hunk-context=0");
     if let Some(base) = base {
         cmd.arg(base);
@@ -121,6 +122,7 @@ pub fn diff_objects(root: &Path, from: &str, to: &str) -> Option<Diff> {
         "-U0",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
         "--inter-hunk-context=0",
         "--ignore-cr-at-eol",
         from,
@@ -239,7 +241,7 @@ impl ReviewFile {
         self.binary && !self.same_bytes && crate::picture::raster_name(&self.path).is_some()
     }
 
-    pub fn left_out(&self, viewed: &HashMap<PathBuf, u64>) -> bool {
+    pub fn left_out(&self, viewed: &HashMap<PathBuf, String>) -> bool {
         self.agent_skipped && !viewed.contains_key(&self.path)
     }
 
@@ -263,11 +265,9 @@ pub struct Review {
 
 impl Review {
     pub fn open(root: &Path, branch: Option<&str>, base: Option<&str>) -> Result<Self> {
+        branch.map_or(Ok(()), refuse_option)?;
         let git = |args: &[&str]| git(root, args);
-        let base = match base {
-            Some(b) => b.to_owned(),
-            None => detect_base(&git)?,
-        };
+        let base = base_or_default(&git, base)?;
         let note = match branch {
             Some(b) => checkout(&git, b, &base)?,
             None => None,
@@ -280,18 +280,17 @@ impl Review {
     }
 
     pub fn open_branch(root: &Path, b: &str, base: Option<&str>) -> Result<(PathBuf, Self)> {
+        refuse_option(b)?;
         let git = |args: &[&str]| git(root, args);
         let on = |h: String| h == b || b.strip_prefix("origin/") == Some(h.as_str());
         if git(&["symbolic-ref", "-q", "--short", "HEAD"]).is_ok_and(on) {
             return Ok((root.to_path_buf(), Self::open(root, Some(b), base)?));
         }
-        let base = match base {
-            Some(b) => b.to_owned(),
-            None => detect_base(&git)?,
-        };
+        let base = base_or_default(&git, base)?;
         if let Some((remote, name)) = other_remote(&git, b)
             && git(&["fetch", "-q", "origin", b]).is_err()
         {
+            refuse_option(name)?;
             let fetched = git(&["fetch", "-q", &remote, name]).is_ok();
             if let Some(main) = base.strip_prefix("origin/") {
                 drop(git(&["fetch", "-q", "origin", main]));
@@ -426,6 +425,7 @@ impl Review {
             "-U0",
             "--no-color",
             "--no-ext-diff",
+            "--no-textconv",
             "--ignore-submodules",
             "--inter-hunk-context=0",
             "--src-prefix=a/",
@@ -499,7 +499,8 @@ impl Review {
             .context("no git directory")?
             .worktree_head_dir
             .join("merl/old");
-        let path = parent.join(&self.merge_base).join(rel);
+        let path = inside(&parent.join(&self.merge_base), rel)
+            .with_context(|| format!("not a path git checks out: {}", rel.display()))?;
         if path.is_file() {
             return Ok(path);
         }
@@ -550,7 +551,9 @@ impl Review {
                 continue;
             };
             let (mode, path) = (meta.split(' ').next().unwrap_or(""), Path::new(path));
-            let dst = tmp.join(path);
+            let Some(dst) = inside(&tmp, path) else {
+                continue;
+            };
             if let Some(d) = dst.parent() {
                 std::fs::create_dir_all(d)?;
             }
@@ -565,6 +568,7 @@ impl Review {
                 }
             }
         }
+        from_git.sort_by_key(|&(_, link)| link);
         for (path, link) in from_git {
             let spec = format!("{}:{}", self.merge_base, path.display());
             let out = Command::new("git")
@@ -581,30 +585,10 @@ impl Review {
             std::fs::write(tmp.join(&path), out.stdout)?;
         }
         #[cfg(unix)]
-        {
-            let ignored = git(
-                root,
-                &[
-                    "ls-files",
-                    "-z",
-                    "--others",
-                    "--ignored",
-                    "--exclude-standard",
-                    "--directory",
-                ],
-            )
-            .unwrap_or_default();
-            let dir =
-                |d: &str| d.ends_with('/') || root.join(d).is_symlink() && root.join(d).is_dir();
-            for d in ignored.split('\0').filter(|d| dir(d)) {
-                let d = Path::new(d.trim_end_matches('/'));
-                let dst = tmp.join(d);
-                if dst.parent().is_some_and(Path::exists) && !dst.exists() {
-                    drop(std::os::unix::fs::symlink(root.join(d), dst));
-                }
-            }
-        }
-        std::fs::write(tmp.join(".merl-stamp"), &stamp)?;
+        link_ignored_dirs(root, &tmp);
+        let stamp_file = tmp.join(".merl-stamp");
+        drop(std::fs::remove_file(&stamp_file));
+        std::fs::write(stamp_file, &stamp)?;
         if let Ok(old) = std::fs::read_dir(&parent) {
             for e in old.flatten().filter(|e| e.path() != tmp) {
                 drop(std::fs::remove_dir_all(e.path()));
@@ -615,6 +599,44 @@ impl Review {
         }
         Ok(dir)
     }
+}
+
+#[cfg(unix)]
+fn link_ignored_dirs(root: &Path, tmp: &Path) {
+    let ignored = git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )
+    .unwrap_or_default();
+    let dir = |d: &str| d.ends_with('/') || root.join(d).is_symlink() && root.join(d).is_dir();
+    let stays = stays_in(tmp);
+    for d in ignored.split('\0').filter(|d| dir(d)) {
+        let d = Path::new(d.trim_end_matches('/'));
+        let dst = tmp.join(d);
+        if dst.parent().is_some_and(&stays) && !dst.exists() {
+            drop(std::os::unix::fs::symlink(root.join(d), dst));
+        }
+    }
+}
+
+fn stays_in(dir: &Path) -> impl Fn(&Path) -> bool {
+    let dir = canonicalize(dir).ok();
+    move |p| canonicalize(p).is_ok_and(|p| dir.as_ref().is_some_and(|dir| p.starts_with(dir)))
+}
+
+fn inside(dir: &Path, rel: &Path) -> Option<PathBuf> {
+    let plain = |c: std::path::Component| match c {
+        std::path::Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
+        _ => false,
+    };
+    rel.components().all(plain).then(|| dir.join(rel))
 }
 
 fn changed_lines(
@@ -698,7 +720,34 @@ fn changed_lines(
     (out, added)
 }
 
-fn unquote(s: &str) -> String {
+pub(crate) fn unprintable(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+pub(crate) fn quote(s: &str) -> String {
+    let mut out = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out += "\\n",
+            '\t' => out += "\\t",
+            '\r' => out += "\\r",
+            '\x07' => out += "\\a",
+            '\x08' => out += "\\b",
+            '\x0b' => out += "\\v",
+            '\x0c' => out += "\\f",
+            c if unprintable(c) => {
+                let bytes = c.to_string().into_bytes();
+                out.extend(bytes.iter().map(|b| format!("\\{b:03o}")));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub(crate) fn unquote(s: &str) -> String {
     let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
         return s.to_owned();
     };
@@ -1153,8 +1202,10 @@ pub fn folder_branch(dirs: &GitDirs) -> Option<String> {
 
 fn package_modules(folder: &Path) -> Vec<String> {
     let listed = git(folder, &["ls-files", "-z", "--", "*package.json"]).unwrap_or_default();
+    let stays = stays_in(folder);
     (listed.split('\0'))
         .filter_map(|f| f.strip_suffix("/package.json"))
+        .filter(|d| stays(&folder.join(d)))
         .map(|d| format!("{d}/node_modules"))
         .collect()
 }
@@ -1193,7 +1244,15 @@ fn check_out_folder(
     }
     let common = dirs(root).context("no git directory")?.common_refs_dir;
     let name = root.file_name().context("no repository name")?;
-    let folder = common.join(FOLDERS).join(b).join(name);
+    let top = common.join(FOLDERS);
+    let folder = top.join(b).join(name);
+    let another = (folder.ancestors().skip(1).take_while(|d| **d != *top))
+        .filter(|d| d.is_symlink() || d.join(".git").exists())
+        .last();
+    if let Some(another) = another {
+        let another = branch_of_folder(&common, another).unwrap_or_default();
+        bail!("{b} not opened, its folder would lie in the one of {another}");
+    }
     let reused =
         folder.join(".git").is_file() && dirs(&folder).is_some_and(|d| d.common_refs_dir == common);
     let in_folder = |args: &[&str]| git(&folder, args);
@@ -1388,6 +1447,20 @@ pub const BASES: [&str; 5] = [
     "main",
 ];
 
+fn refuse_option(name: &str) -> Result<()> {
+    let pushed = name.strip_prefix("origin/").unwrap_or(name);
+    if pushed.starts_with('-') {
+        bail!("not opened, git would read a name that starts with - as an option: {pushed}");
+    }
+    Ok(())
+}
+
+fn base_or_default(git: &dyn Fn(&[&str]) -> Result<String>, base: Option<&str>) -> Result<String> {
+    let base = base.map_or_else(|| detect_base(git), |b| Ok(b.to_owned()))?;
+    refuse_option(&base)?;
+    Ok(base)
+}
+
 fn detect_base(git: &dyn Fn(&[&str]) -> Result<String>) -> Result<String> {
     if let Ok(b) = git(&["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) {
         return Ok(b);
@@ -1540,6 +1613,136 @@ mod tests {
         let m = diff(&dir, &dir.join("f"), None, None).marks;
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(m, HashMap::from([(1, Mark::Changed), (3, Mark::Added)]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_base_tree_writes_nothing_outside_its_folder() {
+        let top = std::env::temp_dir().join(format!("merl-hostile-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&top));
+        let (dir, out) = (top.join("repo"), top.join("out"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let git = |args: &[&str], stdin: &[u8]| {
+            use std::io::Write;
+            use std::process::Stdio;
+            let mut child = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(stdin).unwrap();
+            let done = child.wait_with_output().unwrap();
+            assert!(done.status.success(), "git {args:?}");
+            String::from_utf8(done.stdout).unwrap().trim().to_owned()
+        };
+        let blob = |text: &str| git(&["hash-object", "-w", "--stdin"], text.as_bytes());
+        let tree = |entries: &[(&str, &str, String)]| {
+            let mut raw = Vec::new();
+            for (mode, name, id) in entries {
+                raw.extend(format!("{mode} {name}\0").into_bytes());
+                let hex = id.as_bytes().as_chunks::<2>().0.iter();
+                raw.extend(
+                    hex.map(|h| u8::from_str_radix(std::str::from_utf8(h).unwrap(), 16).unwrap()),
+                );
+            }
+            let write = ["hash-object", "-t", "tree", "--literally", "-w", "--stdin"];
+            git(&write, &raw)
+        };
+        git(&["init", "-q"], b"");
+        let precious = |name: &str| {
+            let path = out.join(name);
+            std::fs::write(&path, "precious\n").unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let (absolute, behind_a_link, behind_the_stamp) =
+            (precious("absolute"), precious("link"), precious("stamp"));
+        let theirs = || blob("theirs\n");
+        let base = tree(&[
+            ("120000", ".merl-stamp", blob(&behind_the_stamp)),
+            ("100644", "../../../../../out/climbed", theirs()),
+            ("100644", ".GIT/hooks/post-checkout", theirs()),
+            ("100644", &absolute, theirs()),
+            ("100644", "a.py", theirs()),
+            ("120000", "twice", blob(&behind_a_link)),
+            ("100644", "twice", theirs()),
+            ("120000", "web", blob(out.to_str().unwrap())),
+        ]);
+        let base = git(&["commit-tree", &base, "-m", "base"], b"");
+        let head = tree(&[
+            ("100644", ".gitignore", blob("node_modules\n")),
+            ("100644", "a.py", blob("ours\n")),
+        ]);
+        let head = git(&["commit-tree", &head, "-p", &base, "-m", "head"], b"");
+        git(&["reset", "-q", "--hard", &head], b"");
+        for installed in ["web/node_modules", "node_modules"] {
+            std::fs::create_dir_all(dir.join(installed)).unwrap();
+        }
+        let r = Review::open(&dir, None, Some(&base)).unwrap();
+        let built = r.base_tree(&dir).unwrap();
+        assert!(r.base_tree(&dir).is_ok_and(|again| again == built));
+
+        for kept in ["absolute", "link", "stamp"] {
+            let text = std::fs::read_to_string(out.join(kept)).unwrap();
+            assert_eq!(text, "precious\n", "{kept}");
+        }
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 3);
+        assert!(!built.join(".GIT").exists() && !built.join("..").join("out").exists());
+        let read = |name: &str| std::fs::read_to_string(built.join(name)).unwrap();
+        assert_eq!(read("a.py"), "theirs\n", "the rest is written");
+        assert!(!built.join("twice").is_symlink());
+        assert!(built.join("node_modules").is_symlink());
+        for refused in ["../../../../../out/climbed", &absolute, "a/.Git/config"] {
+            let said = r.base_file(&dir, Path::new(refused)).unwrap_err();
+            assert!(said.to_string().starts_with("not a path git checks out"));
+        }
+        assert!(r.base_file(&dir, Path::new("a.py")).is_ok());
+        drop(std::fs::remove_dir_all(top));
+    }
+
+    #[test]
+    fn a_textconv_driver_a_branch_asks_for_does_not_run() {
+        let dir = std::env::temp_dir().join(format!("merl-textconv-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").arg("-C").arg(&dir).args(args).output();
+            let out = out.unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@t"]);
+        git(&["config", "user.name", "t"]);
+        let ran = dir.join(".git/ran");
+        let driver = format!("echo ran >> '{}'; tr a-z A-Z <", ran.display());
+        git(&["config", "diff.shout.textconv", &driver]);
+        std::fs::write(dir.join("f.doc"), "a\nb\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+        git(&["switch", "-q", "-c", "feature"]);
+        std::fs::write(dir.join(".gitattributes"), "*.doc diff=shout\n").unwrap();
+        std::fs::write(dir.join("f.doc"), "a\nc\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "work"]);
+        assert!(git(&["diff", "main"]).contains("-B\n+C"));
+        std::fs::remove_file(&ran).unwrap();
+
+        let path = dir.join("f.doc");
+        let r = Review::open(&dir, None, Some("main")).unwrap();
+        let shown = r.diff(&dir, &path, r.file(Path::new("f.doc")));
+        assert_eq!(shown.ghosts[&1], ["b"]);
+        assert_eq!(r.deleted[0].text, "b");
+        let notes = diff_objects(&dir, "main:f.doc", "feature:f.doc").unwrap();
+        assert_eq!(notes.ghosts[&1], ["b"]);
+        std::fs::write(&path, "a\nc\nd\n").unwrap();
+        assert_eq!(diff(&dir, &path, None, None).marks[&2], Mark::Added);
+        assert!(!ran.exists(), "the driver ran");
+        drop(std::fs::remove_dir_all(dir));
     }
 
     #[test]
@@ -2224,6 +2427,56 @@ mod tests {
         );
         assert_eq!(r.note.as_deref(), Some("origin/feat not fetched"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_git_would_read_as_an_option_is_refused_typed_or_the_remote_s_default() {
+        let dir = std::env::temp_dir().join(format!("merl-dash-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |at: &str, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(dir.join(at))
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        let evil = "--upload-pack=touch${IFS}RAN;git-upload-pack";
+        let evil_ref = format!("refs/heads/{evil}");
+        git("", &["init", "-q", "--bare", "remote.git"]);
+        git("", &["init", "-q", "-b", "main", "a"]);
+        for (file, to) in [("base", evil_ref.as_str()), ("work", "refs/heads/feat")] {
+            std::fs::write(dir.join("a").join(file), "x\n").unwrap();
+            git("a", &["add", "."]);
+            git("a", &["commit", "-q", "-m", file]);
+            let refspec = format!("HEAD:{to}");
+            git("a", &["push", "-q", "../remote.git", &refspec]);
+        }
+        git("remote.git", &["symbolic-ref", "HEAD", &evil_ref]);
+        git("", &["clone", "-q", "remote.git", "b"]);
+        let b = dir.join("b");
+        git("b", &["remote", "add", "fork", "../remote.git"]);
+        let (origin_evil, fork_evil) = (format!("origin/{evil}"), format!("fork/{evil}"));
+        let refused = |r: Result<Review>| {
+            let said = format!("{:#}", r.unwrap_err());
+            assert!(said.starts_with("not opened, git would read"), "{said}");
+            assert!(!b.join("RAN").exists(), "the option ran");
+        };
+        let open_branch = |name, base| Review::open_branch(&b, name, base).map(|(_, r)| r);
+        for name in [evil, &origin_evil, &fork_evil] {
+            refused(open_branch(name, Some("origin/feat")));
+        }
+        for base in [None, Some(evil), Some(&*origin_evil)] {
+            refused(open_branch("feat", base));
+            refused(Review::open(&b, None, base));
+            refused(Review::open(&b, Some("feat"), base));
+        }
+        refused(Review::open(&b, Some(evil), Some("origin/feat")));
+        let (_, r) = Review::open_branch(&b, "feat", Some("origin/feat~1")).unwrap();
+        assert_eq!(r.files[0].path, Path::new("work"));
+        drop(std::fs::remove_dir_all(dir));
     }
 
     #[test]

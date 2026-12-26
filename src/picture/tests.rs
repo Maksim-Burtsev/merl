@@ -1,4 +1,5 @@
 use super::*;
+use crate::real::tests::waits_on_a_pipe;
 
 fn dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("merl-picture-{}-{tag}", std::process::id()));
@@ -121,6 +122,42 @@ fn a_file_merl_cannot_read_whole_says_why() {
     std::fs::write(&avif, b"\0\0\0\x20ftypavif\0\0\0\0avifmif1miaf").unwrap();
     assert_eq!(decode(&avif).err().unwrap(), "AVIF not drawn");
     assert_eq!(not_shown_note(&avif), None);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_device_or_a_pipe_under_a_picture_s_name_is_not_read() {
+    let dir = dir("device");
+    for (name, why) in [
+        ("logo.png", "PNG not drawn: unreadable"),
+        ("logo.svg", "SVG not drawn: unreadable"),
+    ] {
+        std::os::unix::fs::symlink("/dev/null", dir.join(name)).unwrap();
+        assert_eq!(decode(&dir.join(name)).err().unwrap(), why);
+    }
+    let pipe = dir.join("pipe.png");
+    assert!(!waits_on_a_pipe(&pipe, || drop(not_shown_note(&pipe))));
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn an_svg_waits_on_no_pipe_whatever_tag_links_it() {
+    let dir = dir("svg-pipe");
+    let (path, pipe) = (dir.join("logo.svg"), dir.join("p.png"));
+    for image in [
+        r#"<s:image href="p.png" width="9" height="9"/>"#,
+        r#"<filter id="f"><feImage href="p.png"/></filter><rect width="9" height="9" filter="url(#f)"/>"#,
+    ] {
+        let svg = "http://www.w3.org/2000/svg";
+        let text = format!(
+            r#"<svg xmlns="{svg}" xmlns:s="{svg}" width="40" height="20">{image}<circle r="8"/></svg>"#
+        );
+        std::fs::write(&path, text).unwrap();
+        let mut drawn = None;
+        assert!(!waits_on_a_pipe(&pipe, || drawn = Some(decode(&path))));
+        assert!(drawn.unwrap().is_ok(), "the rest is drawn: {image}");
+    }
     drop(std::fs::remove_dir_all(&dir));
 }
 

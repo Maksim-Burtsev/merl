@@ -34,7 +34,7 @@ pub enum Taken {
 impl Reread {
     pub fn read(self, even_as_shown: bool) -> FromDisk {
         let is_link = self.link_text.is_some();
-        let found = match self.link_text.map_or_else(|| std::fs::read(&self.path), Ok) {
+        let found = match (self.link_text).map_or_else(|| buffer::read_file(&self.path), Ok) {
             Err(_) => Found::Gone,
             Ok(bytes) if !even_as_shown && buffer::hash(&bytes) == self.shown => Found::AsShown,
             Ok(bytes) => {

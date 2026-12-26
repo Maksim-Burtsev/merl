@@ -398,11 +398,11 @@ impl App {
             return;
         }
         self.disk_turn += 1;
-        let changed = match std::fs::read(path) {
+        let changed = match buffer::read_file(path) {
             Ok(b) => buffer::hash(&b) != self.buf.disk_hash,
-            Err(e) => {
+            Err(e) => e.downcast_ref::<std::io::Error>().is_none_or(|e| {
                 e.kind() == std::io::ErrorKind::NotFound && path.parent().is_some_and(Path::exists)
-            }
+            }),
         };
         if !self.conflict && changed {
             self.conflict = true;

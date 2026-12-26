@@ -1,10 +1,17 @@
 use anyhow::Context as _;
+use sha2::{Digest as _, Sha256};
 
 use super::{
     App, Center, Focus, HashMap, HashSet, Instant, Mode, Path, PathBuf, TextLine, error_text, git,
     plural,
 };
 use crate::reviews::{Session, Spot, Stop};
+
+const NOT_ON_DISK: &str = "0000000000000000";
+
+fn of_0_12(hash: &str) -> bool {
+    hash.len() == NOT_ON_DISK.len()
+}
 
 impl App {
     pub fn start_review(&mut self, review: git::Review) {
@@ -561,16 +568,31 @@ impl App {
         self.stops(r).all(|f| self.ticked(&f.path))
     }
 
-    fn disk_hash(&self, rel: &Path) -> u64 {
+    fn bytes_on_disk(&self, rel: &Path) -> Option<Vec<u8>> {
         let path = self.root.join(rel);
         let link = self.reviewed_link(&path).map(|b| b.to_bytes());
-        let answers = self.answers_of(rel);
-        link.map_or_else(|| std::fs::read(&path), Ok)
-            .map_or(0, |bytes| {
-                let fnv = |h: u64, &b: &u8| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
-                let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325, fnv);
-                answers.as_bytes().iter().fold(h, fnv)
-            })
+        link.or_else(|| crate::buffer::read_file(&path).ok())
+    }
+
+    fn disk_hash(&self, rel: &Path) -> String {
+        let Some(bytes) = self.bytes_on_disk(rel) else {
+            return NOT_ON_DISK.repeat(4);
+        };
+        let sha = Sha256::new()
+            .chain_update((bytes.len() as u64).to_le_bytes())
+            .chain_update(bytes)
+            .chain_update(self.answers_of(rel));
+        format!("{:x}", sha.finalize())
+    }
+
+    pub(super) fn forgeable_hash_of_0_12(&self, rel: &Path) -> String {
+        let Some(bytes) = self.bytes_on_disk(rel) else {
+            return NOT_ON_DISK.to_owned();
+        };
+        let fnv = |h: u64, &b: &u8| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325, fnv);
+        let h = self.answers_of(rel).as_bytes().iter().fold(h, fnv);
+        format!("{h:016x}")
     }
 
     fn answers_of(&self, rel: &Path) -> String {
@@ -582,14 +604,20 @@ impl App {
 
     fn recheck_viewed(&mut self) -> bool {
         let (mut viewed, mut hidden) = (HashMap::new(), HashMap::new());
-        for (p, &h) in self.viewed.iter().chain(&self.hidden) {
+        for (p, h) in self.viewed.iter().chain(&self.hidden) {
             let listed = self.review.as_ref().is_some_and(|r| r.file(p).is_some());
-            let to = if listed && self.disk_hash(p) == h {
-                &mut viewed
-            } else {
-                &mut hidden
+            let now = match of_0_12(h) {
+                _ if !listed => String::new(),
+                true => self.forgeable_hash_of_0_12(p),
+                false => self.disk_hash(p),
             };
-            to.insert(p.clone(), h);
+            if now != *h {
+                hidden.insert(p.clone(), h.clone());
+            } else if of_0_12(h) {
+                viewed.insert(p.clone(), self.disk_hash(p));
+            } else {
+                viewed.insert(p.clone(), now);
+            }
         }
         let moved = viewed != self.viewed;
         (self.viewed, self.hidden) = (viewed, hidden);
@@ -624,7 +652,11 @@ impl App {
                 self.message = format!("viewed marks not read: {}", error_text(&e));
             }
         }
+        let kept = self.viewed.values().filter(|h| of_0_12(h)).count();
         self.recheck_viewed();
+        if self.hidden.values().filter(|h| of_0_12(h)).count() < kept {
+            self.save_viewed();
+        }
     }
 
     fn follow_branch(&mut self) -> bool {
@@ -660,7 +692,8 @@ impl App {
         else {
             return;
         };
-        let files = self.unfolded.iter().map(|p| (p, &0));
+        let no_hash = NOT_ON_DISK.to_owned();
+        let files = self.unfolded.iter().map(|p| (p, &no_hash));
         if let Err(e) = write_viewed(&store, branch, &r.base, files, crate::stats::utc_today()) {
             self.message = format!("unfolded files not saved: {e:#}");
         }
@@ -833,14 +866,15 @@ fn read_viewed(
     branch: &str,
     base: &str,
     today: i64,
-) -> anyhow::Result<HashMap<PathBuf, u64>> {
+) -> anyhow::Result<HashMap<PathBuf, String>> {
     let text = read_store(store)?;
     let mark = |line: &str| {
         let [day, b, s, hash, path] = line.splitn(5, '\t').collect::<Vec<_>>()[..] else {
             return None;
         };
-        let hash = u64::from_str_radix(hash, 16).ok()?;
-        (fresh(day, today) && b == branch && s == base).then(|| (PathBuf::from(path), hash))
+        let hex = !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        (hex && fresh(day, today) && b == branch && s == base)
+            .then(|| (PathBuf::from(path), hash.to_owned()))
     };
     Ok(text.split('\n').filter_map(mark).collect())
 }
@@ -849,7 +883,7 @@ fn write_viewed<'a>(
     store: &Path,
     branch: &str,
     base: &str,
-    marks: impl Iterator<Item = (&'a PathBuf, &'a u64)>,
+    marks: impl Iterator<Item = (&'a PathBuf, &'a String)>,
     today: i64,
 ) -> anyhow::Result<()> {
     use std::fmt::Write as _;
@@ -868,7 +902,7 @@ fn write_viewed<'a>(
     let day = crate::stats::date(today);
     for (path, hash) in marks {
         if let Some(path) = path.to_str().filter(|p| !p.contains('\n')) {
-            _ = writeln!(text, "{day}\t{branch}\t{base}\t{hash:016x}\t{path}");
+            _ = writeln!(text, "{day}\t{branch}\t{base}\t{hash}\t{path}");
         }
     }
     crate::stats::write(store, &text)
@@ -909,18 +943,19 @@ mod tests {
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
         let store = dir.join("viewed");
+        let hash = "7".repeat(64);
         let paths = [PathBuf::from("a\tb.rs"), PathBuf::from("Icon\r")];
         write_viewed(
             &store,
             "feature",
             "main",
-            paths.iter().map(|p| (p, &7)),
+            paths.iter().map(|p| (p, &hash)),
             20_000,
         )
         .unwrap();
         let read = read_viewed(&store, "feature", "main", 20_000).unwrap();
         assert_eq!(read.len(), 2);
-        assert!(paths.iter().all(|p| read.get(p) == Some(&7)), "{read:?}");
+        assert!(paths.iter().all(|p| read.get(p) == Some(&hash)), "{read:?}");
         drop(std::fs::remove_dir_all(dir));
     }
 }
