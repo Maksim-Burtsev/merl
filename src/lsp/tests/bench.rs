@@ -124,6 +124,7 @@ struct Job {
     options: Value,
     settings: Value,
     quiescent: bool,
+    pause_ms: u64,
     cursors: Vec<(String, usize, usize)>,
     out: PathBuf,
     log: PathBuf,
@@ -168,7 +169,7 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
     let cargo = crate::servers::cargo(&machine);
     let mut cargo_said: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut out = std::fs::File::create(&job.out).unwrap();
-    for (name, line, col) in &job.cursors {
+    let mut ask = |(name, line, col): &(String, usize, usize)| {
         let file = job.top.join(name);
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let id = language_id(&file, &text);
@@ -183,12 +184,31 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
         let server = servers
             .entry(root.clone())
             .or_insert_with(|| Server::start(launch(), &root, job.log.clone()));
-        let (first, places) = press(server, &file, &text, *line, *col);
-        let (again, _) = press(server, &file, &text, *line, *col);
+        std::thread::sleep(Duration::from_millis(job.pause_ms));
+        let (took, places) = press(server, &file, &text, *line, *col);
+        (took, places, root, begun.elapsed().as_micros())
+    };
+    let mut unanswered = Vec::new();
+    for cursor in &job.cursors {
+        let (first, places, root, since) = ask(cursor);
+        let (again, ..) = ask(cursor);
+        let (name, line, col) = cursor;
         let row = json!({
             "file": name, "line": line, "col": col, "root": root,
             "first_us": first, "again_us": again, "places": places,
-            "since_start_us": begun.elapsed().as_micros(),
+            "since_start_us": since,
+        });
+        writeln!(out, "{row}").unwrap();
+        if places == json!([]) {
+            unanswered.push(cursor);
+        }
+    }
+    for cursor in unanswered {
+        let (_, places, _, since) = ask(cursor);
+        let (name, line, col) = cursor;
+        let row = json!({
+            "file": name, "line": line, "col": col, "late": true, "places": places,
+            "since_start_us": since,
         });
         writeln!(out, "{row}").unwrap();
     }

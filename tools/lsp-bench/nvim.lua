@@ -28,11 +28,14 @@ local begun = vim.uv.hrtime()
 local function us(since)
   return math.floor((vim.uv.hrtime() - since) / 1000)
 end
-for _, c in ipairs(job.cursors) do
+local function open(c)
   vim.cmd.edit(vim.fn.fnameescape(job.top .. '/' .. c[1]))
   local buf = vim.api.nvim_get_current_buf()
   local client = vim.lsp.get_client_by_id(vim.lsp.start(config, { bufnr = buf }))
-  local function ask()
+  return client, function()
+    vim.wait(job.pause_ms, function()
+      return false
+    end)
     local start = vim.uv.hrtime()
     vim.wait(180000, function()
       return client.initialized and quiet
@@ -40,21 +43,30 @@ for _, c in ipairs(job.cursors) do
     vim.api.nvim_win_set_cursor(0, { c[2] + 1, c[3] })
     local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
     local reply = client:request_sync('textDocument/definition', params, 180000, buf)
-    return us(start), reply and reply.result or vim.NIL
+    local took = us(start)
+    local result = reply and reply.result or vim.NIL
+    return took, result, us(begun), reply and not reply.err and (result == vim.NIL or vim.tbl_isempty(result))
   end
-  local first, result = ask()
-  local again = ask()
-  out:write(vim.json.encode({
-    file = c[1],
-    line = c[2],
-    col = c[3],
-    first_us = first,
-    again_us = again,
-    encoding = client.offset_encoding,
-    result = result,
-    since_start_us = us(begun),
-  }) .. '\n')
+end
+local function write(c, client, row)
+  row.file, row.line, row.col = c[1], c[2], c[3]
+  row.encoding = client.offset_encoding
+  out:write(vim.json.encode(row) .. '\n')
   out:flush()
+end
+local unanswered = {}
+for _, c in ipairs(job.cursors) do
+  local client, ask = open(c)
+  local first, result, since, nothing = ask()
+  write(c, client, { first_us = first, again_us = ask(), result = result, since_start_us = since })
+  if nothing then
+    table.insert(unanswered, c)
+  end
+end
+for _, c in ipairs(unanswered) do
+  local client, ask = open(c)
+  local _, result, since = ask()
+  write(c, client, { late = true, result = result, since_start_us = since })
 end
 out:close()
 for _, client in ipairs(vim.lsp.get_clients()) do

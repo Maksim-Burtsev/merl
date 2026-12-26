@@ -82,6 +82,7 @@ LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typ
                **dict.fromkeys((".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "cpp"),
                ".m": "objective-c", ".mm": "objective-cpp", ".cs": "csharp"}
 COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
+PAUSE_MS = 250
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -222,7 +223,26 @@ def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
     return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
             "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log,
-            "settings": spec.get("settings")}
+            "pause_ms": PAUSE_MS, "settings": spec.get("settings")}
+
+
+SLOW_SERVER = """import json, os, sys, time
+n = 0
+while head := sys.stdin.buffer.readline():
+    sys.stdin.buffer.readline()
+    m = json.loads(sys.stdin.buffer.read(int(head.split()[1])))
+    result = {"capabilities": {}} if m["method"] == "initialize" else None
+    if m["method"] == "textDocument/definition":
+        n += 1
+        with open("asked", "a") as f:
+            f.write(json.dumps(time.time()) + "\\n")
+        result = [{"uri": "file://" + os.path.realpath("a.py"), "range": {
+            "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}] if n > 2 else []
+    if "id" in m:
+        body = json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}).encode()
+        sys.stdout.buffer.write(b"Content-Length: %d\\r\\n\\r\\n" % len(body) + body)
+        sys.stdout.buffer.flush()
+"""
 
 
 def venv_python(job, lang, merl, home):
@@ -282,7 +302,7 @@ class Bare:
         self.p = subprocess.Popen(job["cmd"], cwd=job["top"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=open(job["log"], "ab"), env=dict(job["env"]), start_new_session=True)
         self.id, self.buf, self.quiet, self.opened = 1, b"", not job["quiescent"], set()
-        self.settings = job["settings"]
+        self.settings, self.pause = job["settings"], job["pause_ms"] / 1000
         uri = "file://" + quote(job["top"])
         caps = {"general": {"positionEncodings": ["utf-8", "utf-16"]},
                 "textDocument": {"synchronization": {"dynamicRegistration": False},
@@ -354,6 +374,9 @@ class Bare:
         return None
 
     def press(self, file, line, col):
+        paused = time.time() + self.pause
+        while (m := self.read(paused)) is not None:
+            self.handle(m)
         start = time.time()
         while not self.quiet and time.time() - start < 180:
             m = self.read(time.time() + 0.1)
@@ -391,12 +414,18 @@ def play_bare(job):
     s = Bare(job)
     try:
         with open(job["out"], "w") as out:
-            for file, line, col in job["cursors"]:
-                first, result = s.press(file, line, col)
-                again, _ = s.press(file, line, col)
-                out.write(json.dumps({"file": file, "line": line, "col": col, "first_us": first, "again_us": again,
-                                      "encoding": s.encoding, "result": result,
-                                      "since_start_us": int((time.time() - begun) * 1e6)}) + "\n")
+            unanswered = []
+            for late, cursors in ((False, job["cursors"]), (True, unanswered)):
+                for cursor in cursors:
+                    took, result = s.press(*cursor)
+                    row = {**dict(zip(("file", "line", "col"), cursor)), "encoding": s.encoding, "result": result,
+                           "since_start_us": int((time.time() - begun) * 1e6)}
+                    if late:
+                        row["late"] = True
+                    else:
+                        row.update(first_us=took, again_us=s.press(*cursor)[0])
+                        unanswered += [] if result else [cursor]
+                    out.write(json.dumps(row) + "\n")
     finally:
         s.stop()
         meter.stop()
@@ -647,6 +676,24 @@ def selftest():
         job = {"top": top, "cmd": ["/s/pyls"], "env": server_env(d)}
         assert venv_python(job, "python", merl, os.path.join(d, "home")) == os.path.join(top, ".venv/bin/python"), \
             "every player is told the venv merl's finder names"
+        with open(os.path.join(d, "a.py"), "w") as f:
+            f.write("x = 1\nx\n")
+        with open(os.path.join(d, "server.py"), "w") as f:
+            f.write(SLOW_SERVER)
+        job = job_for({"cmd": [sys.executable, os.path.join(d, "server.py")], "options": None, "quiescent": False}, "/",
+                      top, [("a.py", 1, 0), ("a.py", 0, 0)], os.path.join(d, "a.jsonl"), os.path.join(d, "a.log"), d)
+        job.update(pause_ms=100, settings=told)
+        rows = played(job["out"], lambda: play_bare(job))[0]
+        assert [(r["line"], places(r, top), r.get("late")) for r in rows] == [
+            (1, [("a.py", 0, 0)], True), (0, [("a.py", 0, 0)], None)], \
+            "a cursor the server had nothing on is asked once more at the end, and that answer counts (#1792)"
+        asked = [json.loads(l) for l in open(os.path.join(d, "asked"))]
+        assert len(asked) == 5 and min(b - a for a, b in zip(asked, asked[1:])) >= 0.1, \
+            "a player pauses between an answer and its next press, as merl's presser does (#1792)"
+        times = summary(rows, top)
+        assert (times["answered"], times["late"], times["first_p50"], times["first_answer_s"]) == (
+            2, 1, rows[1]["first_us"] / 1000, rows[1]["since_start_us"] / 1e6), \
+            "an answer given at the end has no press time and is not the first answer"
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
@@ -767,13 +814,15 @@ def pct(xs, q):
 
 def summary(rows, top):
     answered = [r for r in rows if places(r, top)]
+    in_turn = [r for r in answered if not r.get("late")]
     return {
         "answered": len(answered),
-        "first_p50": pct([r["first_us"] for r in answered], 0.5),
-        "first_p90": pct([r["first_us"] for r in answered], 0.9),
-        "again_p50": pct([r["again_us"] for r in answered if r["again_us"] is not None], 0.5),
-        "again_p90": pct([r["again_us"] for r in answered if r["again_us"] is not None], 0.9),
-        "first_answer_s": next((r["since_start_us"] / 1e6 for r in rows if places(r, top)), float("nan")),
+        "late": len(answered) - len(in_turn),
+        "first_p50": pct([r["first_us"] for r in in_turn], 0.5),
+        "first_p90": pct([r["first_us"] for r in in_turn], 0.9),
+        "again_p50": pct([r["again_us"] for r in in_turn if r["again_us"] is not None], 0.5),
+        "again_p90": pct([r["again_us"] for r in in_turn if r["again_us"] is not None], 0.9),
+        "first_answer_s": min((r["since_start_us"] / 1e6 for r in answered), default=float("nan")),
     }
 
 
@@ -818,8 +867,10 @@ def slower(name, who, c, b, limits):
 def played(out, play):
     if os.path.exists(out):
         os.remove(out)
-    meters = play()
-    return ([json.loads(l) for l in open(out)] if os.path.exists(out) else []), meters
+    meters, rows = play(), {}
+    for row in map(json.loads, open(out) if os.path.exists(out) else ()):
+        rows.setdefault((row["file"], row["line"], row["col"]), {}).update(row)
+    return list(rows.values()), meters
 
 
 def guarded(name, quiet, out, work):
@@ -925,7 +976,8 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown,
         results[player] = (rows, top, meters)
         s = summary(rows, top)
         kb = lambda k: f"{meters[k] / 1024:.0f} MB" if meters[k] else "-"
-        print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}; first answer "
+        late = f" ({s['late']} only when asked again at the end)" if s["late"] else ""
+        print(f"  {player:6} answered {s['answered']}/{len(rows)} of {len(cursors)}{late}; first answer "
               f"{s['first_answer_s']:.1f} s after start; press first p50/p90 {s['first_p50']:.0f}/"
               f"{s['first_p90']:.0f} ms, again {s['again_p50']:.1f}/{s['again_p90']:.1f} ms; peak "
               f"servers {kb('servers_kb')} ({meters['servers']} "
