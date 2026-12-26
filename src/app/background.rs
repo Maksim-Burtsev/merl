@@ -274,7 +274,7 @@ impl App {
             let message = format!("no language server for {language}");
             Box::new(Told::served(Outcome::NoServer, "", message))
         };
-        let Some((_, word)) = self.word_here(self.kind()) else {
+        let Some((range, word)) = self.word_here(self.kind()) else {
             return Err(Box::new(Told::said("no word".into())));
         };
         let word = word.to_owned();
@@ -282,7 +282,8 @@ impl App {
             return Err(no_server());
         };
         let text = self.served_text();
-        let at = (self.line, self.col);
+        let right_after_the_word = self.col == range.end;
+        let at = (self.line, self.col - usize::from(right_after_the_word));
         let servers = (self.background.servers.as_mut())
             .ok_or_else(|| Box::new(Told::said(String::new())))?;
         match servers.ask(&path, text, at, word, false) {

@@ -339,6 +339,33 @@ fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself()
 }
 
 #[test]
+fn d_right_after_a_word_asks_at_its_last_letter_and_on_the_word_where_the_cursor_is() {
+    let (dir, mut a, log) = served("word-end", &json!({}));
+    std::fs::write(dir.join("a.py"), "'\u{e9}', make()\nmake\n").unwrap();
+    for (line, col, asked) in [
+        (0, 6, 5),
+        (0, 8, 7),
+        (0, 9, 8),
+        (0, 10, 8),
+        (1, 0, 0),
+        (1, 4, 3),
+    ] {
+        d_at(&mut a, "a.py", line, col);
+        let sent = got(&log);
+        let last = sent
+            .iter()
+            .rfind(|m| m["method"] == "textDocument/definition");
+        let position = &last.unwrap()["params"]["position"];
+        let sent = (&position["line"], &position["character"]);
+        assert_eq!(
+            sent,
+            (&json!(line), &json!(asked)),
+            "the cursor at {line}:{col}"
+        );
+    }
+}
+
+#[test]
 fn a_definition_on_the_cursor_s_line_at_another_word_is_a_jump_along_the_line() {
     let code = "ys = [y for y in range(3)]\ndouble = lambda x:x\n";
     for (line, col, name, lands, said) in [
