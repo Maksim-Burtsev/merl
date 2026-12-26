@@ -1,6 +1,6 @@
 wait app/service.py  45:74  [code]
-┌agent/refund ← origin/main──┐16 class RefundFailed(Exception):
-│  ▾ app                     │19     def __init__(self, order_id: int, reason: str):
+┌agent/refund ← origin/main──┐16▎class RefundFailed(Exception):
+│  ▾ app                     │19▎    def __init__(self, order_id: int, reason: str):
 │    A refunds.py      +18 −0│20▎        super().__init__(f"order {order_id}: {reason}")
 │✓   M repos.py        +0 −28│21▎
 │✎   M service.py      +23 −2│22▎
@@ -52,6 +52,6 @@ wait app/service.py  45:74  [code]
 │                            │
 │                            │
 │                            │
-└────────────────────────────┘
+└ 8 files · +69 −40 ─────────┘
 app/service.py  45:74  [code]  hunk 4/5  viewed 1/7                                                                                                                                14:32
 cursor (x,y,shown) 32,30,0

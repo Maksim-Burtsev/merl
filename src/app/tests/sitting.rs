@@ -408,7 +408,7 @@ fn a_review_opens_on_its_last_stop_when_asked() {
     assert_eq!(Some(&b.app.at()), b.app.diff.hunks.last());
     assert_eq!(b.app.review_status().unwrap(), "hunk 2/2  viewed 0/2");
     press(&mut b.app, KeyCode::Char('m'), NONE);
-    assert_eq!(b.app.message, "viewed");
+    assert_eq!(b.app.review_status().unwrap(), "hunk 2/2  viewed 1/2");
     closed(&mut sitting, b);
     let b = sitting.open(branch(ys.b(), "other", true)).unwrap();
     assert_eq!(

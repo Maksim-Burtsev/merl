@@ -49,7 +49,7 @@ wait That is all of merl
 │                            │45     def remove(self, note_id: int) -> bool:
 │                            │46         """Delete the note with this id and report whether it existed."""
 │                            │47         keep = [note for note in self.notes if note.id != note_id]
-└────────────────────────────┘48         if len(keep) == len(self.notes):
+└ 6 files · +138 −23 ────────┘48         if len(keep) == len(self.notes):
 ╭ Tutor ✓ done ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ That is all of merl. Everything else is a VS Code habit. `q` quits.                                                                                                                   │
 ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

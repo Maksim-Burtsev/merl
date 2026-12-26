@@ -110,10 +110,10 @@ fn viewed_marks_follow_the_walk_the_key_and_the_disk() {
     assert_eq!(viewed(&a).len(), a.review.as_ref().unwrap().files.len());
 
     press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
-    assert_eq!(a.message, "not viewed");
+    assert_eq!(a.message, "", "the tick and the counter say it (#1690)");
     assert!(!a.viewed.contains_key(Path::new("tail")));
     press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
-    assert_eq!(a.message, "viewed");
+    assert_eq!(a.message, "");
     assert_eq!(
         a.viewed[Path::new("tail")],
         0x5634_7619_43bd_e994,
@@ -292,7 +292,6 @@ fn viewed_marks_outlive_the_session_and_a_changed_file_loses_its_tick() {
         "the next listing brings `feature`'s review back"
     );
     press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
-    assert_eq!(a.message, "not viewed");
     let a = review_start(&dir, None);
     assert_eq!(
         marks(&a),
@@ -661,6 +660,24 @@ fn a_skipped_file_changed_since_the_order_s_commit_loses_its_robot() {
 }
 
 #[test]
+fn m_moves_the_tick_and_the_counter_and_leaves_no_notice() {
+    let (dir, mut a) = review_app("viewedquiet");
+    let m = |a: &mut App| {
+        press(a, KeyCode::Char('m'), KeyModifiers::NONE);
+        (a.viewed.len(), a.review_status(), a.message.clone())
+    };
+    let status = |v: usize| Some(format!("hunk 1/1  viewed {v}/5"));
+    assert_eq!(m(&mut a), (1, status(1), String::new()));
+    assert_eq!(m(&mut a), (0, status(0), String::new()));
+    a.jump_to(&dir.join("src/keep.rs"), 1);
+    a.focus = Focus::Tree;
+    a.tree.reveal(Path::new("tail"));
+    assert_eq!(m(&mut a), (1, None, String::new()), "only the panel's tick");
+    assert_eq!(m(&mut a), (0, None, String::new()));
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
 fn the_status_counts_the_ticked_stops_and_reads_all_of_them_after_the_walk() {
     let (dir, _) = review_app("viewedcount");
     let order = "# commit 1\nskip src/a.rs\ncrlf.txt\ngone\nnew\ntail\n";
@@ -874,7 +891,7 @@ fn a_viewed_store_that_cannot_be_read_is_not_taken_for_an_empty_one() {
     );
     assert_eq!(marks(&a), (vec![], vec![]));
     press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
-    assert_eq!(a.message, "viewed", "said once");
+    assert_eq!(a.message, "", "said once");
     std::fs::write(dir.join("zz.txt"), "z\n").unwrap();
     let fresh = a.review.as_ref().unwrap().refresh(&a.root).unwrap();
     a.review_refreshed(fresh);

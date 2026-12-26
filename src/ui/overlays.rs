@@ -209,13 +209,7 @@ fn tree_block(app: &App, theme: &Theme, area: Rect, base: Style) -> Block<'stati
             .fold((0, 0), |(a, d), f| (a + f.added, d + f.deleted));
         let n = r.files.len();
         let s = crate::app::plural(n);
-        let notes = app.notes.list.len();
-        let notes = match notes {
-            0 => String::new(),
-            1 => " \u{b7} 1 note".to_owned(),
-            k => format!(" \u{b7} {k} notes"),
-        };
-        let totals = format!(" {n} file{s} \u{b7} +{added} \u{2212}{deleted}{notes} ");
+        let totals = format!(" {n} file{s} \u{b7} +{added} \u{2212}{deleted} ");
         if wrap::width(&totals) <= area.width.saturating_sub(2) as usize {
             block = block.title_bottom(Span::styled(totals, base.fg(theme.ghost_fg)));
         }

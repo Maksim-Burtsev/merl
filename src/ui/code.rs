@@ -891,8 +891,14 @@ fn pinned_lines<'a>(app: &'a App, theme: &Theme, base: Style, gutter_w: usize) -
                 && ellipsis_in_view(app, text, before, after);
             let syntax = app.buf.hl.get(p).map_or(&[][..], Vec::as_slice);
             let g = band.fg(theme.gutter_fg);
-            let num = format!("{:>w$} ", p + 1, w = gutter_w - 1);
-            let mut row = vec![Span::styled(num, g)];
+            let num = format!("{:>w$}", p + 1, w = gutter_w - 1);
+            let added = app.review.is_some() && app.diff.marks.get(&p) == Some(&Mark::Added);
+            let mark = if added {
+                Span::styled("\u{258e}", g.fg(Color::Green))
+            } else {
+                Span::styled(" ", g)
+            };
+            let mut row = vec![Span::styled(num, g), mark];
             if before {
                 row.push(Span::styled("\u{2039}", g));
             }
