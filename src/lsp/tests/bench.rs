@@ -1,6 +1,7 @@
 use super::{LONG, Scratch};
 use crate::lsp::{Failed, Launch, Place, Ready, Server, cargo_package, language_id, root, wire};
-use crate::servers::{Machine, cargo_workspace};
+use crate::servers::{Found, Machine, cargo_workspace, find, language};
+use crate::theme::ServerSetting;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -122,7 +123,6 @@ struct Job {
     cmd: Vec<String>,
     env: Vec<(String, String)>,
     options: Value,
-    settings: Value,
     quiescent: bool,
     pause_ms: u64,
     cursors: Vec<(String, usize, usize)>,
@@ -151,12 +151,12 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
         return;
     };
     let job: Job = serde_json::from_str(job.to_str().unwrap()).unwrap();
-    let launch = || Launch {
+    let launch = |settings| Launch {
         command: PathBuf::from(&job.cmd[0]),
         args: job.cmd[1..].iter().map(OsString::from).collect(),
         env: job.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
         options: job.options.clone(),
-        settings: job.settings.clone(),
+        settings,
         ready: if job.quiescent {
             Ready::Quiescent
         } else {
@@ -181,9 +181,16 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
             cargo_said.entry(p.clone()).or_insert_with(ask).clone()
         });
         let root = root(&file, id, &job.top, servers.keys(), said.as_deref());
-        let server = servers
-            .entry(root.clone())
-            .or_insert_with(|| Server::start(launch(), &root, job.log.clone()));
+        let server = servers.entry(root.clone()).or_insert_with(|| {
+            let lang = language(&file, &text).unwrap();
+            let mut machine = machine.clone();
+            let command = ServerSetting::Command(job.cmd.join(" "));
+            machine.config.insert(lang.key.to_owned(), command);
+            let Found::Server(found) = find(lang, &root, &machine) else {
+                panic!("merl finds no {:?}", job.cmd);
+            };
+            Server::start(launch(found.settings), &root, job.log.clone())
+        });
         std::thread::sleep(Duration::from_millis(job.pause_ms));
         let (took, places) = press(server, &file, &text, *line, *col);
         (took, places, root, begun.elapsed().as_micros())
@@ -204,10 +211,10 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
         }
     }
     for cursor in unanswered {
-        let (_, places, _, since) = ask(cursor);
+        let (_, places, root, since) = ask(cursor);
         let (name, line, col) = cursor;
         let row = json!({
-            "file": name, "line": line, "col": col, "late": true, "places": places,
+            "file": name, "line": line, "col": col, "root": root, "late": true, "places": places,
             "since_start_us": since,
         });
         writeln!(out, "{row}").unwrap();

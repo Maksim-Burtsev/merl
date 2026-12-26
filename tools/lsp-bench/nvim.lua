@@ -8,15 +8,26 @@ for _, kv in ipairs(job.env) do
 end
 local capabilities = vim.lsp.protocol.make_client_capabilities()
 capabilities.experimental = { serverStatusNotification = job.quiescent }
+local function configured(section)
+  local value = section and job.settings
+  for key in (section or ''):gmatch('[^.]+') do
+    value = type(value) == 'table' and value[key]
+  end
+  return value or vim.NIL
+end
 local config = {
   name = 'lsp-bench',
   cmd = job.cmd,
   cmd_env = env,
   root_dir = job.top,
   init_options = job.options,
-  settings = type(job.settings) == 'table' and job.settings or nil,
   capabilities = capabilities,
   handlers = {
+    ['workspace/configuration'] = function(_, params)
+      return vim.tbl_map(function(item)
+        return configured(item.section)
+      end, params.items)
+    end,
     ['experimental/serverStatus'] = function(_, status)
       if status.quiescent then
         quiet = true
@@ -28,14 +39,19 @@ local begun = vim.uv.hrtime()
 local function us(since)
   return math.floor((vim.uv.hrtime() - since) / 1000)
 end
+local function pause()
+  vim.wait(job.pause_ms, function()
+    return false
+  end)
+end
 local function open(c)
-  vim.cmd.edit(vim.fn.fnameescape(job.top .. '/' .. c[1]))
+  local path = job.top .. '/' .. c[1]
+  if vim.api.nvim_buf_get_name(0) ~= path then
+    vim.cmd.edit(vim.fn.fnameescape(path))
+  end
   local buf = vim.api.nvim_get_current_buf()
   local client = vim.lsp.get_client_by_id(vim.lsp.start(config, { bufnr = buf }))
   return client, function()
-    vim.wait(job.pause_ms, function()
-      return false
-    end)
     local start = vim.uv.hrtime()
     vim.wait(180000, function()
       return client.initialized and quiet
@@ -56,14 +72,17 @@ local function write(c, client, row)
 end
 local unanswered = {}
 for _, c in ipairs(job.cursors) do
+  pause()
   local client, ask = open(c)
   local first, result, since, nothing = ask()
+  pause()
   write(c, client, { first_us = first, again_us = ask(), result = result, since_start_us = since })
   if nothing then
     table.insert(unanswered, c)
   end
 end
 for _, c in ipairs(unanswered) do
+  pause()
   local client, ask = open(c)
   local _, result, since = ask()
   write(c, client, { late = true, result = result, since_start_us = since })
