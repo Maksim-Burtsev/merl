@@ -2126,6 +2126,68 @@ fn clangd_is_told_where_the_compile_commands_are_and_the_status_says_nothing_mor
 }
 
 #[test]
+fn the_next_d_restarts_clangd_once_the_compile_commands_it_started_with_are_not_these() {
+    let (dir, a) = project_app(
+        "served-c-restart",
+        &[("src/main.c", "x\n"), ("m.py", "x\n")],
+    );
+    let bin = dir.with_extension("bin");
+    let (mut machine, log) = stand_in::as_server(&bin, &json!({}), ("c", "clangd"));
+    let command = machine.config["c"].clone();
+    machine.config.insert("python".to_owned(), command);
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let outside = dir.with_extension("sdk").join("stdio.h");
+    let ask = |servers: &mut Servers, file: &Path| {
+        let Ok(asking) = servers.ask(file, "x\n".into(), (0, 0), "x".into(), false) else {
+            panic!("no server for {}", file.display());
+        };
+        drop(asking.asked.answer.recv_timeout(Duration::from_secs(30)));
+        (pids(&log).len(), asking.lacking.is_some())
+    };
+    let told = || {
+        let all = got(&log);
+        let last = all.iter().rfind(|m| m["method"] == "initialize").unwrap();
+        last["params"]["initializationOptions"].clone()
+    };
+    let write = |folder: &str| {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("compile_commands.json"), "[]").unwrap();
+    };
+    let main = dir.join("src/main.c");
+    assert_eq!(ask(&mut servers, &main), (1, true));
+    let mut started = 1;
+    for (folder, by_itself) in [
+        ("out", false),
+        ("cmake-build-debug", false),
+        ("build", true),
+        ("", true),
+    ] {
+        write(folder);
+        servers.show(&main, "x\n".into(), Instant::now());
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(pids(&log).len(), started, "{folder}: only shown");
+        let before = pids(&log)[started - 1];
+        assert_eq!(ask(&mut servers, &main), (started + 1, false), "{folder}");
+        until(|| !alive(before));
+        let path = json!({ "compilationDatabasePath": dir.join(folder) });
+        assert_eq!(told(), if by_itself { Value::Null } else { path });
+        write(folder);
+        assert_eq!(ask(&mut servers, &main).0, started + 1, "written again");
+        std::fs::remove_file(dir.join(folder).join("compile_commands.json")).unwrap();
+        assert_eq!(ask(&mut servers, &main), (started + 2, true), "deleted");
+        assert_eq!(told(), Value::Null);
+        started += 2;
+    }
+    write("out");
+    assert_eq!(ask(&mut servers, &outside), (started + 1, false));
+    let python = dir.join("m.py");
+    assert_eq!(ask(&mut servers, &python).0, started + 2);
+    std::fs::remove_dir_all(dir.join("out")).unwrap();
+    assert_eq!(ask(&mut servers, &python).0, started + 2, "not C's");
+    drop(a);
+}
+
+#[test]
 fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_opens_it() {
     let (dir, mut a) = project_app(
         "served-go",

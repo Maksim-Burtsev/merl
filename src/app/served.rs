@@ -37,6 +37,7 @@ struct Running {
     root: PathBuf,
     name: String,
     borrowed: Option<Borrowed>,
+    compile_commands: Option<PathBuf>,
     lacking: fn(root: &Path, file: &Path) -> Option<&'static str>,
     server: lsp::Server,
     asked: Instant,
@@ -193,19 +194,21 @@ impl Servers {
             let known = known.map(|(_, root)| root);
             lsp::root(path, language.key, &self.top, known, cargo_said.as_deref())
         } else {
-            let ours =
-                (0..self.running.len()).filter(|&i| self.running[i].language == language.key);
-            if let Some(latest) = ours.max_by_key(|&i| self.running[i].asked) {
-                return Ok(Some(latest));
-            }
-            match self.last_stopped.get(language.key) {
-                Some(root) if asked => root.clone(),
-                _ => return Ok(None),
+            let ours = self.running.iter().filter(|r| r.language == language.key);
+            let latest = ours.max_by_key(|r| r.asked).map(|r| &r.root);
+            let stopped = || self.last_stopped.get(language.key).filter(|_| asked);
+            match latest.or_else(stopped) {
+                Some(root) => root.clone(),
+                None => return Ok(None),
             }
         };
         let same = |r: &Running| r.language == language.key && r.root == root;
+        let compile_commands = (language.compile_commands)(&root);
         if let Some(i) = self.running.iter().position(same) {
-            return Ok(Some(i));
+            if !asked || self.running[i].compile_commands == compile_commands {
+                return Ok(Some(i));
+            }
+            self.retire(i);
         }
         let key = (language.key, root);
         if self.idle.contains(&key) {
@@ -242,6 +245,7 @@ impl Servers {
         self.running.push(Running {
             language: key.0,
             lacking: language.lacking,
+            compile_commands,
             root: key.1,
             name,
             borrowed: found.borrowed,
