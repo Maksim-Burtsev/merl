@@ -42,7 +42,7 @@ Or take a prebuilt binary for macOS (arm64) or Linux (x86_64, arm64) from the
 [releases](https://github.com/Maksim-Burtsev/merl/releases):
 
 ```sh
-curl -fsSL https://github.com/Maksim-Burtsev/merl/releases/latest/download/merl-aarch64-apple-darwin.tar.gz | tar xz
+curl -fsSL https://github.com/Maksim-Burtsev/merl/releases/latest/download/merl-aarch64-apple-darwin.tar.gz | tar xz merl
 sudo mv merl /usr/local/bin/
 ```
 

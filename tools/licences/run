@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+import json
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import textwrap
+import zlib
+from pathlib import Path
+
+USAGE = """usage: tools/licences/run TARGET    print the licences of what merl's binary for TARGET holds
+       tools/licences/run --check   fail when a crate of any release target has no licence text
+       tools/licences/run --selftest
+
+A text a crate should carry and does not goes into tools/licences/CRATE-VERSION/, copied from its
+repository."""
+
+ROOT = Path(__file__).resolve().parents[2]
+KEPT = ROOT / "tools/licences"
+LICENCE = re.compile(r"\.?(un)?licen[cs]e|copying", re.I)
+NOTICE = re.compile(r"licen[cs]e|copying|notice|copyright|authors", re.I)
+NOT_BUILT = {"tests", "scripts", "node_modules"}
+TERMS = re.compile(
+    r"permission is hereby granted|permission to use, copy, modify|redistribution and use in source"
+    r"|terms and conditions for use, reproduction|each contributor hereby grants you|subject to the following restrictions"
+    r"|released into the public domain|affirmer hereby",
+    re.I,
+)
+
+
+def cargo(*args):
+    return subprocess.run(["cargo", *args], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def read(path):
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def release_targets(workflow):
+    return re.findall(r"^ +(?:- )?target: +[\"']?([\w.-]+)", workflow, re.M)
+
+
+def shipped(target):
+    triple = target.split(".")[0]
+    tree = cargo("tree", "--locked", "-e", "normal,no-proc-macro", "--target", triple, "--prefix", "none", "-f", "{p}")
+    crates = {tuple(line.split()[:2]) for line in tree.splitlines() if not line.startswith("merl ")}
+    return {(name, version.removeprefix("v")) for name, version in crates}
+
+
+def folders():
+    packages = json.loads(cargo("metadata", "--locked", "--format-version", "1"))["packages"]
+    return {(p["name"], p["version"]): Path(p["manifest_path"]).parent for p in packages}
+
+
+def own_texts(folder):
+    files = sorted(f for f in folder.rglob("*") if f.is_file())
+    parts = {f: f.relative_to(folder).parts for f in files}
+    found = [f for f in files if any(map(NOTICE.search, parts[f])) and not NOT_BUILT & set(parts[f])]
+    licences = [read(f) for f in found if LICENCE.match(parts[f][0])]
+    return [read(f) for f in found], licences
+
+
+def crate_texts(crates, folder_of, kept_in=KEPT):
+    texts, missing = [], []
+    for name, version in sorted(crates):
+        own, licences = own_texts(folder_of[name, version])
+        kept = [read(f) for f in sorted((kept_in / f"{name}-{version}").glob("*"))]
+        if not any(TERMS.search(" ".join(text.split())) for text in licences + kept):
+            missing.append(f"{name} {version}")
+        texts += [(f"{name} {version}", text) for text in own + kept]
+    return texts, missing
+
+
+def syntax_texts(packed):
+    data = zlib.decompress(packed)
+    at = 0
+
+    def number(kind):
+        nonlocal at
+        value = struct.unpack_from(kind, data, at)[0]
+        at += struct.calcsize(kind)
+        return value
+
+    def string():
+        nonlocal at
+        size = number("<Q")
+        at += size
+        return data[at - size : at].decode()
+
+    def licences():
+        texts = []
+        for _ in range(number("<Q")):
+            number("<I")
+            text = string()
+            texts.append((string(), text))
+        return texts
+
+    syntaxes, _themes = licences(), licences()
+    if at != len(data):
+        sys.exit("two-face changed the layout of acknowledgements_full.bin")
+    return syntaxes
+
+
+def theme_licences():
+    files = {f.name for f in (ROOT / "themes").glob("LICENSE-*")}
+    linked = set(re.findall(r"\(\.\./themes/(LICENSE-[\w.-]+)\)", read(ROOT / "docs/themes.md")))
+    if files != linked:
+        sys.exit(f"in only one of themes/ and docs/themes.md: {', '.join(sorted(files ^ linked))}")
+    return [ROOT / "themes" / name for name in sorted(files)]
+
+
+def bundled_texts(folder_of):
+    two_face = next(folder for (name, _), folder in folder_of.items() if name == "two-face")
+    ours = [*theme_licences(), ROOT / "queries/LICENSE", ROOT / "typeshed/LICENSE"]
+    syntaxes = syntax_texts((two_face / "generated/acknowledgements_full.bin").read_bytes())
+    return syntaxes + [(str(f.relative_to(ROOT)), read(f)) for f in ours]
+
+
+def listing(texts):
+    groups = {}
+    for owner, text in texts:
+        owners, _ = groups.setdefault(" ".join(text.split()), ([], text.strip("\n")))
+        if owner not in owners:
+            owners.append(owner)
+    rule = "=" * 80
+    out = ["merl's own licence is in LICENSE. These are the licences of the crates, grammars, syntaxes,\n"
+           "themes, queries and type stubs its binary holds, each text once, under the names of\n"
+           "everything that carries it."]
+    for owners, text in groups.values():
+        names = textwrap.fill(", ".join(owners), 80, break_long_words=False, break_on_hyphens=False)
+        out.append(f"{rule}\n{names}\n{rule}\n\n{text}")
+    return "\n\n".join(out) + "\n"
+
+
+def selftest():
+    text = "Permission is hereby granted " * 20
+    crates = {
+        "whole": {"LICENSE-MIT": text, "AUTHORS": "its authors", "vendored/COPYING": "of the vendored code",
+                  "scripts/COPYING": "of a script", "node_modules/x/LICENSE": "of a tool"},
+        "stub": {"LICENSE": "../LICENSE"},
+        "pointer": {"COPYING": "Licensed under the MIT license, see LICENSE-MIT. " * 40},
+        "mpl-notice": {"LICENSE": "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0."},
+        "in-a-folder": {"LICENSE": "see .licenses", ".licenses/MIT": text},
+        "only-vendored": {"THIRD_PARTY_LICENSES/x/LICENSE": text},
+        "none": {"src/lib.rs": text},
+        "only-in-tests": {"tests/fonts/LICENSE": text},
+        "only-authors": {"AUTHORS": text},
+        "kept": {},
+        "kept-empty": {},
+        "KEPT/whole-1.0.0": {"LICENSE-syntax": "of a syntax"},
+        "KEPT/kept-1.0.0": {"LICENSE": text + "kept"},
+        "KEPT/kept-empty-1.0.0": {"LICENSE": ""},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, files in crates.items():
+            (Path(tmp) / name).mkdir(parents=True)
+            for file, body in files.items():
+                path = Path(tmp) / name / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body)
+        folder_of = {(name, "1.0.0"): Path(tmp) / name for name in crates if "/" not in name}
+        texts, missing = crate_texts(set(folder_of), folder_of, Path(tmp) / "KEPT")
+    lacking = ["kept-empty", "mpl-notice", "none", "only-authors", "only-in-tests", "only-vendored", "pointer", "stub"]
+    assert missing == [f"{name} 1.0.0" for name in lacking], missing
+    whole = [t for owner, t in texts if owner == "whole 1.0.0"]
+    assert whole == ["its authors", text, "of the vendored code", "of a syntax"], whole
+    assert ("kept 1.0.0", text + "kept") in texts, texts
+
+    page = listing([("a 1", "one\n text"), ("b 2", "one text"), ("c 3", "two")])
+    assert page.count("one\n text") == 1 and "\na 1, b 2\n" in page and "\nc 3\n" in page, page
+    assert "one text" not in page, page
+
+    def packed(*licences):
+        fields = [struct.pack("<IQ", 1, len(t)) + t + struct.pack("<Q", len(path)) + path for t, path in licences]
+        return struct.pack("<Q", len(licences)) + b"".join(fields)
+
+    syntaxes, themes = packed((b"text", b"syntaxes/a"), (b"other", b"syntaxes/b")), packed((b"text", b"themes/c"))
+    read_back = syntax_texts(zlib.compress(syntaxes + themes))
+    assert read_back == [("syntaxes/a", "text"), ("syntaxes/b", "other")], read_back
+    try:
+        syntax_texts(zlib.compress(syntaxes + themes + b"\0"))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("a longer dump is read as if nothing changed")
+
+    targets = release_targets("  - target: a-b # x\n    os: x\n  - os: y\n    target: 'c-d.2.17'\n    target: ${{ m.t }}\n")
+    assert targets == ["a-b", "c-d.2.17"], targets
+    print("licences: selftest passed")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(USAGE)
+    if sys.argv[1] == "--selftest":
+        selftest()
+        return
+    checking = sys.argv[1] == "--check"
+    targets = release_targets(read(ROOT / ".github/workflows/release.yml")) if checking else [sys.argv[1]]
+    folder_of = folders()
+    crates = set().union(*map(shipped, targets))
+    texts, missing = crate_texts(crates, folder_of)
+    if missing:
+        sys.exit(f"no licence text in: {', '.join(missing)}\n"
+                 "copy one from the crate's repository into tools/licences/CRATE-VERSION/")
+    page = listing(texts + bundled_texts(folder_of))
+    if not checking:
+        sys.stdout.write(page)
+        return
+    unneeded = sorted({f.name for f in KEPT.iterdir() if f.is_dir()} - {f"{n}-{v}" for n, v in crates})
+    if unneeded:
+        sys.exit(f"no release target has these versions any more: {', '.join(unneeded)}\n"
+                 "in tools/licences, move the texts to the version that ships, or remove them with the crate")
+    print(f"licences: {len(crates)} crates over {len(targets)} targets, each with its text")
+
+
+main()

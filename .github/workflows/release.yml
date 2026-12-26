@@ -19,6 +19,8 @@ jobs:
           [ "$tag" = "$cargo" ] || { echo "tag v$tag but Cargo.toml says $cargo"; exit 1; }
           grep -q "^## \[$tag\]" CHANGELOG.md || { echo "CHANGELOG.md has no ## [$tag] section"; exit 1; }
           test -f "docs/releases/$tag.md" || { echo "docs/releases/$tag.md is missing"; exit 1; }
+      - name: Every crate has its licence text
+        run: tools/ci-local licences
       - name: Create the release from docs/releases
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -45,9 +47,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - run: tools/licences/run ${{ matrix.target }} > LICENSE-THIRD-PARTY.txt
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: merl
+          include: LICENSE,LICENSE-THIRD-PARTY.txt
           target: ${{ matrix.target }}
           build-tool: ${{ matrix.build-tool }}
           tar: unix
@@ -61,11 +65,12 @@ jobs:
       - run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'merl-*-linux-gnu.tar.gz'
           for asset in merl-*-linux-gnu.tar.gz; do
-            tar xzf "$asset" merl
+            tar xzf "$asset" merl LICENSE LICENSE-THIRD-PARTY.txt
+            [ -s LICENSE ] && [ -s LICENSE-THIRD-PARTY.txt ] || { echo "$asset has an empty licence file"; exit 1; }
             max=$(readelf --version-info merl | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)
             echo "$asset needs $max"
             [ "$(printf '%s\n' GLIBC_2.17 "$max" | sort -V | tail -1)" = GLIBC_2.17 ] || { echo "$asset needs $max, above GLIBC_2.17"; exit 1; }
-            rm merl
+            rm merl LICENSE LICENSE-THIRD-PARTY.txt
           done
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
