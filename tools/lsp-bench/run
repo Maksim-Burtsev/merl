@@ -151,8 +151,9 @@ def drawable(line, lang):
     text, words = code(line, lang), []
     for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", text):
         before = text[:m.start()] if lang == "bash" else ""
-        if re.search(r"\$\{?[#!]?$", before) or m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit() \
-                and not re.search(r"(^|\s)--?$", before):
+        if re.search(r"(^|\s)-[^\s=]*$", before):
+            continue
+        if re.search(r"\$\{?[#!]?$", before) or m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit():
             words.append(m)
     return words
 
@@ -470,6 +471,9 @@ def selftest():
     assert words('echo "$file" "${type}" $id') == ["file", "type", "id"], "a parameter named like a command is drawn"
     assert words("n=$((total-count)) && my-fn") == ["n", "total", "count", "my", "fn"], \
         "only a - that starts a word is an option's"
+    assert [words(line) for line in ("git diff --name-only a_ref", "grep --exclude-dir=node_modules x", "f -I$DIR/inc y",
+                                     "f --a-b=c-d")] == [["a_ref"], ["node_modules", "x"], ["f", "y"], ["f", "c", "d"]], \
+        "of a word that starts with -, only what follows its = is drawn (#1852)"
     assert code("echo '$x' `get_v $p`", "bash").split() == ["echo"], "no expansion in single quotes or backticks"
     assert [code(line, "bash") for line in ("foo|# c", "(# c")] == ["foo|", "("], "a comment starts after | or ("
     assert words("printf $'a\\'b' my_fn 'c' other_fn") == ["my_fn", "other_fn"], "$'...' has escapes in bash"
