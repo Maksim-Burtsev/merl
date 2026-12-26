@@ -307,6 +307,91 @@ fn a_server_that_answers_with_the_whole_declaration_is_on_itself_on_the_first_li
 }
 
 #[test]
+fn a_shell_function_answered_whole_is_landed_on_at_its_name() {
+    let code = "make() { make; }
+
+function other {
+    other
+}
+foo-bar() (
+  foo-bar
+)
+x=${x:-2}
+other
+";
+    let (one_line, keyword) = (((0, 0), (0, 16)), ((2, 0), (4, 1)));
+    let (hyphen, variable) = (((5, 0), (7, 1)), ((8, 0), (8, 9)));
+    for (what, at, (from, to), lands, said) in [
+        (
+            "a call after `function`",
+            (3, 4),
+            keyword,
+            (2, 9),
+            "other: via",
+        ),
+        (
+            "a recursive call on the first line",
+            (0, 9),
+            one_line,
+            (0, 0),
+            "make: via",
+        ),
+        (
+            "the name in the definition",
+            (0, 2),
+            one_line,
+            (0, 2),
+            "make: no definition",
+        ),
+        (
+            "the name after `function`",
+            (2, 11),
+            keyword,
+            (2, 11),
+            "other: no definition",
+        ),
+        (
+            "a part of a hyphenated name",
+            (6, 7),
+            hyphen,
+            (5, 0),
+            "bar: via",
+        ),
+        (
+            "a part of it in the definition",
+            (5, 5),
+            hyphen,
+            (5, 5),
+            "bar: no definition",
+        ),
+        (
+            "a variable in its own assignment",
+            (8, 5),
+            variable,
+            (8, 5),
+            "x: no definition",
+        ),
+        (
+            "an answer without the word",
+            (9, 0),
+            ((2, 0), (2, 0)),
+            (2, 0),
+            "other: via",
+        ),
+    ] {
+        let tag = format!("served-shell-name-{}-{}", at.0, at.1);
+        let (dir, mut a) = project_app(&tag, &[("b.sh", code)]);
+        a.no_external();
+        let b = uri(&dir.join("b.sh"));
+        let on = definition(&from_to(&b, from, to));
+        serve_as(&mut a, &on, ("bash", "bash-language-server"));
+        d_at(&mut a, "b.sh", at.0, at.1);
+        assert_eq!((a.line, a.col), lands, "{what}");
+        assert!(a.message.starts_with(said), "{what}: {}", a.message);
+    }
+}
+
+#[test]
 fn a_press_while_the_server_loads_is_held_and_lands_when_it_answers() {
     let (dir, mut a, _) = served("loading", &json!({}));
     let b = uri(&dir.join("b.py"));

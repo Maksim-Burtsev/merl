@@ -506,6 +506,13 @@ def selftest():
             "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": end}}}}, top, ends=True)
         assert [span(7), span(1)] == [[("é.rs", 0, 4, (0, 10))], [("é.rs", 0, 4, (0, 4))]], \
             "a place's end in bytes, never before its start, for merl's rule on the cursor's line"
+        with open(os.path.join(top, "b.sh"), "w", encoding="utf-8") as f:
+            f.write("make() { make; }\nfunction foo-bar {\n  foo-bar\n}\nx=${x:-2}\n")
+        named = lambda cursor, *place: pressed.at_shell_names([("b.sh", *place)], top, ("b.sh", *cursor))[0][1:]
+        assert [named((0, 9), 0, 0, (0, 16)), named((2, 6), 1, 0, (3, 1)), named((4, 5), 4, 0, (4, 9)),
+                named((2, 2), 1, 0, (1, 0))] == [
+            (0, 0, (0, 4)), (1, 9, (1, 16)), (4, 0, (4, 9)), (1, 0, (1, 0))], \
+            "merl lands on a shell function's name inside the whole function answered, never inside a variable's (#1834)"
     pressed.selftest()
     interface = "/tmp/sourcekit-lsp/GeneratedInterfaces/{}/Swift.String.swiftinterface"
     assert short(interface.format(4852), "/p") == short(interface.format(1907), "/p"), \
@@ -811,6 +818,8 @@ def judged(rows, top, ref_rows, ref_top, below=frozenset()):
     for ref in ref_rows:
         row = mine.get((ref["file"], ref["line"], ref["col"]), {"said": "not played"})
         got, want = places(row, top), places(ref, ref_top, ends=True)
+        if language_id(os.path.join(ref_top, ref["file"])) == "shellscript":
+            want = pressed.at_shell_names(want, ref_top, (ref["file"], ref["line"], ref["col"]))
         kind, cause = pressed.compare({**row, "file": ref["file"], "line": ref["line"], "col": ref["col"]}, got, want)
         erred = "error" in (ref.get("result") or {}) and not want
         if erred and row.get("outcome") == "failed":

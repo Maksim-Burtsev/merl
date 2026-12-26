@@ -21,6 +21,7 @@ TITLE = re.compile(r"\u250c[^\u2500\u2510]*: via ")
 FILES = re.compile(r"\u250cFiles \(")
 TAG = re.compile(r"\s*(recently opened|file results)$")
 ROW = re.compile(r"^ +(\d+)  ")
+SHELL_FUNCTION = re.compile(rb"(function[ \t]+)?([^ \t(]+)[ \t]*(\()?")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
         (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
@@ -114,6 +115,20 @@ def source_line(path, line):
 def covers(place, cursor):
     end = place[3] if len(place) > 3 else place[1:3]
     return place[:2] == cursor[:2] and place[2] <= cursor[2] and cursor[1:] <= end
+
+
+def at_shell_names(places, top, cursor):
+    here = (source_line(os.path.join(top, cursor[0]), cursor[1]) or "").encode()
+    word = re.match(rb"\w+", here[cursor[2]:])
+    out = []
+    for p in places:
+        path, line, col, end = p
+        text = (source_line(os.path.join(top, path), line) or "").encode()
+        m = SHELL_FUNCTION.match(text[col:end[1] if end[0] == line else None])
+        if word and m and (m[1] or m[3]) and re.search(rb"\b%s\b" % word[0], m[2]):
+            p = (path, line, col + m.start(2), (line, col + m.end(2)))
+        out.append(p)
+    return out
 
 
 def by_merl_s_rule(places, cursor):

@@ -7,6 +7,7 @@ use super::served::{Asking, Refused, Servers};
 use super::{
     App, Arc, Buffer, CMode, Duration, HashMap, Instant, KeyCode, KeyEvent, KeyModifiers, Kind,
     Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, buffer, git, search,
+    whole_at,
 };
 use crate::d_count::{Outcome, Pressed};
 use crate::lsp::Failed;
@@ -337,6 +338,9 @@ impl App {
         let mut on_itself = false;
         for mut p in places {
             p.path = asking.in_worktree(p.path);
+            if asking.answered_with_whole_functions() {
+                self.narrow_to_the_name(&asking.word, &mut p);
+            }
             if p.path == asking.path && p.covers(asking.at) {
                 on_itself = true;
             } else if !found.iter().any(|f| f.path == p.path && f.line == p.line) {
@@ -369,6 +373,20 @@ impl App {
                 ..Told::served(Outcome::List, name, said)
             },
         })
+    }
+
+    fn narrow_to_the_name(&self, word: &str, p: &mut crate::lsp::Place) {
+        let shown = p.path.strip_prefix(&self.root).unwrap_or(&p.path);
+        let line = self.file_line(shown, p.line).unwrap_or_default();
+        let end = if p.end.0 == p.line {
+            p.end.1
+        } else {
+            line.len()
+        };
+        let name = (line.get(p.col..end)).and_then(|answer| shell_function_name(answer, word));
+        if let Some(name) = name {
+            (p.col, p.end) = (p.col + name.start, (p.line, p.col + name.end));
+        }
     }
 
     fn served_item(&self, p: &crate::lsp::Place) -> PickItem {
@@ -647,6 +665,18 @@ impl App {
         }
         changed
     }
+}
+
+fn shell_function_name(answer: &str, word: &str) -> Option<std::ops::Range<usize>> {
+    let after_keyword = (answer.strip_prefix("function"))
+        .filter(|rest| rest.starts_with([' ', '\t']))
+        .map(str::trim_start);
+    let named = after_keyword.unwrap_or(answer);
+    let len = named.find([' ', '\t', '(']).unwrap_or(named.len());
+    let (name, rest) = named.split_at(len);
+    let function = after_keyword.is_some() || rest.trim_start().starts_with('(');
+    let start = answer.len() - named.len();
+    (function && whole_at(name, word, "").is_some()).then_some(start..start + len)
 }
 
 fn naming(message: &str, name: &str) -> Option<(String, std::ops::Range<usize>)> {
