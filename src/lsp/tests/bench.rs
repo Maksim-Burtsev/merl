@@ -95,7 +95,7 @@ fn play(group: &Group, n: usize) -> Vec<String> {
             .unwrap();
         let got: Vec<_> = match asked.answer.recv_timeout(LONG) {
             Ok(Ok(places)) => places.iter().map(|p| landed(p, &root, &outside)).collect(),
-            Ok(Err(Failed)) => vec![(FAILED.to_owned(), 0, 0)],
+            Ok(Err(Failed(_))) => vec![(FAILED.to_owned(), 0, 0)],
             Err(e) => {
                 wrong.push(format!("{} / {}: no answer, {e}", group.name, cursor.name));
                 continue;

@@ -54,7 +54,7 @@ impl Place {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Failed;
+pub struct Failed(pub String);
 
 pub struct Asked {
     pub answer: Receiver<Result<Vec<Place>, Failed>>,
@@ -82,6 +82,10 @@ pub struct Server {
 
 impl Server {
     pub fn start(launch: Launch, root: &Path, log: PathBuf) -> Self {
+        Self::holding(Docs::default(), launch, root, log)
+    }
+
+    fn holding(docs: Docs, launch: Launch, root: &Path, log: PathBuf) -> Self {
         let paths = Paths {
             root: root.to_path_buf(),
             real_root: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
@@ -93,7 +97,7 @@ impl Server {
             log,
             state: Arc::new(Mutex::new(State::Loading)),
             running: None,
-            parked: Docs::default(),
+            parked: docs,
             refused: None,
             died: None,
             next_id: FIRST_REQUEST,
@@ -117,6 +121,12 @@ impl Server {
             && worker::get(&self.state) != State::Down
         {
             drop(self.parked.show(self.paths.doc(path, text)));
+        }
+    }
+
+    pub fn leave(&mut self, path: &Path) {
+        if self.tell(Event::Leave(path.to_path_buf())).is_err() {
+            self.parked.leave(path);
         }
     }
 

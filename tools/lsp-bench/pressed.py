@@ -23,7 +23,8 @@ TAG = re.compile(r"\s*(recently opened|file results)$")
 ROW = re.compile(r"^ +(\d+)  ")
 SHELL_FUNCTION = re.compile(r"\s*(?:function\s+([^\s(){}]+)|([\w.:-]+)\s*\(\s*\))")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
-        ("no TypeScript for ", "died"), (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
+        ("no TypeScript for ", "died"), (" failed", "failed"), ("not in the build", "failed"),
+        ("no word", "no word"), ("deleted", "deleted"))
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
 OUT_OF_REACH = "the bench places a cursor only after printable ASCII and tabs"
 UNSCORED = ("out of the bench's reach", "on its own declaration")
@@ -251,6 +252,7 @@ def selftest():
             "get: via clangd, 2 declarations, no compile commands": "list", "get: via clangd, no compile commands": "jump",
             "pyright exited": "died", "no TypeScript for typescript-language-server": "died",
             "no TypeScript for typescript\u2026": "died", "get: pyright failed": "failed",
+            "err: not in the build (//go:build pprof)": "failed",
             "no language server for Go": "no server", "no word": "no word", "deleted": "deleted", "saved": "unread"}
     assert {s: outcome(s) for s in said} == said, "what merl said names the outcome its count file names"
     rows = (">", "src/a.py", "   7  def get(self):", "  19  def get(a, b,", "          c):", "/lib/b.pyi",
