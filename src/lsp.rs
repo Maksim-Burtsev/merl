@@ -54,7 +54,7 @@ impl Place {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Failed;
+pub struct Failed(pub String);
 
 pub struct Asked {
     pub answer: Receiver<Result<Vec<Place>, Failed>>,

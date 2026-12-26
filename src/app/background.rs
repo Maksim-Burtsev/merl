@@ -14,6 +14,7 @@ use crate::lsp::Failed;
 
 pub const SEARCHING_AFTER: Duration = Duration::from_millis(250);
 pub(super) const SEARCHING: &str = "searching…";
+const GOPLS_HAS_NO_PACKAGE: &str = "no package metadata for file ";
 
 type Warming = HashMap<Kind, Option<JoinHandle<Walked>>>;
 type AtBase = Option<(String, Box<App>)>;
@@ -300,9 +301,12 @@ impl App {
             let left = by.saturating_duration_since(Instant::now());
             let places = match asking.asked.answer.recv_timeout(left) {
                 Ok(Ok(places)) => places,
-                Ok(Err(Failed)) if asking.implementations => Vec::new(),
-                Ok(Err(Failed)) => {
-                    let said = format!("{}: {} failed", asking.word, asking.name);
+                Ok(Err(Failed(_))) if asking.implementations => Vec::new(),
+                Ok(Err(Failed(why))) => {
+                    let said = match self.build_line_that_leaves_it_out(&why) {
+                        Some(line) => format!("{}: not in the build ({line})", asking.word),
+                        None => format!("{}: {} failed", asking.word, asking.name),
+                    };
                     return Some(Told::served(Outcome::Failed, &asking.name, said));
                 }
                 Err(RecvTimeoutError::Timeout) => return None,
@@ -328,6 +332,20 @@ impl App {
                 }
             }
         }
+    }
+
+    fn build_line_that_leaves_it_out(&self, why: &str) -> Option<&str> {
+        if !why.starts_with(GOPLS_HAS_NO_PACKAGE) {
+            return None;
+        }
+        let line = (self.buf.lines.iter())
+            .take_while(|l| !l.starts_with("package "))
+            .find(|l| l.starts_with("//go:build "))?
+            .trim_end();
+        let any_file = std::path::Path::new("");
+        let holds = search::go_built(any_file, line, &self.go_build) == search::GoBuilt::Compiled;
+        let names_a_go_version = line.contains("go1.");
+        (!holds || names_a_go_version).then_some(line)
     }
 
     fn told_of(&self, asking: &Asking, places: Vec<crate::lsp::Place>) -> Option<Told> {

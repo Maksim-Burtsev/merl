@@ -792,7 +792,8 @@ impl Worker {
                     request.method
                 );
                 note(&self.log, &what);
-                drop(request.reply.send(Err(Failed)));
+                let why = error["message"].as_str().unwrap_or_default();
+                drop(request.reply.send(Err(Failed(why.to_owned()))));
             }
             return;
         }

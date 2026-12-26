@@ -2124,6 +2124,51 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
 }
 
 #[test]
+fn a_go_file_its_build_line_leaves_out_says_so_and_any_other_failure_names_gopls() {
+    let tagged = "// Copyright\n\n//go:build pprof\n// +build pprof\n\npackage app\n\nvar a = b\n";
+    let plain = "package app\n\n//go:build pprof\nvar a = b\n";
+    let (dir, mut a) = project_app(
+        "served-go-build",
+        &[
+            ("go.mod", "module example.com/app\n"),
+            ("tagged.go", tagged),
+            ("plain.go", plain),
+            ("built_linux.go", &tagged.replace("pprof", "!pprof")),
+            ("newer.go", &tagged.replace("pprof", "go1.99")),
+        ],
+    );
+    a.no_external();
+    let no_package = format!(
+        "no package metadata for file {}",
+        uri(&dir.join("tagged.go"))
+    );
+    for (file, message, said) in [
+        (
+            "tagged.go",
+            no_package.as_str(),
+            "b: not in the build (//go:build pprof)",
+        ),
+        ("plain.go", &no_package, "b: gopls failed"),
+        ("built_linux.go", &no_package, "b: gopls failed"),
+        (
+            "newer.go",
+            &no_package,
+            "b: not in the build (//go:build go1.99)",
+        ),
+        ("tagged.go", "boom", "b: gopls failed"),
+    ] {
+        let error = json!({ "code": 0, "message": message });
+        let on = json!({ "textDocument/definition": [{ "error": error }] });
+        serve_as(&mut a, &on, ("go", "gopls"));
+        d_on(&mut a, file, "= b");
+        a.col = 8;
+        press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+        answered(&mut a);
+        assert_eq!(a.message, said, "{file}: {message}");
+    }
+}
+
+#[test]
 fn a_swift_file_goes_to_sourcekit_lsp_at_its_package_and_a_jump_into_a_generated_interface_opens_it()
  {
     let (dir, mut a) = project_app(

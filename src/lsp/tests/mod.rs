@@ -1900,7 +1900,10 @@ fn an_error_reply_reaches_the_caller_as_a_failure_and_is_logged() {
     let asked = server
         .definition(&s.root().join("a.rs"), "a\n".into(), 0, 0)
         .unwrap();
-    assert_eq!(asked.answer.recv_timeout(LONG), Ok(Err(Failed)));
+    assert_eq!(
+        asked.answer.recv_timeout(LONG),
+        Ok(Err(Failed("boom".into())))
+    );
     let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
     assert!(log.contains("textDocument/definition"), "{log}");
     assert!(log.contains("boom"), "{log}");
@@ -2000,7 +2003,10 @@ fn a_failure_answered_before_the_server_had_its_configuration_is_not_asked_again
     let asked = server
         .definition(&s.root().join("a.sh"), "f\n".into(), 0, 0)
         .unwrap();
-    assert_eq!(asked.answer.recv_timeout(LONG), Ok(Err(Failed)));
+    assert_eq!(
+        asked.answer.recv_timeout(LONG),
+        Ok(Err(Failed("boom".into())))
+    );
     assert_eq!(definitions_sent(&s), 1);
 }
 
@@ -2046,7 +2052,10 @@ fn a_failure_after_content_modified_is_still_a_failure() {
     let asked = server
         .definition(&s.root().join("a.rs"), "a\n".into(), 0, 0)
         .unwrap();
-    assert_eq!(asked.answer.recv_timeout(LONG), Ok(Err(Failed)));
+    assert_eq!(
+        asked.answer.recv_timeout(LONG),
+        Ok(Err(Failed("boom".into())))
+    );
     let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
     assert!(log.contains("boom"), "{log}");
 }
