@@ -1,6 +1,6 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::metadata::Orientation;
@@ -8,6 +8,9 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageEncoder, ImageErr
 use resvg::{tiny_skia, usvg};
 
 use crate::mermaid::{FONT_PX, TEXT_IN_CELL};
+
+#[cfg(not(target_family = "wasm"))]
+pub mod apart;
 
 const NAMES: &[(&str, &str)] = &[
     ("png", "PNG"),
@@ -300,15 +303,6 @@ fn encode(img: &image::RgbaImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn fonts() -> Arc<usvg::fontdb::Database> {
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    Arc::clone(FONTS.get_or_init(|| {
-        let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
-    }))
-}
-
 #[expect(
     clippy::string_slice,
     reason = "at and end are found in the ASCII-lowercased copy, which keeps the byte layout of svg"
@@ -332,6 +326,19 @@ pub fn links_missing_file(svg: &str, dir: &Path) -> bool {
     false
 }
 
+fn svg(path: &Path) -> Result<Drawn, String> {
+    #[cfg(not(target_family = "wasm"))]
+    use apart::draw;
+    #[cfg(target_family = "wasm")]
+    use draw_svg as draw;
+    let data = std::fs::read(path).map_err(|_| "SVG not drawn: unreadable".to_owned())?;
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    if links_missing_file(&String::from_utf8_lossy(&data), dir) {
+        return Err("SVG not drawn: a linked file is missing".into());
+    }
+    draw(&data, dir).ok_or_else(|| "SVG not drawn: broken file".into())
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     reason = "MAX_SIDE is exact in f32; the scaled sides are at most MAX_SIDE, so they fit u32"
@@ -344,32 +351,26 @@ pub fn links_missing_file(svg: &str, dir: &Path) -> bool {
     clippy::cast_sign_loss,
     reason = "MAX_SIDE is exact in f32; the scaled sides are at most MAX_SIDE, so they fit u32"
 )]
-fn svg(path: &Path) -> Result<Drawn, String> {
-    let broken = || "SVG not drawn: broken file".to_owned();
-    let data = std::fs::read(path).map_err(|_| "SVG not drawn: unreadable".to_owned())?;
-    let dir = path.parent().unwrap_or_else(|| Path::new(""));
-    if links_missing_file(&String::from_utf8_lossy(&data), dir) {
-        return Err("SVG not drawn: a linked file is missing".into());
-    }
+fn draw_svg(data: &[u8], dir: &Path) -> Option<Drawn> {
+    let mut fonts = usvg::fontdb::Database::new();
+    fonts.load_system_fonts();
     let opt = usvg::Options {
         resources_dir: Some(dir.to_path_buf()),
-        fontdb: fonts(),
+        fontdb: Arc::new(fonts),
         ..Default::default()
     };
-    let tree = usvg::Tree::from_data(&data, &opt).map_err(|_| broken())?;
+    let tree = usvg::Tree::from_data(data, &opt).ok()?;
     let size = tree.size();
     let (w, h) = (size.width(), size.height());
     let k = SVG_SCALE.min(MAX_SIDE as f32 / w.max(h));
-    let mut pixmap =
-        tiny_skia::Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).ok_or_else(broken)?;
+    let mut pixmap = tiny_skia::Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32)?;
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(k, k),
         &mut pixmap.as_mut(),
     );
-    let png = pixmap.encode_png().map_err(|_| broken())?;
-    Ok(Drawn {
-        frames: vec![(png, 0)],
+    Some(Drawn {
+        frames: vec![(pixmap.encode_png().ok()?, 0)],
         natural: (w.ceil() as u32, h.ceil() as u32),
         h: pixmap.height(),
     })

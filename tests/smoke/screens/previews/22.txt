@@ -1,0 +1,57 @@
+wait A tiles.svg
+┌orders──────────────────────┐1 <svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
+│▸ .github                   │2   <circle cx="30" cy="30" r="24" fill="teal"/>
+│▸ .venv                     │3 </svg>
+│▸ app                       │
+│▸ data                      │
+│▸ deploy                    │
+│▾ docs                      │
+│    architecture.png        │
+│  A links.md                │
+│  A logo.svg                │
+│    notes.md                │
+│  A policy.mdx              │
+│  A tiles.svg               │
+│▸ scripts                   │
+│▸ tests                     │
+│▸ web                       │
+│▸ worker                    │
+│  .env                      │
+│  .gitignore                │
+│  docker-compose.yml        │
+│  Dockerfile                │
+│  Makefile                  │
+│  pyproject.toml            │
+│  README.md                 │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+└────────────────────────────┘
+docs/logo.svg  1:1  [code]                                                                                                                                                         14:32
+cursor (x,y,shown) 32,0,0
