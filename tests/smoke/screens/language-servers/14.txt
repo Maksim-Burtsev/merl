@@ -1,0 +1,57 @@
+wait Enter starts
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                           ███╗   ███╗███████╗██████╗ ██╗
+                                                                           ████╗ ████║██╔════╝██╔══██╗██║
+                                                                           ██╔████╔██║█████╗  ██████╔╝██║
+                                                  ╭ Tutor 1/28 · Open a file ────────────────────────────────────────────────────────╮
+                                                  │                                                                                  │
+                                                  │  Press `o` (or Ctrl+E), type `store`, and press Enter to open store.py.          │
+                                                  │                                                                                  │
+                                                  ╰─────────────────────────────────────────────── Enter starts · i shows this again ╯
+                                                                           s            Search the project
+                                                                           D            Project symbols (fuzzy)
+                                                                           ?            This help
+                                                                           q            Quit
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+merl-tutor-NNNNN/  [code]                                                                                                                                                          14:32
+cursor (x,y,shown) 185,54,0
