@@ -301,6 +301,23 @@ fn a_file_rewritten_while_d_waits_drops_the_press_and_the_next_d_lands() {
 }
 
 #[test]
+fn ctrl_r_on_an_unchanged_file_keeps_the_d_that_waits() {
+    let (dir, mut a, _) = served("reread", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let answer = json!({ "result": at_(&b, 4, 4), "after_ms": 800 });
+    serve(&mut a, &json!({ "textDocument/definition": [answer] }));
+    d_on(&mut a, "b.py", "^def make");
+    press(&mut a, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    a.tick();
+    assert!(a.searching(), "{}", a.message);
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 4), "make: via pyright")
+    );
+}
+
+#[test]
 fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself() {
     for col in [4, 6, 8] {
         let (dir, mut a, _) = served(&format!("in-name-{col}"), &json!({}));
