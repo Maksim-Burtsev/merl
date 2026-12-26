@@ -194,10 +194,11 @@ fn shown(a: &mut App) -> String {
         let rows: Vec<String> = (p.window(9).0.iter())
             .map(|r| format!("{:?}", r.item))
             .collect();
-        (p.title.clone(), rows)
+        (p.title.clone(), p.server_at.clone(), rows)
     });
     let at = (a.rel_path(), a.line, a.col, a.mode);
-    format!("{at:?} {:?} {:?} {list:?}", a.message, a.message_path)
+    let named = (&a.message_path, &a.message_name);
+    format!("{at:?} {:?} {named:?} {list:?}", a.message)
 }
 
 fn played_back_as_served(tag: &str, on: impl Fn(&str) -> Value, at: (&str, usize, usize)) {
