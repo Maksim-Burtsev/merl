@@ -21,6 +21,7 @@ TITLE = re.compile(r"\u250c[^\u2500\u2510]*: via ")
 FILES = re.compile(r"\u250cFiles \(")
 TAG = re.compile(r"\s*(recently opened|file results)$")
 ROW = re.compile(r"^ +(\d+)  ")
+SHELL_FUNCTION = re.compile(r"\s*(?:function\s+([^\s(){}]+)|([\w.:-]+)\s*\(\s*\))")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
         (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
@@ -114,6 +115,30 @@ def source_line(path, line):
 def covers(place, cursor):
     end = place[3] if len(place) > 3 else place[1:3]
     return place[:2] == cursor[:2] and place[2] <= cursor[2] and cursor[1:] <= end
+
+
+def word_at(here, col):
+    at = min(col, len(here))
+    spans = list(re.finditer(rb"\w+", here))
+    m = next((s for s in spans if s.start() <= at < s.end()), None)
+    return m or next((s for s in spans if s.end() == at), None)
+
+
+def at_shell_names(places, top, cursor):
+    here = (source_line(os.path.join(top, cursor[0]), cursor[1]) or "").encode()
+    word = word_at(here, cursor[2])
+    out = []
+    for p in places:
+        path, line, col, end = p
+        text = (source_line(os.path.join(top, path), line) or "").encode()
+        answer = text[col:end[1] if end[0] == line else None].decode("utf-8", "replace")
+        m = SHELL_FUNCTION.match(answer)
+        if word and m and re.search(rf"\b{word[0].decode()}\b", m[m.lastindex]):
+            start = len(answer[:m.start(m.lastindex)].encode())
+            width = len(m[m.lastindex].encode())
+            p = (path, line, col + start, (line, col + start + width))
+        out.append(p)
+    return out
 
 
 def by_merl_s_rule(places, cursor):
