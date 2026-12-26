@@ -5,6 +5,7 @@
 use super::open::carried;
 use super::resolution::resolution;
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod android;
 mod annotated;
@@ -211,7 +212,10 @@ fn at(a: &App) -> (PathBuf, usize) {
     (a.buf.path.clone().unwrap(), a.line)
 }
 fn project_app(tag: &str, files: &[(&str, &str)]) -> (PathBuf, App) {
-    let dir = std::env::temp_dir().join(format!("merl-nav-{}-{tag}", std::process::id()));
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let name = format!("merl-nav-{}-{call}-{tag}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
     drop(std::fs::remove_dir_all(&dir));
     for (name, text) in files {
         let path = dir.join(name);
@@ -221,6 +225,16 @@ fn project_app(tag: &str, files: &[(&str, &str)]) -> (PathBuf, App) {
     let (tree, files) = crate::tree::build(&dir, false);
     let app = App::new(dir.clone(), tree, files, Buffer::empty(), None);
     (dir, app)
+}
+#[test]
+fn two_projects_of_one_tag_have_a_folder_each() {
+    let (one, _) = project_app("same-tag", &[("a.py", "")]);
+    let (two, _) = project_app("same-tag", &[("b.py", "")]);
+    assert!(one.join("a.py").exists() && two.join("b.py").exists());
+    assert_ne!(one, two);
+    for dir in [one, two] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 fn fixture_app(name: &str) -> App {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
