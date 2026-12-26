@@ -3,9 +3,9 @@ name: Deny
 on:
   push:
     branches: [master]
-    paths: [Cargo.lock, deny.toml]
+    paths: [Cargo.lock, Cargo.toml, deny.toml, tools/licences/**, .github/workflows/release.yml]
   pull_request:
-    paths: [Cargo.lock, deny.toml]
+    paths: [Cargo.lock, Cargo.toml, deny.toml, tools/licences/**, .github/workflows/release.yml]
   schedule:
     - cron: "0 6 * * 1"
 
@@ -15,3 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/ci-local licences

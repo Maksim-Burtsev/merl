@@ -19,6 +19,8 @@ jobs:
           [ "$tag" = "$cargo" ] || { echo "tag v$tag but Cargo.toml says $cargo"; exit 1; }
           grep -q "^## \[$tag\]" CHANGELOG.md || { echo "CHANGELOG.md has no ## [$tag] section"; exit 1; }
           test -f "docs/releases/$tag.md" || { echo "docs/releases/$tag.md is missing"; exit 1; }
+      - name: Every crate has its licence text
+        run: tools/ci-local licences
       - name: Create the release from docs/releases
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -45,9 +47,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - run: tools/licences/run ${{ matrix.target }} > THIRD-PARTY-LICENSES.txt
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: merl
+          include: LICENSE,THIRD-PARTY-LICENSES.txt
           target: ${{ matrix.target }}
           build-tool: ${{ matrix.build-tool }}
           tar: unix

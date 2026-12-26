@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+import json
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import textwrap
+import zlib
+from pathlib import Path
+
+USAGE = """usage: tools/licences/run TARGET    print the licences of what merl's binary for TARGET holds
+       tools/licences/run --check   fail when a crate of any release target has no licence text
+       tools/licences/run --selftest
+
+A crate published without its licence gets it in tools/licences/CRATE-VERSION/, copied from its
+repository at that version."""
+
+ROOT = Path(__file__).resolve().parents[2]
+WRITTEN = ROOT / "tools/licences"
+LICENCE = re.compile(r"licen[cs]e|copying", re.I)
+NOTICE = re.compile(r"licen[cs]e|copying|notice|copyright|authors", re.I)
+NOT_BUILT = {"tests", "scripts", "node_modules"}
+SHORTEST_LICENCE = 200
+
+
+def cargo(*args):
+    return subprocess.run(["cargo", *args], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def read(path):
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def release_targets():
+    return re.findall(r"- target: (\S+)", read(ROOT / ".github/workflows/release.yml"))
+
+
+def shipped(target):
+    triple = target.split(".")[0]
+    tree = cargo("tree", "--locked", "-e", "normal,no-proc-macro", "--target", triple, "--prefix", "none", "-f", "{p}")
+    crates = {tuple(line.split()[:2]) for line in tree.splitlines() if not line.startswith("merl ")}
+    return {(name, version.removeprefix("v")) for name, version in crates}
+
+
+def folders():
+    packages = json.loads(cargo("metadata", "--locked", "--format-version", "1"))["packages"]
+    return {(p["name"], p["version"]): Path(p["manifest_path"]).parent for p in packages}
+
+
+def own_texts(folder):
+    files = sorted(f for f in folder.rglob("*") if f.is_file())
+    parts = {f: f.relative_to(folder).parts for f in files}
+    found = [f for f in files if any(map(NOTICE.search, parts[f])) and not NOT_BUILT & set(parts[f])]
+    top = [f for f in found if len(parts[f]) == 1 and LICENCE.search(f.name)]
+    licensed = any(len(read(f)) >= SHORTEST_LICENCE for f in top)
+    return [read(f) for f in found], licensed
+
+
+def crate_texts(crates, folder_of):
+    texts, missing, needed = [], [], set()
+    for name, version in sorted(crates):
+        own, licensed = own_texts(folder_of[name, version])
+        if not licensed:
+            kept = f"{name}-{version}"
+            needed.add(kept)
+            written = [read(f) for f in sorted((WRITTEN / kept).glob("*"))]
+            if not written:
+                missing.append(f"{name} {version}")
+            own += written
+        texts += [(f"{name} {version}", text) for text in own]
+    return texts, missing, needed
+
+
+def syntax_texts(two_face):
+    data = zlib.decompress((two_face / "generated/acknowledgements_full.bin").read_bytes())
+    at = 0
+
+    def number(kind):
+        nonlocal at
+        value = struct.unpack_from(kind, data, at)[0]
+        at += struct.calcsize(kind)
+        return value
+
+    def string():
+        nonlocal at
+        size = number("<Q")
+        at += size
+        return data[at - size : at].decode()
+
+    def licences():
+        texts = []
+        for _ in range(number("<Q")):
+            number("<I")
+            text = string()
+            texts.append((string(), text))
+        return texts
+
+    syntaxes, _themes = licences(), licences()
+    if at != len(data):
+        sys.exit("two-face changed the layout of acknowledgements_full.bin")
+    return syntaxes
+
+
+def bundled_texts(folder_of):
+    two_face = next(folder for (name, _), folder in folder_of.items() if name == "two-face")
+    ours = [*sorted((ROOT / "themes").glob("LICENSE-*")), ROOT / "queries/LICENSE", ROOT / "typeshed/LICENSE"]
+    return syntax_texts(two_face) + [(str(f.relative_to(ROOT)), read(f)) for f in ours]
+
+
+def listing(texts):
+    groups = {}
+    for owner, text in texts:
+        owners, _ = groups.setdefault(" ".join(text.split()), ([], text.strip("\n")))
+        if owner not in owners:
+            owners.append(owner)
+    rule = "=" * 80
+    out = ["merl's own licence is in LICENSE. These are the licences of the crates, grammars, syntaxes,\n"
+           "themes, queries and type stubs its binary holds, each text once, under the names of\n"
+           "everything that carries it."]
+    for owners, text in groups.values():
+        names = textwrap.fill(", ".join(owners), 80, break_long_words=False, break_on_hyphens=False)
+        out.append(f"{rule}\n{names}\n{rule}\n\n{text}")
+    return "\n\n".join(out) + "\n"
+
+
+def selftest():
+    text = "Permission is hereby granted " * 10
+    crates = {
+        "whole": {"LICENSE-MIT": text, "vendored/COPYING": "of the vendored code"},
+        "stub": {"LICENSE": "../LICENSE"},
+        "none": {"src/lib.rs": text},
+        "only-in-tests": {"tests/fonts/LICENSE": text},
+        "only-authors": {"AUTHORS": text},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        folder_of = {(name, "1.0.0"): Path(tmp) / name for name in crates}
+        for name, files in crates.items():
+            for file, body in files.items():
+                path = Path(tmp) / name / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body)
+        texts, missing, _ = crate_texts(set(folder_of), folder_of)
+    assert missing == ["none 1.0.0", "only-authors 1.0.0", "only-in-tests 1.0.0", "stub 1.0.0"], missing
+    assert [t for owner, t in texts if owner == "whole 1.0.0"] == [text, "of the vendored code"], texts
+    page = listing([("a 1", "one\n text"), ("b 2", "one text"), ("c 3", "two")])
+    assert page.count("one\n text") == 1 and "\na 1, b 2\n" in page and "\nc 3\n" in page, page
+    assert "one text" not in page, page
+    print("licences: selftest passed")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(USAGE)
+    if sys.argv[1] == "--selftest":
+        selftest()
+        return
+    checking = sys.argv[1] == "--check"
+    targets = release_targets() if checking else [sys.argv[1]]
+    folder_of = folders()
+    crates = set().union(*map(shipped, targets))
+    texts, missing, needed = crate_texts(crates, folder_of)
+    if missing:
+        sys.exit(f"no licence text in: {', '.join(missing)}\n"
+                 "copy it from the crate's repository into tools/licences/CRATE-VERSION/")
+    page = listing(texts + bundled_texts(folder_of))
+    if not checking:
+        sys.stdout.write(page)
+        return
+    unneeded = sorted({f.name for f in WRITTEN.iterdir() if f.is_dir()} - needed)
+    if unneeded:
+        sys.exit(f"not needed any more, remove from tools/licences: {', '.join(unneeded)}")
+    print(f"licences: {len(crates)} crates over {len(targets)} targets, each with its text")
+
+
+main()

@@ -10,6 +10,7 @@ deny() {
   command -v cargo-deny >/dev/null || { echo "ci-local: cargo-deny is not installed" >&2; return 1; }
   cargo deny --all-features check
 }
+licences() { tools/licences/run --selftest && tools/licences/run --check; }
 shear() {
   command -v cargo-shear >/dev/null || { echo "ci-local: cargo-shear is not installed" >&2; return 1; }
   cargo shear
@@ -34,9 +35,9 @@ msrv() (
   cargo "+$v" build --locked
 )
 
-all=(fmt deny shear typos clippy tests release panic dbench smoke msrv)
+all=(fmt deny licences shear typos clippy tests release panic dbench smoke msrv)
 if [ $# -eq 0 ]; then
-  steps=(fmt deny shear typos clippy tests release)
+  steps=(fmt deny licences shear typos clippy tests release)
   case $(git rev-parse --abbrev-ref HEAD) in release/*) steps+=(panic) ;; esac
   steps+=(dbench smoke msrv)
 else
