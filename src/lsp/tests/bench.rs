@@ -123,6 +123,7 @@ struct Job {
     cmd: Vec<String>,
     env: Vec<(String, String)>,
     options: Value,
+    settings: Value,
     quiescent: bool,
     pause_ms: u64,
     cursors: Vec<(String, usize, usize)>,
@@ -182,14 +183,17 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
         });
         let root = root(&file, id, &job.top, servers.keys(), said.as_deref());
         let server = servers.entry(root.clone()).or_insert_with(|| {
-            let lang = language(&file, &text).unwrap();
-            let mut machine = machine.clone();
-            let command = ServerSetting::Command(job.cmd.join(" "));
-            machine.config.insert(lang.key.to_owned(), command);
-            let Found::Server(found) = find(lang, &root, &machine) else {
-                panic!("merl finds no {:?}", job.cmd);
+            let found = language(&file, &text).map(|lang| {
+                let mut machine = machine.clone();
+                let command = ServerSetting::Command(job.cmd.join(" "));
+                machine.config.insert(lang.key.to_owned(), command);
+                find(lang, &root, &machine)
+            });
+            let settings = match found {
+                Some(Found::Server(found)) if job.settings.is_null() => found.settings,
+                _ => job.settings.clone(),
             };
-            Server::start(launch(found.settings), &root, job.log.clone())
+            Server::start(launch(settings), &root, job.log.clone())
         });
         std::thread::sleep(Duration::from_millis(job.pause_ms));
         let (took, places) = press(server, &file, &text, *line, *col);

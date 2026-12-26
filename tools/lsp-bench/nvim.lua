@@ -11,9 +11,12 @@ capabilities.experimental = { serverStatusNotification = job.quiescent }
 local function configured(section)
   local value = section and job.settings
   for key in (section or ''):gmatch('[^.]+') do
-    value = type(value) == 'table' and value[key]
+    if type(value) ~= 'table' then
+      return vim.NIL
+    end
+    value = value[key]
   end
-  return value or vim.NIL
+  return value == nil and vim.NIL or value
 end
 local config = {
   name = 'lsp-bench',
@@ -44,17 +47,21 @@ local function pause()
     return false
   end)
 end
+local client = vim.lsp.get_client_by_id(vim.lsp.start(config, { attach = false }))
+vim.wait(180000, function()
+  return client.initialized
+end, 10)
 local function open(c)
   local path = job.top .. '/' .. c[1]
   if vim.api.nvim_buf_get_name(0) ~= path then
     vim.cmd.edit(vim.fn.fnameescape(path))
   end
   local buf = vim.api.nvim_get_current_buf()
-  local client = vim.lsp.get_client_by_id(vim.lsp.start(config, { bufnr = buf }))
-  return client, function()
+  vim.lsp.buf_attach_client(buf, client.id)
+  return function()
     local start = vim.uv.hrtime()
     vim.wait(180000, function()
-      return client.initialized and quiet
+      return quiet
     end, 10)
     vim.api.nvim_win_set_cursor(0, { c[2] + 1, c[3] })
     local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
@@ -64,7 +71,7 @@ local function open(c)
     return took, result, us(begun), reply and not reply.err and (result == vim.NIL or vim.tbl_isempty(result))
   end
 end
-local function write(c, client, row)
+local function write(c, row)
   row.file, row.line, row.col = c[1], c[2], c[3]
   row.encoding = client.offset_encoding
   out:write(vim.json.encode(row) .. '\n')
@@ -73,19 +80,19 @@ end
 local unanswered = {}
 for _, c in ipairs(job.cursors) do
   pause()
-  local client, ask = open(c)
+  local ask = open(c)
   local first, result, since, nothing = ask()
   pause()
-  write(c, client, { first_us = first, again_us = ask(), result = result, since_start_us = since })
+  write(c, { first_us = first, again_us = ask(), result = result, since_start_us = since })
   if nothing then
     table.insert(unanswered, c)
   end
 end
 for _, c in ipairs(unanswered) do
   pause()
-  local client, ask = open(c)
+  local ask = open(c)
   local _, result, since = ask()
-  write(c, client, { late = true, result = result, since_start_us = since })
+  write(c, { late = true, result = result, since_start_us = since })
 end
 out:close()
 for _, client in ipairs(vim.lsp.get_clients()) do

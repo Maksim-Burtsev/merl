@@ -83,6 +83,7 @@ LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typ
                ".m": "objective-c", ".mm": "objective-cpp", ".cs": "csharp"}
 COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
 PAUSE_MS = 250
+IN_OPTION = re.compile(r"(^|\s|=\()-(\\.|\$\([^()]*\)|[^\\\s;|&()<>=])*$")
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -152,7 +153,7 @@ def drawable(line, lang):
     text, words = code(line, lang), []
     for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", text):
         before = text[:m.start()] if lang == "bash" else ""
-        if re.search(r"(^|[\s;|&<>]|(?<!\()\()-[^\s;|&()<>=]*$", before):
+        if IN_OPTION.search(before):
             continue
         if re.search(r"\$\{?[#!]?$", before) or m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit():
             words.append(m)
@@ -535,8 +536,9 @@ def selftest():
                                      "f --a-b=c-d")] == [["a_ref"], ["node_modules", "x"], ["f", "y"], ["f", "c", "d"]], \
         "of a word that starts with -, only what follows its = is drawn (#1852)"
     assert [words(line) for line in ("-v)usage;;", "ls -l|my_filter", "f -q;g -q&h", "out=$(date -u)$suffix", "a=(--no-b c)",
-                                     "n=$((-count))")] == [
-        ["usage"], ["my_filter"], ["f", "g", "h"], ["out", "suffix"], ["a", "c"], ["n", "count"]], \
+                                     "n=$((a*(-b)|-c))", "f -L$(g_dir)/lib x")] == [
+        ["usage"], ["my_filter"], ["f", "g", "h"], ["out", "suffix"], ["a", "c"], ["n", "a", "b", "c"],
+        ["f", "g_dir", "x"]], \
         "an option ends where its shell word does"
     assert code("echo '$x' `get_v $p`", "bash").split() == ["echo"], "no expansion in single quotes or backticks"
     assert [code(line, "bash") for line in ("foo|# c", "(# c")] == ["foo|", "("], "a comment starts after | or ("
@@ -995,7 +997,8 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown,
         job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"), home)
         if lang == "python" and a.merl:
             venv = venv_python(job, lang, os.path.abspath(a.merl), f"{home}-asked")
-            job["settings"] = {**job["settings"], "python": {**job["settings"]["python"], "pythonPath": venv}}
+            job["settings"] = None if player == "client" else {
+                **job["settings"], "python": {**job["settings"]["python"], "pythonPath": venv}}
         job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
         json.dump(job, open(job_file, "w"))
         if player == "merl":
