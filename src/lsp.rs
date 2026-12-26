@@ -320,11 +320,8 @@ fn listed(workspace: &toml::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-const WITHIN_A_FOLDER: &str = "[^/]*";
-const ACROSS_FOLDERS: &str = ".*";
-
-fn glob(pattern: &str, star: &str, rel: &str) -> bool {
-    watched::glob_regex(pattern, star).is_some_and(|r| r.is_match(rel))
+fn glob(pattern: &str, mode: watched::Glob, rel: &str) -> bool {
+    watched::glob_regex(pattern, mode).is_some_and(|r| r.is_match(rel))
 }
 
 fn cargo_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
@@ -336,7 +333,9 @@ fn cargo_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
         let members = listed(ws, "members");
         let member = rel.is_empty()
             || members.iter().any(|m| m == rel)
-            || members.iter().any(|m| glob(m, WITHIN_A_FOLDER, rel))
+            || members
+                .iter()
+                .any(|m| glob(m, watched::Glob::WithinFolder, rel))
                 && !listed(ws, "exclude")
                     .iter()
                     .any(|e| Path::new(rel).starts_with(e));
@@ -354,17 +353,15 @@ fn uv_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
         return None;
     }
     let at = dirs.iter().position(|d| *d == package)?;
-    dirs[at..].iter().find_map(|d| {
-        let uv = uv(d)?;
-        let ws = uv.get("workspace")?;
-        let rel = package.strip_prefix(d).ok()?.to_str()?;
-        let names = |key: &str, star: &str| listed(ws, key).iter().any(|p| glob(p, star, rel));
-        let member = rel.is_empty()
-            || d.join(".venv/bin/python").is_file()
-                && names("members", WITHIN_A_FOLDER)
-                && !names("exclude", ACROSS_FOLDERS);
-        member.then(|| d.to_path_buf())
-    })
+    let (d, ws) = (dirs[at..].iter()).find_map(|d| Some((*d, uv(d)?.get("workspace")?.clone())))?;
+    let rel = package.strip_prefix(d).ok()?.to_str()?;
+    let names =
+        |key: &str, mode: watched::Glob| listed(&ws, key).iter().any(|p| glob(p, mode, rel));
+    let member = rel.is_empty()
+        || d.join(".venv/bin/python").is_file()
+            && names("members", watched::Glob::WithinFolder)
+            && !names("exclude", watched::Glob::AcrossFolders);
+    member.then(|| d.to_path_buf())
 }
 
 fn pub_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {

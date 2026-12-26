@@ -113,7 +113,7 @@ impl Watcher {
         };
         Some(Self {
             base,
-            glob: glob_regex(glob, super::WITHIN_A_FOLDER)?,
+            glob: glob_regex(glob, Glob::Watch)?,
             kind: watcher["kind"].as_u64().unwrap_or(EVERY_KIND),
         })
     }
@@ -127,22 +127,40 @@ impl Watcher {
     }
 }
 
-pub fn glob_regex(glob: &str, star: &str) -> Option<Regex> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Glob {
+    Watch,
+    WithinFolder,
+    AcrossFolders,
+}
+
+pub fn glob_regex(glob: &str, mode: Glob) -> Option<Regex> {
+    let across_folders = mode == Glob::AcrossFolders;
+    let star = if across_folders { ".*" } else { "[^/]*" };
     let mut re = String::from("^");
     let mut chars = glob.chars().peekable();
     let mut braces = 0;
+    let mut at_segment = true;
     while let Some(c) = chars.next() {
+        let mut next_at_segment = c == '/';
         match c {
-            '*' if chars.next_if_eq(&'*').is_some() => {
-                re.push_str(if chars.next_if_eq(&'/').is_some() {
-                    "(?:.*/)?"
+            '*' if at_segment && chars.next_if_eq(&'*').is_some() => {
+                if chars.next_if_eq(&'/').is_some() {
+                    re.push_str("(?:.*/)?");
+                    next_at_segment = true;
+                } else if chars.peek().is_none() {
+                    re.push_str(".*");
                 } else {
-                    ".*"
-                });
+                    re.push_str(star);
+                }
             }
             '*' => re.push_str(star),
-            '?' => re.push_str("[^/]"),
-            '{' => {
+            '?' => re.push_str(if across_folders { "(?s:.)" } else { "[^/]" }),
+            '[' => match char_class(&mut chars, across_folders) {
+                Some(class) => re.push_str(&class),
+                None => re.push_str(r"\["),
+            },
+            '{' if mode == Glob::Watch => {
                 braces += 1;
                 re.push_str("(?:");
             }
@@ -153,7 +171,66 @@ pub fn glob_regex(glob: &str, star: &str) -> Option<Regex> {
             ',' if braces > 0 => re.push('|'),
             c => re.push_str(&regex::escape(c.encode_utf8(&mut [0; 4]))),
         }
+        at_segment = next_at_segment;
+    }
+    if braces != 0 {
+        return None;
     }
     re.push('$');
     Regex::new(&re).ok()
+}
+
+fn char_class(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    across_folders: bool,
+) -> Option<String> {
+    let mut scan = chars.clone();
+    let negated = scan.next_if(|&c| c == '!' || c == '^').is_some();
+    let mut body = String::new();
+    let mut first = true;
+    while let Some(c) = scan.next() {
+        if c == ']' && !first {
+            *chars = scan;
+            if body.is_empty() {
+                return Some(String::from(match (negated, across_folders) {
+                    (false, _) => "$^",
+                    (true, true) => "(?s:.)",
+                    (true, false) => "[^/]",
+                }));
+            }
+            let class = if negated {
+                format!("[^{body}]")
+            } else {
+                format!("[{body}]")
+            };
+            return Some(if across_folders {
+                class
+            } else {
+                format!("[[^/]&&{class}]")
+            });
+        }
+        first = false;
+        if scan.peek() == Some(&'-') {
+            let mut ahead = scan.clone();
+            ahead.next();
+            if let Some(end) = ahead.next().filter(|&e| e != ']') {
+                scan = ahead;
+                if c <= end {
+                    push_class_char(&mut body, c);
+                    body.push('-');
+                    push_class_char(&mut body, end);
+                }
+                continue;
+            }
+        }
+        push_class_char(&mut body, c);
+    }
+    None
+}
+
+fn push_class_char(body: &mut String, c: char) {
+    if matches!(c, '\\' | '[' | ']' | '-' | '^' | '&' | '~') {
+        body.push('\\');
+    }
+    body.push(c);
 }
