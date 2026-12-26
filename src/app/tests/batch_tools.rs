@@ -374,7 +374,10 @@ fn write_transcripts(dir: &Path) {
         "{\"message\": {\"usage\": {\"out",
     )
     .unwrap();
-    std::os::unix::fs::symlink(dir.join("gone"), projects.join("q/gone.jsonl")).unwrap();
+    let dangling = projects.join("q/gone.jsonl");
+    if !dangling.is_symlink() {
+        std::os::unix::fs::symlink(dir.join("gone"), dangling).unwrap();
+    }
 }
 
 #[test]
@@ -431,10 +434,10 @@ fn spend_counts_the_run_s_own_messages_and_flags_each_limit_it_reaches() {
 #[test]
 fn spend_names_a_restarted_week_until_an_init_moves_the_start() {
     let dir = run_of_two_sessions("reset");
-    write_transcripts(&dir);
     let past = limits_until("2000-01-08T12:00:00+00:00", 10.0);
     let (_, out) = spend(&dir, "ours", &past, &["--init"]);
     assert!(out.contains(" UTC at 10.0 | sessions cut ours |"), "{out}");
+    write_transcripts(&dir);
     let share = "run $21.50 of $81.00 on this Mac";
     assert_eq!(
         spend(&dir, "ours", &limits(60.0), &["Opus"]).1,
@@ -444,6 +447,7 @@ fn spend_names_a_restarted_week_until_an_init_moves_the_start() {
     );
     let (_, out) = spend(&dir, "ours", &limits(60.0), &["--init"]);
     assert!(out.contains(" UTC at 60.0 | sessions cut ours |"), "{out}");
+    write_transcripts(&dir);
     assert_eq!(
         spend(&dir, "ours", &limits(62.0), &["Opus"]).1,
         format!("week 62.0 (start 60.0, +2.0) | {share} | run 0.5 of 15 pts | hard stop 95\n")
