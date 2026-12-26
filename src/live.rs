@@ -8,6 +8,8 @@ use crate::tree::Tree;
 
 const QUIET: Duration = Duration::from_millis(200);
 const MAX_WAIT: Duration = Duration::from_secs(1);
+const READ_AT_ONCE: Duration = Duration::from_millis(50);
+const REST: u32 = 9;
 
 #[derive(Default)]
 pub struct Debounce {
@@ -42,6 +44,52 @@ impl Debounce {
             self.pending = None;
         }
         due
+    }
+}
+
+#[derive(Default)]
+pub struct OpenFile {
+    path: Option<PathBuf>,
+    opened: u64,
+    changed: bool,
+    reading: bool,
+    rests_until: Option<Instant>,
+}
+
+impl OpenFile {
+    pub fn opened(&mut self, path: Option<&Path>) {
+        if self.path.as_deref() != path {
+            *self = Self {
+                path: path.map(Path::to_path_buf),
+                opened: self.opened + 1,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn touch(&mut self) {
+        self.changed = true;
+    }
+
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        let rest = (self.rests_until).map_or(Duration::ZERO, |t| t.saturating_duration_since(now));
+        (self.changed && !self.reading).then_some(rest)
+    }
+
+    pub fn read_due(&mut self, now: Instant) -> Option<u64> {
+        if !self.wait(now)?.is_zero() {
+            return None;
+        }
+        (self.changed, self.reading) = (false, true);
+        Some(self.opened)
+    }
+
+    pub fn is_read(&mut self, opened: u64) -> bool {
+        opened == self.opened && std::mem::take(&mut self.reading)
+    }
+
+    pub fn rest(&mut self, now: Instant, after_work_of: Duration) {
+        self.rests_until = Some(now + after_work_of.saturating_sub(READ_AT_ONCE) * REST);
     }
 }
 
@@ -269,6 +317,63 @@ mod tests {
             Some(20),
             "events that never pause are answered after MAX_WAIT"
         );
+    }
+
+    #[test]
+    fn a_file_that_keeps_changing_rests_the_longer_the_more_a_read_of_it_costs() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let reads = |cost| {
+            let mut f = OpenFile::default();
+            f.opened(Some(Path::new("app.log")));
+            assert_eq!(f.read_due(ms(0)), None, "nothing changed");
+            let (mut reads, mut answer_at) = (0, None);
+            for now in 0..60_000 {
+                if now % 100 == 0 {
+                    f.touch();
+                }
+                if answer_at == Some(now) {
+                    assert!(f.is_read(1));
+                    f.rest(ms(now), Duration::from_millis(cost));
+                }
+                if f.read_due(ms(now)).is_some() {
+                    reads += 1;
+                    answer_at = Some(now + cost);
+                }
+            }
+            reads
+        };
+        assert_eq!(reads(5), 600, "an ordinary file: every change at once");
+        assert_eq!(reads(50), 600);
+        assert_eq!(reads(1000), 7, "of 600 changes, each read taking a second");
+    }
+
+    #[test]
+    fn a_change_during_a_read_or_a_rest_is_read_after_it_and_another_file_waits_for_neither() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (log, small) = (Path::new("app.log"), Path::new("main.rs"));
+        let mut f = OpenFile::default();
+        f.opened(Some(log));
+        f.touch();
+        let first = f.read_due(ms(0)).unwrap();
+        f.touch();
+        assert_eq!(f.read_due(ms(100)), None, "one read at a time");
+        assert!(f.is_read(first));
+        f.rest(ms(150), Duration::from_millis(150));
+        assert_eq!(f.wait(ms(1000)), Some(Duration::from_millis(50)));
+        let last = f.read_due(ms(1050)).expect("changed while it was read");
+
+        f.touch();
+        f.opened(Some(small));
+        assert_eq!(f.wait(ms(1050)), None, "opening it has read it");
+        assert!(!f.is_read(last), "an answer about the file left");
+        f.touch();
+        let first = f.read_due(ms(1050));
+        assert!(first.is_some(), "the log's rest is not this file's");
+        f.opened(Some(log));
+        f.opened(Some(small));
+        assert!(!f.is_read(first.unwrap()), "read before it was opened anew");
     }
 
     fn project(tag: &str) -> (PathBuf, Project) {

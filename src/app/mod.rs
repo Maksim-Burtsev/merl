@@ -85,6 +85,7 @@ mod usages;
 pub use background::SEARCHING_AFTER;
 use external::Walked;
 pub(crate) use open::error_text;
+pub use open::{FromDisk, Taken};
 pub use preview::Preview;
 use project_search::at_label;
 use review::OldPicture;
