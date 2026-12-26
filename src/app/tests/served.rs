@@ -226,6 +226,97 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
 }
 
+fn rewrite(file: &Path, text: &str, mode: u32) {
+    let to = |m| std::os::unix::fs::PermissionsExt::from_mode(m);
+    std::fs::set_permissions(file, to(0o644)).unwrap();
+    std::fs::write(file, text).unwrap();
+    std::fs::set_permissions(file, to(mode)).unwrap();
+}
+
+#[test]
+fn a_file_rewritten_while_d_waits_drops_the_press_and_the_next_d_lands() {
+    let cases: [(_, _, _, _, &[u64]); 3] = [
+        ("itself", 0, (0, 4), 800, &[0, 3]),
+        ("another-line", 0, (4, 4), 800, &[0, 3]),
+        ("loading", 1500, (7, 4), 0, &[3]),
+    ];
+    let both = cases.iter().flat_map(|case| [(case, 0o444), (case, 0o644)]);
+    for (&(case, starts_ms, (line, col), answers_ms, asked), mode) in both {
+        let tag = format!("rewritten-{case}-{mode:o}");
+        let (dir, mut a, _) = served(&tag, &json!({}));
+        let file = dir.join("b.py");
+        let b = uri(&file);
+        let log = serve(
+            &mut a,
+            &json!({
+                "initialize": [{ "result": { "capabilities": stand_in::capabilities() },
+                    "after_ms": starts_ms }],
+                "textDocument/definition": [
+                    { "result": at_(&b, line, col), "after_ms": answers_ms },
+                    { "result": at_(&b, 7, 4) },
+                ],
+                "textDocument/implementation": [{ "result": at_(&b, 7, 4) }],
+            }),
+        );
+        let asked_from = || -> Vec<u64> {
+            (got(&log).iter())
+                .filter(|m| m["method"] == "textDocument/definition")
+                .map(|m| m["params"]["position"]["line"].as_u64().unwrap())
+                .collect()
+        };
+        rewrite(&file, B, mode);
+        d_on(&mut a, "b.py", "^def make");
+        until(|| starts_ms > 0 || !asked_from().is_empty());
+        assert!(a.searching(), "{tag}: {}", a.message);
+        assert_eq!(a.buf.readonly.is_some(), mode == 0o444, "{tag}");
+
+        rewrite(&file, &format!("def other():\n    return 0\n\n{B}"), mode);
+        a.reload(false);
+        a.tick();
+        assert!(!a.searching(), "{tag}: {}", a.message);
+        assert_eq!(
+            (at(&a), a.col, a.message.as_str()),
+            ((file.clone(), 0), 4, "reloaded"),
+            "{tag}"
+        );
+
+        d_on(&mut a, "b.py", "^def make");
+        answered(&mut a);
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((file, 7), "make: via pyright"),
+            "{tag}"
+        );
+        assert_eq!(asked_from(), asked, "{tag}");
+        assert!(!asked_for_implementations(&log), "{tag}");
+        assert_eq!(
+            counted(&mut a),
+            [
+                "dropped/Python/pyright/waited",
+                "jump/Python/pyright/waited"
+            ],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn ctrl_r_on_an_unchanged_file_keeps_the_d_that_waits() {
+    let (dir, mut a, _) = served("reread", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let answer = json!({ "result": at_(&b, 4, 4), "after_ms": 800 });
+    serve(&mut a, &json!({ "textDocument/definition": [answer] }));
+    d_on(&mut a, "b.py", "^def make");
+    press(&mut a, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    a.tick();
+    assert!(a.searching(), "{}", a.message);
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 4), "make: via pyright")
+    );
+}
+
 #[test]
 fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself() {
     for col in [4, 6, 8] {
@@ -304,6 +395,180 @@ fn a_server_that_answers_with_the_whole_declaration_is_on_itself_on_the_first_li
         assert_eq!(asked_for_implementations(&log), implementations);
         assert_eq!((a.line, a.col), lands, "from line {line}");
     }
+}
+
+#[test]
+fn a_shell_function_answered_whole_is_landed_on_at_its_name() {
+    let code = "make() { make; }
+
+function other {
+    other
+}
+foo-bar() (
+  foo-bar
+)
+x=${x:-2}
+other
+y=$(y 1)
+";
+    let (one_line, keyword) = (((0, 0), (0, 16)), ((2, 0), (4, 1)));
+    let (hyphen, variable) = (((5, 0), (7, 1)), ((8, 0), (8, 9)));
+    for (what, at, (from, to), lands, said) in [
+        (
+            "a call after `function`",
+            (3, 4),
+            keyword,
+            (2, 9),
+            "other: via",
+        ),
+        (
+            "a recursive call on the first line",
+            (0, 9),
+            one_line,
+            (0, 0),
+            "make: via",
+        ),
+        (
+            "the name in the definition",
+            (0, 2),
+            one_line,
+            (0, 2),
+            "make: no definition",
+        ),
+        (
+            "the name after `function`",
+            (2, 11),
+            keyword,
+            (2, 11),
+            "other: no definition",
+        ),
+        (
+            "a part of a hyphenated name",
+            (6, 7),
+            hyphen,
+            (5, 0),
+            "bar: via",
+        ),
+        (
+            "a part of it in the definition",
+            (5, 5),
+            hyphen,
+            (5, 5),
+            "bar: no definition",
+        ),
+        (
+            "a variable in its own assignment",
+            (8, 5),
+            variable,
+            (8, 5),
+            "x: no definition",
+        ),
+        (
+            "a variable set from a command of its name",
+            (10, 4),
+            ((10, 0), (10, 8)),
+            (10, 4),
+            "y: no definition",
+        ),
+        (
+            "an answer without the word",
+            (9, 0),
+            ((2, 0), (2, 0)),
+            (2, 0),
+            "other: via",
+        ),
+    ] {
+        let tag = format!("served-shell-name-{}-{}", at.0, at.1);
+        let (dir, mut a) = project_app(&tag, &[("b.sh", code)]);
+        a.no_external();
+        let b = uri(&dir.join("b.sh"));
+        let on = definition(&from_to(&b, from, to));
+        serve_as(&mut a, &on, ("bash", "bash-language-server"));
+        d_at(&mut a, "b.sh", at.0, at.1);
+        assert_eq!((a.line, a.col), lands, "{what}");
+        assert!(a.message.starts_with(said), "{what}: {}", a.message);
+    }
+}
+
+#[test]
+fn an_indented_or_unrelated_shell_function_lands_by_the_same_rule() {
+    let code = "make() { make; }\nother\n  function inner {\n    inner\n  }\n";
+    let (one_line, indented) = (((0, 0), (0, 16)), ((2, 2), (4, 3)));
+    for (i, (what, at, (from, to), lands, said)) in [
+        (
+            "an answer on another function",
+            (1, 0),
+            one_line,
+            (0, 0),
+            "other: via",
+        ),
+        (
+            "an indented function",
+            (3, 4),
+            indented,
+            (2, 11),
+            "inner: via",
+        ),
+        (
+            "the name of an indented function",
+            (2, 15),
+            indented,
+            (2, 15),
+            "inner: no definition",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tag = format!("served-shell-indented-{i}");
+        let (dir, mut a) = project_app(&tag, &[("b.sh", code)]);
+        a.no_external();
+        let b = uri(&dir.join("b.sh"));
+        let on = definition(&from_to(&b, from, to));
+        serve_as(&mut a, &on, ("bash", "bash-language-server"));
+        d_at(&mut a, "b.sh", at.0, at.1);
+        assert_eq!((a.line, a.col), lands, "{what}");
+        assert!(a.message.starts_with(said), "{what}: {}", a.message);
+    }
+}
+
+#[test]
+fn a_non_shell_function_answered_whole_keeps_its_start() {
+    let code = "function make() {\n  return make()\n}\n";
+    let (dir, mut a) = project_app("served-ts-whole", &[("a.ts", code)]);
+    a.no_external();
+    let ts = uri(&dir.join("a.ts"));
+    let on = definition(&from_to(&ts, (0, 0), (2, 1)));
+    serve_as(&mut a, &on, ("typescript", "typescript-language-server"));
+    d_at(&mut a, "a.ts", 1, 9);
+    assert_eq!((a.line, a.col), (0, 0));
+}
+
+#[test]
+fn the_list_s_title_marks_its_server_even_when_the_status_line_adds_a_note() {
+    let files = [
+        ("use.c", "int main(void) { return twice(1); }\n"),
+        (
+            "util.h",
+            "int twice(int);\nint twice(int x) { return x * 2; }\n",
+        ),
+    ];
+    let (dir, mut a) = project_app("served-title-lacking", &files);
+    a.no_external();
+    let util = uri(&dir.join("util.h"));
+    let on = definition(&json!([at_(&util, 0, 4), at_(&util, 1, 4)]));
+    serve_as(&mut a, &on, ("c", "commands"));
+    d_on(&mut a, "use.c", "return twice");
+    answered(&mut a);
+    assert_eq!(
+        a.message,
+        "twice: via commands, 2 declarations, no compile commands"
+    );
+    let picker = a.picker.as_ref().unwrap();
+    assert_eq!(
+        picker.title.get(picker.server_at.clone().unwrap()),
+        Some("commands")
+    );
 }
 
 #[test]
@@ -948,6 +1213,22 @@ fn a_d_left_while_cargo_answers_is_counted_as_dropped() {
     assert!(a.searching(), "{}", a.message);
     assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
     assert_eq!(opened(&log), Vec::<String>::new());
+}
+
+#[test]
+fn a_read_only_file_rewritten_while_cargo_answers_drops_the_d() {
+    let (dir, mut a, log) = rooting_app("served-rooting-rewritten");
+    let file = dir.join("util/src/lib.rs");
+    let text = std::fs::read_to_string(&file).unwrap();
+    rewrite(&file, &text, 0o444);
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching() && opened(&log).is_empty(), "{}", a.message);
+    rewrite(&file, &format!("pub fn y() {{}}\n{text}"), 0o444);
+    a.reload(false);
+    a.tick();
+    assert!(!a.searching(), "{}", a.message);
+    assert_eq!(a.message, "reloaded");
+    assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
 }
 
 #[test]

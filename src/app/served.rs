@@ -323,6 +323,10 @@ impl super::App {
 }
 
 impl Asking {
+    pub fn answered_with_whole_functions(&self) -> bool {
+        self.language == "bash"
+    }
+
     pub fn in_worktree(&self, path: PathBuf) -> PathBuf {
         (self.borrowed.as_ref())
             .and_then(|b| b.in_worktree(&path))
