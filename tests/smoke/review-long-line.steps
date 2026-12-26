@@ -1,0 +1,29 @@
+# review-long-line: a changed line that wraps over more rows than the screen has (#1732). The agent
+# adds a list of 500 numbers on one line of app/config.py and touches worker/main.go. c shows the
+# line a part at a time, each stop on the first row not drawn yet, and goes on to worker/main.go
+# once the list's end was on screen. C from there lands on the line's change again, and since its
+# file is ticked now, the next c leaves it at once.
+size 80x24
+merl README.md
+wait # orders
+run git switch -q -c agent/data && python3 -c 'print("\nRETRIES =", list(range(500)))' >> app/config.py && printf '\n// Retries back off: see the queue.\n' >> worker/main.go && git commit -qam 'config: the retries'
+caption merl --review opens on a line that wraps over more rows than the screen has
+merl --review
+wait [code]  hunk 1/1
+key Escape
+caption c: the first row of the line not drawn yet, until its end was on screen (#1732)
+key c
+wait 200,
+key c
+wait 300,
+key c
+wait 400,
+key c
+wait 499]
+caption then c goes on to the next change
+key c
+wait worker/main.go  68:1
+key C
+wait hunk 1/1  viewed 1/2
+key c
+wait worker/main.go  68:1

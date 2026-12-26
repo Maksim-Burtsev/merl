@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use regex::Regex;
 
-use crate::app::{App, Mode, Tone};
+use crate::app::{App, Mode, Tone, UnwrappedRow};
 use crate::buffer::{Buffer, shown_str};
 use crate::git::{Mark, TextLine};
 use crate::intraline;
@@ -510,7 +510,7 @@ impl<'a> Painter<'a> {
             bytes: shown,
             lead: cut_lead,
             right_mark: after,
-        } = cut_unwrapped(app, &app.buf.lines[l]);
+        } = app.unwrapped_row(&app.buf.lines[l]);
         let rows = if self.nowrap {
             vec![shown]
         } else {
@@ -877,7 +877,7 @@ fn pinned_lines<'a>(app: &'a App, theme: &Theme, base: Style, gutter_w: usize) -
                 lead,
                 right_mark: after,
             } = if app.nowrap() {
-                cut_unwrapped(app, &app.buf.lines[p])
+                app.unwrapped_row(&app.buf.lines[p])
             } else {
                 UnwrappedRow {
                     left_mark: false,
@@ -914,31 +914,6 @@ fn pinned_lines<'a>(app: &'a App, theme: &Theme, base: Style, gutter_w: usize) -
             Line::from(row)
         })
         .collect()
-}
-
-fn cut_unwrapped(app: &App, raw: &str) -> UnwrappedRow {
-    let text = shown_str(raw);
-    let w = wrap::width(text) + usize::from(Buffer::clips(raw));
-    let before = app.left > 0 && w > 0;
-    let after = w > app.left + app.view_w;
-    let (r, lead) = wrap::cut(
-        text,
-        app.left + usize::from(before),
-        (app.left + app.view_w).saturating_sub(usize::from(after)),
-    );
-    UnwrappedRow {
-        left_mark: before,
-        bytes: r,
-        lead,
-        right_mark: after,
-    }
-}
-
-struct UnwrappedRow {
-    left_mark: bool,
-    bytes: Range<usize>,
-    lead: usize,
-    right_mark: bool,
 }
 
 fn ellipsis_in_view(app: &App, text: &str, before: bool, after: bool) -> bool {

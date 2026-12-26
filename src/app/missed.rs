@@ -247,17 +247,13 @@ impl App {
             std::cmp::Ordering::Less => (hunks.iter().rev().find(|&&h| h < from)?, "C"),
             std::cmp::Ordering::Equal => return None,
         };
-        if key == "c" && self.tall_hunk_rows(from).is_some() {
+        if key == "c" && self.tall_hunk_lines(from).is_some() {
             return None;
         }
-        let changed = |t: TextLine| match t {
-            TextLine::Deleted(..) => true,
-            TextLine::File(l) => self.diff.marks.contains_key(&l),
-        };
         let mut end = start;
         while let Some(t) = self
             .next_line(end)
-            .filter(|&t| changed(t) && !hunks.contains(&t))
+            .filter(|&t| self.changed(t) && !hunks.contains(&t))
         {
             end = t;
         }

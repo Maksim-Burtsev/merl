@@ -1,0 +1,26 @@
+wait # orders
+┌orders──────────────────────┐ 1 # orders
+│▸ .github                   │ 2
+│▸ .venv                     │ 3 The orders API (Python, `app/`), the worker
+│▸ app                       │   that ships and syncs orders (Go, `worker/`) and
+│▸ data                      │   the
+│▸ deploy                    │ 4 support team's web page (TypeScript, `web/`).
+│▸ docs                      │ 5
+│▸ scripts                   │ 6     make serve     # the API on :8000, reads
+│▸ tests                     │       .env
+│▸ web                       │ 7     make test      # Python and Go tests
+│▸ worker                    │ 8     make worker    # the queue worker
+│  .env                      │ 9
+│  .gitignore                │10 Deployed with the Helm chart in
+│  docker-compose.yml        │   `deploy/helm/orders`; `docker compose up` runs
+│  Dockerfile                │   it all locally.
+│  Makefile                  │
+│  pyproject.toml            │
+│  README.md                 │
+│                            │
+│                            │
+│                            │
+│                            │
+└────────────────────────────┘
+README.md  1:1  [code]                                                    14:32
+cursor (x,y,shown) 33,0,0

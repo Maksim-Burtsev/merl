@@ -1,8 +1,10 @@
+use std::ops::Range;
+
 use anyhow::Context as _;
 
 use super::{
-    App, Center, Focus, HashMap, HashSet, Instant, Mode, Path, PathBuf, TextLine, error_text, git,
-    plural,
+    App, Buffer, Center, Focus, HashMap, HashSet, Instant, Mode, Path, PathBuf, TextLine,
+    error_text, git, plural, shown_str, wrap,
 };
 use crate::reviews::{Session, Spot, Stop};
 
@@ -173,10 +175,11 @@ impl App {
         };
         if dir > 0
             && self.hunk_left(&r).is_none()
-            && let Some(t) = self.unseen_in_hunk()
+            && let Some((t, row)) = self.unseen_in_hunk()
         {
             self.notes.focus = None;
             self.stand_on(t);
+            self.apply_want_x(row);
             return;
         }
         let next = match self.next_hunk(&r, dir) {
@@ -243,75 +246,162 @@ impl App {
     }
 
     pub fn note_seen(&mut self) {
-        let Some(rel) = self.rel_current().filter(|_| self.review.is_some()) else {
+        let Some(rel) = self
+            .rel_current()
+            .filter(|_| self.review.is_some() && self.view_w > 0)
+        else {
             return;
         };
         let mut at = (self.top_line, self.top_row);
         let mut rows = Vec::new();
         for _ in 0..self.view_h.saturating_sub(self.pinned(self.top_line).len()) {
-            rows.push(self.line_at_row(at.0, at.1).0);
-            at = self.forward_rows(at, 1);
+            if let Some(drawn) = self.text_at_row(at.0, at.1) {
+                rows.push(drawn);
+            }
+            let next = self.forward_rows(at, 1);
+            if next == at {
+                break;
+            }
+            at = next;
         }
-        self.seen.entry(rel).or_default().extend(rows);
+        let mut seen = self.seen.remove(&rel).unwrap_or_default();
+        for drawn in rows.chunk_by(|a, b| a.0 == b.0) {
+            let ((t, first), (_, last)) = (drawn[0], drawn[drawn.len() - 1]);
+            if self.nowrap() {
+                if let Some(new) = self.unwrapped_drawn(t) {
+                    let entry = seen.entry(t).or_default();
+                    if !new.is_empty() {
+                        add_range(entry, new);
+                    }
+                }
+                continue;
+            }
+            let bytes = self.bytes_of_rows(t);
+            add_range(
+                seen.entry(t).or_default(),
+                bytes[first].start..bytes[last].end,
+            );
+        }
+        self.seen.insert(rel, seen);
     }
 
-    pub(super) fn unseen_in_hunk(&self) -> Option<TextLine> {
+    fn unwrapped_drawn(&self, t: TextLine) -> Option<Range<usize>> {
+        let raw = self.text(t);
+        let text = shown_str(raw);
+        let clips = Buffer::clips(raw);
+        let end = wrap::width(text);
+        if end == 0 && !clips {
+            return Some(0..(text.len() + 1));
+        }
+        let w = end + usize::from(clips);
+        let (bytes, start, right_clipped) = match t {
+            TextLine::File(_) => {
+                let u = self.unwrapped_row(raw);
+                (u.bytes, self.left + usize::from(u.left_mark), u.right_mark)
+            }
+            TextLine::Deleted(..) => {
+                let (b, _) = wrap::cut(text, self.left, self.left + self.view_w);
+                (b, self.left, w > self.left + self.view_w)
+            }
+        };
+        (start < w).then(|| {
+            let tail = !right_clipped && (clips || !bytes.is_empty());
+            bytes.start..(bytes.end + usize::from(tail))
+        })
+    }
+
+    fn bytes_of_rows(&self, t: TextLine) -> Vec<Range<usize>> {
+        let mut rows = self.text_rows(self.text(t));
+        if let Some(last) = rows.last_mut() {
+            last.end += 1;
+        }
+        rows
+    }
+
+    pub(super) fn unseen_in_hunk(&self) -> Option<(TextLine, usize)> {
         let rel = self.rel_current()?;
-        if self.viewed.contains_key(&rel) || self.folded_here().is_some() {
+        let top_note = (self.notes.focus).is_some_and(|i| {
+            self.notes
+                .here
+                .iter()
+                .any(|h| h.idx == i && h.top.is_some())
+        });
+        if self.viewed.contains_key(&rel) || self.folded_here().is_some() || top_note {
             return None;
         }
-        let rows = self.tall_hunk_rows(self.at())?;
+        let lines = self.tall_hunk_lines(self.at())?;
+        let cursor = self.notes.focus.is_none().then(|| {
+            (
+                self.at(),
+                wrap::col_to_row(&self.text_rows(self.line_str()), self.col),
+            )
+        });
         let seen = self.seen.get(&rel);
-        rows.into_iter()
-            .find(|t| *t != self.at() && !seen.is_some_and(|s| s.contains(t)))
+        lines.into_iter().find_map(|t| {
+            let entry = seen.and_then(|s| s.get(&t));
+            if self.nowrap() {
+                return (entry.is_none() && Some((t, 0)) != cursor).then_some((t, 0));
+            }
+            let drawn = entry.map_or(&[][..], Vec::as_slice);
+            let rows = self.bytes_of_rows(t).into_iter().enumerate();
+            rows.filter(|(_, b)| !drawn.iter().any(|d| d.start <= b.start && b.end <= d.end))
+                .map(|(row, _)| (t, row))
+                .find(|&unseen| Some(unseen) != cursor)
+        })
     }
 
-    pub(super) fn tall_hunk_rows(&self, t: TextLine) -> Option<Vec<TextLine>> {
-        let rows = self.hunk_rows(t);
-        let tall = !self.fits(&rows) && rows.iter().any(|r| r.1 == t);
-        tall.then(|| rows.into_iter().map(|r| r.1).collect())
+    pub(super) fn tall_hunk_lines(&self, t: TextLine) -> Option<Vec<TextLine>> {
+        let lines = self.hunk_lines(t);
+        (lines.contains(&t) && self.whole_hunk(&lines).is_none()).then_some(lines)
     }
 
     pub(super) fn show_whole_hunk(&mut self) {
-        let rows = self.hunk_rows(self.at());
-        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-            return;
+        let lines = self.hunk_lines(self.at());
+        if lines.contains(&self.at())
+            && let Some((first, last)) = self.whole_hunk(&lines)
+        {
+            let top = self.fit_top((self.top_line, self.top_row), last);
+            (self.top_line, self.top_row) = top.min(first);
+        }
+    }
+
+    fn whole_hunk(&self, lines: &[TextLine]) -> Option<((usize, usize), (usize, usize))> {
+        let first = (lines.first()?.key(), 0);
+        let top = if first.0 == 0 {
+            self.note_rows_top()
+        } else {
+            0
         };
-        if rows.iter().any(|r| r.1 == self.at()) && self.fits(&rows) {
-            let top = self.fit_top((self.top_line, self.top_row), last.0);
-            (self.top_line, self.top_row) = top.min(first.0);
-        }
+        let rows = lines
+            .iter()
+            .map(|&t| self.text_rows(self.text(t)).len() + self.note_rows_after(t));
+        let rows = top + rows.sum::<usize>();
+        let last = self.forward_rows(first, rows.min(self.view_h + 1) - 1);
+        (self.fit_top(first, last) == first).then_some((first, last))
     }
 
-    fn fits(&self, rows: &[((usize, usize), TextLine)]) -> bool {
-        match (rows.first(), rows.last()) {
-            (Some(first), Some(last)) => self.fit_top(first.0, last.0) == first.0,
-            _ => true,
-        }
-    }
-
-    fn hunk_rows(&self, t: TextLine) -> Vec<((usize, usize), TextLine)> {
+    fn hunk_lines(&self, t: TextLine) -> Vec<TextLine> {
         let at = self.hunk_place(t);
         let hunks = self.diff.hunks.iter().rev();
         let start = hunks
             .copied()
             .find(|&h| h <= at)
             .unwrap_or(TextLine::File(0));
-        let mut pos = (start.key(), 0);
-        let mut rows = Vec::new();
-        loop {
-            let t = self.line_at_row(pos.0, pos.1).0;
-            if matches!(t, TextLine::File(l) if !self.diff.marks.contains_key(&l)) {
-                break;
-            }
-            rows.push((pos, t));
-            let next = self.forward_rows(pos, 1);
-            if next == pos {
-                break;
-            }
-            pos = next;
+        let first = match self.deleted_at(start.key()) {
+            0 => start,
+            _ => TextLine::Deleted(start.key(), 0),
+        };
+        std::iter::successors(Some(first), |&t| self.next_line(t))
+            .take_while(|&t| self.changed(t))
+            .filter(|t| !self.hidden(t.key()))
+            .collect()
+    }
+
+    pub(super) fn changed(&self, t: TextLine) -> bool {
+        match t {
+            TextLine::Deleted(..) => true,
+            TextLine::File(l) => self.diff.marks.contains_key(&l),
         }
-        rows
     }
 
     pub(super) fn next_hunk(&self, r: &git::Review, dir: isize) -> Next {
@@ -806,6 +896,17 @@ fn stops_in(
         true => Some(review_hunks(root, r, f).len()).filter(|&n| n > 0),
         false => Some(0),
     }
+}
+
+fn add_range(ranges: &mut Vec<Range<usize>>, mut new: Range<usize>) {
+    ranges.retain(|r| {
+        let apart = r.end < new.start || new.end < r.start;
+        if !apart {
+            new = r.start.min(new.start)..r.end.max(new.end);
+        }
+        apart
+    });
+    ranges.push(new);
 }
 
 fn review_hunks(root: &Path, r: &git::Review, f: &git::ReviewFile) -> Vec<TextLine> {
