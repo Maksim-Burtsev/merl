@@ -84,6 +84,28 @@ pub fn as_server(bin: &Path, on: &Value, (key, program): (&str, &str)) -> (Machi
     (machine, log)
 }
 
+pub fn got(log: &Path) -> Vec<Value> {
+    (std::fs::read(log).unwrap_or_default())
+        .split_inclusive(|&b| b == b'\n')
+        .filter(|line| line.ends_with(b"\n"))
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_line_the_stand_in_is_still_writing_is_left_for_the_next_read() {
+    let log = std::env::temp_dir().join(format!("merl-half-line-{}", std::process::id()));
+    let whole = "{\"pid\":1}\n{\"method\":\"é\"}\n";
+    let mid_letter = whole.find('é').unwrap() + 1;
+    for cut in [whole.len() - 1, mid_letter] {
+        std::fs::write(&log, whole.as_bytes().get(..cut).unwrap()).unwrap();
+        assert_eq!(got(&log), [json!({ "pid": 1 })], "cut at byte {cut}");
+    }
+    std::fs::write(&log, whole).unwrap();
+    assert_eq!(got(&log), [json!({ "pid": 1 }), json!({ "method": "é" })]);
+    std::fs::remove_file(log).unwrap();
+}
+
 fn fill(template: &Value, got: &Value) -> Value {
     let mut text = template.to_string();
     let params = &got["params"];

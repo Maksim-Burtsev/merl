@@ -784,11 +784,7 @@ impl Scratch {
     }
 
     fn got(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.0.join("got.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
+        stand_in::got(&self.0.join("got.jsonl"))
     }
 
     fn methods(&self) -> Vec<String> {

@@ -1,7 +1,7 @@
 use super::review_deleted::{on_deleted, orders_review};
 use super::*;
 use crate::app::served::{Asking, Refused, Servers};
-use crate::lsp::tests::stand_in;
+use crate::lsp::tests::stand_in::{self, got};
 use crate::servers::Machine;
 use crate::theme::ServerSetting;
 use serde_json::{Value, json};
@@ -35,12 +35,6 @@ fn served(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
     a.no_external();
     let log = serve(&mut a, on);
     (dir, a, log)
-}
-
-pub(super) fn got(log: &Path) -> Vec<Value> {
-    (std::fs::read_to_string(log).unwrap_or_default().lines())
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
 }
 
 fn methods(log: &Path) -> Vec<String> {
