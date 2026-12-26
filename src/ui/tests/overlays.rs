@@ -367,6 +367,50 @@ fn hit_picker_rows_keep_the_syntax_colours_of_their_line() {
 }
 
 #[test]
+fn every_row_of_a_long_file_has_its_colours_once_nothing_is_left_to_parse() {
+    let dir = std::env::temp_dir().join(format!("merl-long-rows-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let theme = crate::theme::load(crate::theme::DEFAULT).unwrap();
+    let mut left_plain = Vec::new();
+    for lines in (6..15).map(|n| 1 << n) {
+        let text = "func a(b int) int { return b + 1 }\n".repeat(lines);
+        std::fs::write(dir.join("a.go"), &text).unwrap();
+        let hits = (1..=20)
+            .map(|line1| crate::search::Hit {
+                path: PathBuf::from("a.go"),
+                line1,
+                byte_col: None,
+                text: text.lines().next().unwrap().to_owned(),
+                deleted: None,
+            })
+            .collect();
+        let mut app = App::new(
+            dir.clone(),
+            Tree::default(),
+            Vec::new(),
+            Buffer::empty(),
+            None,
+        );
+        app.show_picker(crate::app::PickerKind::Usages, App::hit_items(hits));
+        app.picker.as_mut().unwrap().settle();
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 50)).unwrap();
+        terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
+        while app.parsing() {
+            if app.parse_more() {
+                terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
+            }
+        }
+        let (x, y) = cell_at(&terminal, " 1  func");
+        let buf = terminal.backend().buffer();
+        let plain = (y..y + 20).filter(|&y| buf[(x + 4, y)].fg == theme.fg);
+        left_plain.extend(plain.map(|row| (lines, row - y + 1)));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(left_plain, [], "(lines of the file, its row in the list)");
+}
+
+#[test]
 fn a_hit_whose_line_has_changed_since_is_drawn_plain() {
     let root = rust_file_opening_on_a_doc_comment();
     let mut app = App::new(root, Tree::default(), Vec::new(), Buffer::empty(), None);
