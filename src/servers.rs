@@ -17,6 +17,7 @@ pub struct Language {
     pub ready: Ready,
     pub options: fn(root: &Path) -> Value,
     pub settings: fn(python: Option<&Path>) -> Value,
+    pub compile_commands: fn(root: &Path) -> Option<PathBuf>,
     pub lacking: fn(root: &Path, file: &Path) -> Option<&'static str>,
 }
 
@@ -46,6 +47,7 @@ const TYPESCRIPT: Language = Language {
             "vtsls": { "autoUseWorkspaceTsdk": true },
         })
     },
+    compile_commands: |_| None,
     lacking: |_, _| None,
 };
 
@@ -61,6 +63,7 @@ const C: Language = Language {
             .map_or(Value::Null, |dir| json!({ "compilationDatabasePath": dir }))
     },
     settings: |_| Value::Null,
+    compile_commands,
     lacking: |root, file| (!compile_commands_in_reach(root, file)).then_some("no compile commands"),
 };
 
@@ -88,6 +91,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |python| json!({ "python": { "pythonPath": python.and_then(Path::to_str) } }),
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -98,6 +102,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Quiescent,
         options: |_| json!({ "files": { "watcher": "server" } }),
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     TYPESCRIPT,
@@ -114,6 +119,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -124,6 +130,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -134,6 +141,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -144,6 +152,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -154,6 +163,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -164,6 +174,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -174,6 +185,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     C,
@@ -200,6 +212,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
 ];
