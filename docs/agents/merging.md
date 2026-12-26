@@ -1,7 +1,10 @@
 # Merging
 
-- Bug fixes, precision work, refactors, tests and docs: merge your own PR and close its issue
-  without asking. Once `/punchcard` ends with nothing to fix on the branch (`🟢 Ship it.` or
+- Bug fixes, refactors, tests and docs that change nothing a user sees with default settings:
+  merge your own PR and close its issue without asking. Work behind a hidden setting that is off
+  by default counts as invisible. A changed answer by default waits for the owner as the next
+  bullet says, also when the issue names it as `Wanted` or the owner already picked the option.
+  Once `/punchcard` ends with nothing to fix on the branch (`🟢 Ship it.` or
   `🟡 Ship with care.` with no further commits) — or, after any fix commit, `/punchcard:verify`
   ends with `Next: merge.` (`AGENTS.md` step 8) — push and run
   `gh pr merge --squash --auto --match-head-commit <sha>` with the `<sha>` from line 1 of the
