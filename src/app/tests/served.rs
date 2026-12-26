@@ -2447,31 +2447,49 @@ fn a_shell_script_with_no_extension_goes_to_bash_language_server_at_the_reposito
 
 #[test]
 fn a_bashrc_goes_to_bash_language_server_by_its_name() {
-    let (dir, mut a) = project_app(
-        "served-bashrc",
-        &[(".bashrc", "greet() {\n  echo \"hi $1\"\n}\n\ngreet world\n")],
-    );
+    let code = "fs() {\n  local tmpFile=\"${1:-/tmp/out}\"\n  du -sh \"$tmpFile\"\n}\n";
+    let files = [
+        ".bashrc",
+        ".bash_login",
+        "bashrc",
+        "etc/bash.bashrc",
+        ".bash-profile",
+        ".bash-logout",
+        ".bash-aliases",
+    ];
+    let entries: Vec<(&str, &str)> = files.iter().map(|&f| (f, code)).collect();
+    let (dir, mut a) = project_app("served-bashrc", &entries);
     a.no_external();
-    let bashrc = dir.join(".bashrc");
+    let acts: Vec<Value> = files
+        .iter()
+        .map(|f| json!({ "result": at_(&uri(&dir.join(f)), 1, 8) }))
+        .collect();
     let log = serve_as(
         &mut a,
-        &definition(&at_(&uri(&bashrc), 0, 0)),
+        &json!({ "textDocument/definition": acts }),
         ("bash", "bash-language-server"),
     );
-    d_on(&mut a, ".bashrc", "^|greet world");
-    answered(&mut a);
-    assert_eq!(
-        (at(&a), a.message.as_str()),
-        ((bashrc, 0), "greet: via bash-language-server")
-    );
-    let open = got(&log)
+    for file in files {
+        d_on(&mut a, file, "du -sh \"$tmpFile");
+        answered(&mut a);
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((dir.join(file), 1), "tmpFile: via bash-language-server"),
+            "{file}"
+        );
+    }
+    let opens: Vec<Value> = got(&log)
         .into_iter()
-        .find(|m| m["method"] == "textDocument/didOpen");
+        .filter(|m| m["method"] == "textDocument/didOpen")
+        .collect();
+    assert_eq!(opens.len(), files.len());
+    for open in opens {
+        assert_eq!(open["params"]["textDocument"]["languageId"], "shellscript");
+    }
     assert_eq!(
-        open.unwrap()["params"]["textDocument"]["languageId"],
-        "shellscript"
+        counted(&mut a),
+        vec!["jump/Bash/bash-language-server/waited"; files.len()]
     );
-    assert_eq!(counted(&mut a), ["jump/Bash/bash-language-server/waited"]);
 }
 
 #[test]

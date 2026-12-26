@@ -503,8 +503,27 @@ fn with_bash(found: &'static SyntaxReference) -> &'static SyntaxReference {
     }
 }
 
+pub(crate) const BASH_FILES: &[&str] = &[
+    ".bashrc",
+    "bashrc",
+    "bash.bashrc",
+    ".bash_profile",
+    ".bash-profile",
+    ".bash_login",
+    ".bash_logout",
+    ".bash-logout",
+    ".bash_aliases",
+    ".bash-aliases",
+    ".profile",
+];
+
 fn known_name(path: &Path) -> Option<&'static str> {
-    known_file(path.file_name()?.to_str()?)
+    let name = path.file_name()?.to_str()?;
+    known_file(name).or_else(|| {
+        BASH_FILES
+            .contains(&name)
+            .then_some("Bourne Again Shell (bash)")
+    })
 }
 
 fn known_file(name: &str) -> Option<&'static str> {
@@ -1221,6 +1240,42 @@ mod tests {
                 assert!(colours.len() > 1, "{file} {name}: everything is one colour");
             }
         }
+    }
+
+    #[test]
+    fn a_bash_startup_file_without_a_shebang_is_coloured_as_a_bash_script() {
+        let theme = crate::theme::load(crate::theme::DEFAULT).unwrap();
+        let painted = |file: &str| {
+            let src = b"export EDITOR=merl\nmkd() {\n  mkdir -p \"$1\"\n}\n";
+            let mut b = Buffer::from_bytes(PathBuf::from(file), src);
+            b.parse_more(None);
+            b.paint_to(usize::MAX, &theme);
+            (b.language().map(String::from), b.sexp(), b.hl)
+        };
+        let script = painted("a.sh");
+        assert_eq!(script.0.as_deref(), Some("Bourne Again Shell (bash)"));
+        assert!(script.1.contains("(function_definition "), "{}", script.1);
+        for file in [
+            ".bashrc",
+            "bashrc",
+            "/etc/bashrc",
+            "bash.bashrc",
+            "/etc/bash.bashrc",
+            ".bash_profile",
+            ".bash-profile",
+            ".bash_login",
+            ".bash_logout",
+            ".bash-logout",
+            ".bash_aliases",
+            ".bash-aliases",
+            ".profile",
+        ] {
+            assert_eq!(painted(file), script, "{file}");
+        }
+        for file in [".bash_history", ".bash-history", ".bash-login", "my.bashrc"] {
+            assert_eq!(painted(file).0.as_deref(), Some("Plain Text"), "{file}");
+        }
+        assert!(Buffer::block("bashrc", vec![]).syntax.is_none());
     }
 
     #[test]
