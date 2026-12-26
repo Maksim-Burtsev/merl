@@ -982,6 +982,64 @@ JavaScript the same as TypeScript
 }
 
 #[test]
+fn the_listing_says_when_typescript_language_server_has_no_typescript_in_reach() {
+    let dir = scratch("listing-no-ts");
+    let cli = dir.join("npm/node_modules/typescript-language-server/lib/cli.mjs");
+    program(&cli);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    symlink(&cli, dir.join("bin/typescript-language-server")).unwrap();
+    let app = dir.join("app");
+    std::fs::create_dir_all(app.join("packages/web/src")).unwrap();
+    std::fs::write(app.join("packages/web/src/a.ts"), "\n").unwrap();
+    std::fs::write(app.join("menu.js"), "\n").unwrap();
+    let mut m = machine(&dir, &["bin"]);
+    let says = |m: &Machine| {
+        let listing = listing(&app, false, m);
+        assert!(listing.contains("runs"), "{listing}");
+        listing.contains("           no TypeScript in the project or next to the server\n")
+    };
+    let d = dir.display();
+    assert_eq!(
+        listing(&app, false, &m),
+        format!(
+            "TypeScript typescript-language-server  {d}/bin/typescript-language-server
+           runs {}
+           no TypeScript in the project or next to the server
+JavaScript the same as TypeScript
+",
+            cli.display()
+        )
+    );
+    for (found, place) in [
+        ("beside the server", "npm/node_modules/typescript"),
+        ("at the top", "app/node_modules/typescript"),
+        ("above the project", "node_modules/typescript"),
+        ("in a package", "app/packages/web/node_modules/typescript"),
+        ("in Yarn's SDKs", "app/.yarn/sdks/typescript"),
+    ] {
+        std::fs::create_dir_all(dir.join(place)).unwrap();
+        assert!(!says(&m), "{found}");
+        std::fs::remove_dir_all(dir.join(place)).unwrap();
+        assert!(says(&m), "{found}, removed");
+    }
+    std::fs::create_dir_all(dir.join("shared/typescript")).unwrap();
+    m.env
+        .push(("NODE_PATH".into(), dir.join("shared").into_os_string()));
+    assert!(!says(&m), "on NODE_PATH");
+    m.env.pop();
+    std::fs::remove_file(dir.join("bin/typescript-language-server")).unwrap();
+    program(&dir.join("bin/typescript-language-server"));
+    assert_eq!(
+        listing(&app, false, &m),
+        format!(
+            "TypeScript typescript-language-server  {d}/bin/typescript-language-server\nJavaScript the same as TypeScript\n"
+        ),
+        "a version manager's shim hides where the server is"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn compile_commands_are_looked_for_where_builds_put_them() {
     let dir = scratch("cc");
     assert_eq!(compile_commands(&dir), None);

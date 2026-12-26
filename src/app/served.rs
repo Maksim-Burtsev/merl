@@ -57,7 +57,7 @@ pub struct Asking {
 pub enum Refused {
     NoServer,
     Rooting,
-    Exited(String),
+    Exited { name: String, said: String },
 }
 
 impl Servers {
@@ -120,8 +120,14 @@ impl Servers {
         } else {
             r.server.definition(path, text, at.0, at.1)
         };
+        let Some(asked) = asked else {
+            return Err(Refused::Exited {
+                name: r.name.clone(),
+                said: servers::exited(&r.name, r.server.refused()),
+            });
+        };
         Ok(Asking {
-            asked: asked.ok_or_else(|| Refused::Exited(r.name.clone()))?,
+            asked,
             name: r.name.clone(),
             language: r.language,
             root: r.root.clone(),
@@ -134,10 +140,17 @@ impl Servers {
         })
     }
 
+    fn answering(&mut self, a: &Asking) -> Option<&mut Running> {
+        (self.running.iter_mut()).find(|r| r.language == a.language && r.root == a.root)
+    }
+
     pub fn loading(&mut self, a: &Asking) -> bool {
-        (self.running.iter_mut())
-            .find(|r| r.language == a.language && r.root == a.root)
-            .is_some_and(|r| r.server.state() == State::Loading)
+        (self.answering(a)).is_some_and(|r| r.server.state() == State::Loading)
+    }
+
+    pub fn exited(&mut self, a: &Asking) -> String {
+        let refused = self.answering(a).and_then(|r| r.server.refused());
+        servers::exited(&a.name, refused)
     }
 
     pub fn tick(&mut self, now: Instant, held: Option<&Asking>) {

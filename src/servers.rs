@@ -204,6 +204,13 @@ pub const LANGUAGES: &[Language] = &[
     },
 ];
 
+const TYPESCRIPT_LANGUAGE_SERVER: &str = "typescript-language-server/lib/cli.mjs";
+const PROJECT_TYPESCRIPT: &[&str] = &[
+    "node_modules/typescript",
+    ".vscode/pnpify/typescript",
+    ".yarn/sdks/typescript",
+    ".pnpm/sdks/typescript",
+];
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];
 const CARGO_WAITS: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -450,6 +457,21 @@ fn places(machine: &Machine) -> Vec<Place> {
     places
 }
 
+pub fn exited(name: &str, refused: Option<&str>) -> String {
+    if refused.is_some_and(|r| r.contains("Could not find a valid TypeScript installation")) {
+        format!("no TypeScript for {name}")
+    } else {
+        format!("{name} exited")
+    }
+}
+
+fn typescript_beside(server: &Path, machine: &Machine) -> bool {
+    let node_path = machine.var("NODE_PATH").map(std::env::split_paths);
+    (server.ancestors().map(|d| d.join("node_modules")))
+        .chain(node_path.into_iter().flatten())
+        .any(|d| d.join("typescript").exists())
+}
+
 fn executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -561,6 +583,16 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
                 .take_while(|d| d.starts_with(&top))
                 .any(|d| d.join("node_modules").is_dir())
         });
+    let above_its_files = |lang: &Language, top: &Path, names: &[&str]| {
+        let of_lang = |f: &&PathBuf| language(f, "").is_some_and(|l| l.key == lang.key);
+        let mut dirs = std::collections::HashSet::new();
+        for file in files.iter().filter(of_lang) {
+            let file = folder.join(file);
+            let above = file.ancestors().skip(1).take_while(|d| d.starts_with(top));
+            dirs.extend(above.map(Path::to_path_buf));
+        }
+        (dirs.iter()).any(|d| names.iter().any(|name| d.join(name).exists()))
+    };
     let mut out = String::new();
     let mut listed: Vec<&Language> = Vec::new();
     for lang in LANGUAGES {
@@ -578,6 +610,13 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
                 out.push_str(&row(lang.name, format!("{name}  {}", shown(&s.program))));
                 if shown(&s.real) != shown(&s.program) {
                     out.push_str(&row("", format!("runs {}", shown(&s.real))));
+                }
+                if s.real.ends_with(TYPESCRIPT_LANGUAGE_SERVER)
+                    && !typescript_beside(&s.real, machine)
+                    && !above_its_files(lang, Path::new("/"), PROJECT_TYPESCRIPT)
+                {
+                    let what = "no TypeScript in the project or next to the server";
+                    out.push_str(&row("", what.into()));
                 }
                 if let Some(python) = &s.python_path {
                     out.push_str(&row("", format!("python {}", shown(python))));

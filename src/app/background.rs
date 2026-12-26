@@ -287,11 +287,9 @@ impl App {
             Ok(asking) => Ok(Some(asking)),
             Err(Refused::Rooting) => Ok(None),
             Err(Refused::NoServer) => Err(no_server()),
-            Err(Refused::Exited(name)) => Err(Box::new(Told::served(
-                Outcome::Died,
-                &name,
-                format!("{name} exited"),
-            ))),
+            Err(Refused::Exited { name, said }) => {
+                Err(Box::new(Told::served(Outcome::Died, &name, said)))
+            }
         }
     }
 
@@ -308,8 +306,8 @@ impl App {
                 }
                 Err(RecvTimeoutError::Timeout) => return None,
                 Err(RecvTimeoutError::Disconnected) => {
-                    let name = &asking.name;
-                    return Some(Told::served(Outcome::Died, name, format!("{name} exited")));
+                    let said = self.background.servers.as_mut()?.exited(asking);
+                    return Some(Told::served(Outcome::Died, &asking.name, said));
                 }
             };
             if let Some(told) = self.told_of(asking, places) {
@@ -324,9 +322,8 @@ impl App {
                     let message = "no definition".into();
                     return Some(Told::served(Outcome::NoAnswer, &asking.name, message));
                 }
-                Err(Refused::Exited(name)) => {
-                    let message = format!("{name} exited");
-                    return Some(Told::served(Outcome::Died, &name, message));
+                Err(Refused::Exited { name, said }) => {
+                    return Some(Told::served(Outcome::Died, &name, said));
                 }
             }
         }

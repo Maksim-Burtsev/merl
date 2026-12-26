@@ -48,6 +48,7 @@ pub struct Ask {
 
 pub struct Ended {
     pub docs: Docs,
+    pub refused: Option<String>,
     pub at: Instant,
 }
 
@@ -184,6 +185,7 @@ pub struct Worker {
     encoding: Encoding,
     capabilities: Value,
     initialized: Option<Instant>,
+    refused: Option<String>,
     quiescent: bool,
     progress: HashSet<String>,
     progress_seen: bool,
@@ -258,6 +260,7 @@ pub fn spawn(
         encoding: Encoding::Utf16,
         capabilities: Value::Null,
         initialized: None,
+        refused: None,
         quiescent: false,
         progress: HashSet::new(),
         progress_seen: false,
@@ -445,6 +448,7 @@ impl Worker {
         }
         Ended {
             docs: std::mem::take(&mut self.docs),
+            refused: self.refused.take(),
             at: Instant::now(),
         }
     }
@@ -676,6 +680,7 @@ impl Worker {
     fn refused(&mut self, error: &Value) {
         let what = format!("{} refused initialize: {error}", self.command.display());
         note(&self.log, &what);
+        self.refused = Some(error.to_string());
         kill(&mut self.child);
     }
 

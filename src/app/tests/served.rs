@@ -494,6 +494,34 @@ fn a_server_that_dies_says_it_exited_and_the_next_d_starts_it_again() {
 }
 
 #[test]
+fn a_typescript_server_that_finds_no_typescript_says_so_on_every_d() {
+    let said_after = |tag: &str, refusal: &str| {
+        let files = [("app.ts", "const a = 1\nconst b = a\n")];
+        let (_, mut a) = project_app(tag, &files);
+        a.no_external();
+        let error = json!({ "code": -32603, "message": refusal });
+        let on = json!({ "initialize": [{ "error": error }] });
+        let log = serve_as(&mut a, &on, TYPESCRIPT_SERVER);
+        let said = [(); 3].map(|()| {
+            d_on(&mut a, "app.ts", "const b = a");
+            answered(&mut a);
+            a.message.clone()
+        });
+        assert_eq!(pids(&log).len(), 2, "left down after its second death");
+        said
+    };
+    let none = "Request initialize failed with message: Could not find a valid TypeScript installation. Please ensure that the \"typescript\" dependency is installed in the workspace or that a valid `tsserver.path` is specified. Exiting.";
+    assert_eq!(
+        said_after("served-without-ts", none),
+        ["no TypeScript for typescript-language-server"; 3]
+    );
+    assert_eq!(
+        said_after("served-refused", "Request initialize failed"),
+        ["typescript-language-server exited"; 3]
+    );
+}
+
+#[test]
 fn a_markdown_link_opens_its_file_with_no_server() {
     let (dir, mut a, log) = served("markdown", &json!({}));
     d_on(&mut a, "README.md", "the maker");
