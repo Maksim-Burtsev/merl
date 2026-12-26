@@ -1164,6 +1164,54 @@ mod tests {
         );
     }
 
+    fn help_at(columns: Option<usize>) -> String {
+        use clap::CommandFactory;
+        let cli = super::Cli::command();
+        let mut cli = match columns {
+            Some(columns) => cli.term_width(columns),
+            None => cli,
+        };
+        cli.render_help().to_string()
+    }
+
+    #[test]
+    fn the_help_wraps_under_its_descriptions_at_any_width() {
+        let whole = help_at(Some(0));
+        for width in 45..=200 {
+            let help = help_at(Some(width));
+            assert!(
+                help.split_whitespace().eq(whole.split_whitespace()),
+                "{width} columns break a word:\n{help}"
+            );
+            let mut column = 0;
+            for line in help.lines() {
+                assert!(line.len() <= width, "{width} columns: {line:?}");
+                let text = line.trim_start();
+                let starts = line.len() - text.len();
+                if text.starts_with(['-', '[']) {
+                    column = (text.split_once("  "))
+                        .map_or(10, |(_, about)| line.len() - about.trim_start().len());
+                } else if starts == 0 {
+                    assert!(
+                        whole.lines().any(|l| l == line),
+                        "{width} columns: {line:?}"
+                    );
+                } else {
+                    assert_eq!(starts, column, "{width} columns: {line:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_help_wraps_at_100_columns_with_no_terminal() {
+        use std::io::{IsTerminal, stderr, stdin, stdout};
+        let terminal = stdin().is_terminal() || stdout().is_terminal() || stderr().is_terminal();
+        if !terminal && std::env::var_os("COLUMNS").is_none() {
+            assert_eq!(help_at(None), help_at(Some(100)));
+        }
+    }
+
     #[test]
     fn review_takes_the_word_after_it_as_its_branch() {
         use clap::Parser;
