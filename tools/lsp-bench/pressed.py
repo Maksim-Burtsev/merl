@@ -21,7 +21,7 @@ TITLE = re.compile(r"\u250c[^\u2500\u2510]*: via ")
 FILES = re.compile(r"\u250cFiles \(")
 TAG = re.compile(r"\s*(recently opened|file results)$")
 ROW = re.compile(r"^ +(\d+)  ")
-SHELL_FUNCTION = re.compile(rb"(function[ \t]+)?([^ \t(]+)[ \t]*(\()?")
+SHELL_FUNCTION = re.compile(rb"\s*(?:function\s+([^\s(){}]+)|([\w.:-]+)\s*\(\s*\))")
 SAID = (("no definition", "no answer"), ("no language server", "no server"), (" exited", "died"),
         (" failed", "failed"), ("no word", "no word"), ("deleted", "deleted"))
 COUNTED = ("jump", "list", "no answer", "failed", "no server", "deleted", "dropped", "died")
@@ -125,8 +125,8 @@ def at_shell_names(places, top, cursor):
         path, line, col, end = p
         text = (source_line(os.path.join(top, path), line) or "").encode()
         m = SHELL_FUNCTION.match(text[col:end[1] if end[0] == line else None])
-        if word and m and (m[1] or m[3]) and re.search(rb"\b%s\b" % word[0], m[2]):
-            p = (path, line, col + m.start(2), (line, col + m.end(2)))
+        if word and m and re.search(rb"\b%s\b" % word[0], m[m.lastindex]):
+            p = (path, line, col + m.start(m.lastindex), (line, col + m.end(m.lastindex)))
         out.append(p)
     return out
 

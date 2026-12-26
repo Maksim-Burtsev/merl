@@ -318,6 +318,7 @@ foo-bar() (
 )
 x=${x:-2}
 other
+y=$(y 1)
 ";
     let (one_line, keyword) = (((0, 0), (0, 16)), ((2, 0), (4, 1)));
     let (hyphen, variable) = (((5, 0), (7, 1)), ((8, 0), (8, 9)));
@@ -370,6 +371,13 @@ other
             variable,
             (8, 5),
             "x: no definition",
+        ),
+        (
+            "a variable set from a command of its name",
+            (10, 4),
+            ((10, 0), (10, 8)),
+            (10, 4),
+            "y: no definition",
         ),
         (
             "an answer without the word",

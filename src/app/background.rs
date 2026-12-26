@@ -383,9 +383,12 @@ impl App {
         } else {
             line.len()
         };
-        let name = (line.get(p.col..end)).and_then(|answer| shell_function_name(answer, word));
-        if let Some(name) = name {
-            (p.col, p.end) = (p.col + name.start, (p.line, p.col + name.end));
+        let answer = line.get(p.col..end).unwrap_or_default();
+        let name = search::shell_function_name(answer)
+            .filter(|name| whole_at(name, word, "").is_some())
+            .and_then(|name| Some((whole_at(answer, name, ".:-")?, name.len())));
+        if let Some((at, len)) = name {
+            (p.col, p.end) = (p.col + at, (p.line, p.col + at + len));
         }
     }
 
@@ -668,18 +671,6 @@ impl App {
         }
         changed
     }
-}
-
-fn shell_function_name(answer: &str, word: &str) -> Option<std::ops::Range<usize>> {
-    let after_keyword = (answer.strip_prefix("function"))
-        .filter(|rest| rest.starts_with([' ', '\t']))
-        .map(str::trim_start);
-    let named = after_keyword.unwrap_or(answer);
-    let len = named.find([' ', '\t', '(']).unwrap_or(named.len());
-    let (name, rest) = named.split_at(len);
-    let function = after_keyword.is_some() || rest.trim_start().starts_with('(');
-    let start = answer.len() - named.len();
-    (function && whole_at(name, word, "").is_some()).then_some(start..start + len)
 }
 
 fn naming(message: &str, name: &str) -> Option<(String, std::ops::Range<usize>)> {
