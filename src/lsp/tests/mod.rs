@@ -5,8 +5,8 @@ mod watched;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{
-    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, known_language_id,
-    language_id, wire,
+    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, cargo_package,
+    known_language_id, language_id, wire,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -259,7 +259,7 @@ fn a_c_sharp_file_is_c_sharp_by_its_extension_and_roots_at_the_repository() {
 }
 
 #[test]
-fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_package_json() {
+fn a_typescript_or_javascript_root_is_the_nearest_lockfile_else_the_repository() {
     let s = Scratch::new("ts-root");
     let top = s.root();
     let touch = |f: &str| {
@@ -267,27 +267,83 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, "").unwrap();
     };
-    touch(".git/HEAD");
-    touch("tsconfig.json");
-    touch("packages/ui/package.json");
-    touch("packages/api/package.json");
-    touch("packages/api/tsconfig.json");
-    touch("site/jsconfig.json");
+    touch("work/.git/HEAD");
+    touch("work/packages/ui/package.json");
+    touch("work/packages/ui/tsconfig.json");
+    let work = top.join("work");
+    let ui = "work/packages/ui/src/button.tsx";
     let root = |f: &str| root(&top.join(f), &top, []);
-    assert_eq!(root("src/index.ts"), top);
+    assert_eq!(root(ui), work, "with no lockfile, the repository");
     assert_eq!(
-        root("packages/ui/src/button.tsx"),
-        top,
-        "a package.json under a tsconfig.json is no root: tsserver looks for a file's tsconfig \
-         no higher than the root"
+        super::root(&top.join(ui), "typescriptreact", &top, [&top], None),
+        work,
+        "whichever server runs already"
     );
-    assert_eq!(root("packages/api/src/main.ts"), top.join("packages/api"));
-    assert_eq!(root("site/js/menu.js"), top.join("site"));
-    assert_eq!(root("scripts/build.mjs"), top);
-    touch("node_modules/zod/package.json");
-    touch("node_modules/zod/tsconfig.json");
-    touch("node_modules/@types/node/package.json");
+    assert_eq!(root("notes/a.ts"), top, "else the opened folder");
+    for lockfile in [
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+        "bun.lock",
+    ] {
+        let web = top.join(lockfile.replace('.', "-"));
+        let rel = |f: &str| {
+            web.join(f)
+                .strip_prefix(&top)
+                .unwrap()
+                .display()
+                .to_string()
+        };
+        touch(&rel(lockfile));
+        touch(&rel("packages/ui/package.json"));
+        touch(&rel("packages/ui/tsconfig.json"));
+        touch(&rel("packages/ui/.git"));
+        touch(&rel("packages/site/jsconfig.json"));
+        for file in [
+            "packages/ui/src/button.tsx",
+            "packages/site/menu.js",
+            "scripts/build.mjs",
+        ] {
+            assert_eq!(root(&rel(file)), web, "{lockfile}: one server for {file}");
+        }
+    }
+    touch("package-lock.json");
+    touch("packages/api/yarn.lock");
     let api = top.join("packages/api");
+    assert_eq!(
+        root("packages/api/src/main.ts"),
+        api,
+        "a package with a lockfile of its own is a project of its own"
+    );
+    assert_eq!(
+        super::root(
+            &top.join(ui),
+            "typescriptreact",
+            &top.join("work/packages"),
+            [],
+            None
+        ),
+        top.join("work/packages"),
+        "a lockfile or a .git above the opened folder is no root"
+    );
+}
+
+#[test]
+fn a_package_in_node_modules_is_never_a_root_of_its_own() {
+    let s = Scratch::new("node-modules-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    touch("package-lock.json");
+    touch("packages/api/yarn.lock");
+    let api = top.join("packages/api");
+    touch("node_modules/zod/package.json");
+    touch("node_modules/zod/yarn.lock");
+    touch("node_modules/@types/node/package.json");
     for dependency in [
         "node_modules/zod/index.d.ts",
         "node_modules/@types/node/fs.d.ts",
@@ -295,7 +351,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         assert_eq!(
             super::root(&top.join(dependency), "typescript", &top, [&api], None),
             top,
-            "{dependency}: a package in node_modules is never a root of its own"
+            "{dependency}: the lockfile above, not the one the package ships"
         );
     }
     touch("pyproject.toml");
@@ -307,7 +363,7 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         "in every language"
     );
     let inside = top.join("node_modules/lit");
-    touch("node_modules/lit/packages/core/package.json");
+    touch("node_modules/lit/packages/core/yarn.lock");
     assert_eq!(
         super::root(
             &inside.join("packages/core/index.ts"),
@@ -319,13 +375,190 @@ fn a_typescript_or_javascript_root_is_the_nearest_tsconfig_or_jsconfig_else_pack
         inside.join("packages/core"),
         "unless merl was opened inside node_modules"
     );
-    std::fs::remove_file(top.join("tsconfig.json")).unwrap();
+}
+
+#[test]
+fn vendor_and_dot_build_are_never_a_root_in_any_language() {
+    let s = Scratch::new("vendor-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    for f in [
+        ".git/HEAD",
+        "Cargo.toml",
+        "vendor/either/Cargo.toml",
+        "app/Package.swift",
+        "app/.build/checkouts/Parser/Package.swift",
+        "app/.build/index-build/checkouts/Parser/Package.swift",
+        "Gemfile",
+        "vendor/bundle/ruby/3.4.0/gems/rack/Gemfile",
+        "vendor/acme/lib/.git",
+        "vendored/own/Cargo.toml",
+    ] {
+        touch(f);
+    }
+    for (file, own) in [
+        ("vendor/either/src/lib.rs", ""),
+        ("app/.build/checkouts/Parser/Sources/Parser/P.swift", "app"),
+        (
+            "app/.build/index-build/checkouts/Parser/Sources/Parser/P.swift",
+            "app",
+        ),
+        ("vendor/bundle/ruby/3.4.0/gems/rack/lib/rack.rb", ""),
+        ("vendor/acme/lib/src/A.php", ""),
+        ("vendored/own/src/lib.rs", "vendored/own"),
+    ] {
+        assert_eq!(root(&top.join(file), &top, []), top.join(own), "{file}");
+    }
+    let vendored = top.join("vendor/either/src/lib.rs");
     assert_eq!(
-        root("packages/ui/src/button.tsx"),
-        top.join("packages/ui"),
-        "with no tsconfig or jsconfig above it, the nearest package.json"
+        cargo_package(&vendored, &top),
+        Some(top.clone()),
+        "cargo is asked about the project, not about the vendored crate"
     );
-    assert_eq!(root("scripts/build.mjs"), top, "else the repository");
+    let inside = top.join("vendor");
+    assert_eq!(
+        root(&vendored, &inside, []),
+        top.join("vendor/either"),
+        "unless merl was opened inside vendor/"
+    );
+    assert_eq!(
+        cargo_package(&vendored, &inside),
+        Some(top.join("vendor/either"))
+    );
+    let inside_build = top.join("app/.build");
+    assert_eq!(
+        root(
+            &top.join("app/.build/checkouts/Parser/Sources/Parser/P.swift"),
+            &inside_build,
+            []
+        ),
+        top.join("app/.build/checkouts/Parser"),
+        "unless merl was opened inside .build/"
+    );
+}
+
+#[test]
+fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
+    let s = Scratch::new("uv-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(
+        "pyproject.toml",
+        "[tool.uv.workspace]\n\
+         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"apps/**/web\", \"lib?\", \"cls[ab]\", \"caret[^a]\", \"lit[^]\", \"rev[z-a]\", \"svc-[!x]\", \"tag-[!x]y\", \"pkg**/sub\", \"a/*\"]\n\
+         exclude = [\"packages/old\", \"packages/{{cookiecutter.slug}}\", \"deep/no*\", \"cli/x\", \"a[!x]b\"]\n",
+    );
+    let project = |name: &str, more: &str| {
+        write(
+            &format!("{name}/pyproject.toml"),
+            &format!("[project]\nname = \"p\"\n{more}"),
+        );
+    };
+    let members = [
+        "packages/api",
+        "cli",
+        "deep/x",
+        "deep/x/y",
+        "apps/web",
+        "apps/one/two/web",
+        "liba",
+        "clsa",
+        "careta",
+        "caret^",
+        "lit^",
+        "svc-a",
+        "tag-ay",
+        "pkg1/sub",
+    ];
+    let apart = [
+        "packages/api/examples/demo",
+        "packages/group/inner",
+        "packages/old",
+        "packages/{{cookiecutter.slug}}",
+        "deep/not/y",
+        "libcc",
+        "clsc",
+        "caretb",
+        "reva",
+        "svc-x",
+        "tag-/y",
+        "pkgsub",
+        "a/b",
+        "tools/lone",
+    ];
+    for name in members.into_iter().chain(apart) {
+        project(name, "");
+    }
+    project("packages/managed", "[tool.uv]\nmanaged = true\n");
+    project("packages/apart", "[tool.uv]\nmanaged = false\n");
+    let root = |f: &str| root(&top.join(f).join("src/a.py"), &top, []);
+    assert_eq!(
+        root("packages/api"),
+        top.join("packages/api"),
+        "with no .venv at the top there is nothing to find there"
+    );
+    write(".venv/bin/python", "");
+    for member in members.into_iter().chain(["packages/managed"]) {
+        assert_eq!(root(member), top, "{member} is a member");
+    }
+    assert_eq!(root("scripts"), top, "a folder with no pyproject.toml");
+    for other in apart.into_iter().chain(["packages/apart"]) {
+        assert_eq!(root(other), top.join(other), "{other} is no member");
+    }
+    let member = top.join("packages/api");
+    assert_eq!(
+        super::root(&member.join("src/a.py"), "python", &member, [], None),
+        member,
+        "a workspace above the opened folder is no root"
+    );
+}
+
+#[test]
+fn a_nested_uv_workspace_is_a_boundary_of_its_own() {
+    let s = Scratch::new("uv-nested-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(".venv/bin/python", "");
+    write(
+        "pyproject.toml",
+        "[tool.uv.workspace]\nmembers = [\"deep/**\"]\nexclude = [\"deep/own\"]\n",
+    );
+    write(
+        "deep/own/pyproject.toml",
+        "[project]\nname = \"own\"\n[tool.uv.workspace]\nmembers = [\"sub\"]\nexclude = [\"out\"]\n",
+    );
+    for sub in ["deep/own/sub", "deep/own/out", "deep/own/unlisted"] {
+        write(
+            &format!("{sub}/pyproject.toml"),
+            "[project]\nname = \"p\"\n",
+        );
+    }
+    let root = |f: &str| root(&top.join(f).join("src/a.py"), &top, []);
+    assert_eq!(root("deep/own"), top.join("deep/own"));
+    assert_eq!(
+        root("deep/own/sub"),
+        top.join("deep/own/sub"),
+        "unsynced nested workspace does not leak members to the outer workspace"
+    );
+    write("deep/own/.venv/bin/python", "");
+    assert_eq!(root("deep/own"), top.join("deep/own"));
+    assert_eq!(root("deep/own/sub"), top.join("deep/own"));
+    assert_eq!(root("deep/own/out"), top.join("deep/own/out"));
+    assert_eq!(root("deep/own/unlisted"), top.join("deep/own/unlisted"));
 }
 
 #[test]
@@ -364,7 +597,7 @@ fn c_family_ids_and_a_c_or_c_plus_plus_root_at_the_nearest_compile_commands_else
 }
 
 #[test]
-fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
+fn a_go_root_is_the_nearest_go_work_else_the_nearest_go_mod_else_the_repository() {
     let s = Scratch::new("go-root");
     let top = s.root();
     let touch = |f: &str| {
@@ -380,6 +613,29 @@ fn a_go_root_is_the_nearest_go_mod_else_the_repository() {
     assert_eq!(root("tools/gen/gen.go"), top.join("tools"));
     std::fs::remove_file(top.join("go.mod")).unwrap();
     assert_eq!(root("cmd/app/main.go"), top, "else the repository");
+    touch("staging/go.work");
+    touch("staging/api/go.mod");
+    touch("staging/unlisted/go.mod");
+    for module in ["api", "unlisted"] {
+        assert_eq!(
+            root(&format!("staging/{module}/types.go")),
+            top.join("staging"),
+            "{module}: one gopls answers for the workspace and a module go.work does not list"
+        );
+    }
+    let api = top.join("staging/api");
+    assert_eq!(
+        super::root(&api.join("types.go"), "go", &api, [], None),
+        api,
+        "a go.work above the opened folder is no root"
+    );
+    touch("go.work");
+    assert_eq!(root("cmd/app/main.go"), top);
+    assert_eq!(
+        root("staging/api/types.go"),
+        top.join("staging"),
+        "the nearer of two go.work"
+    );
 }
 
 #[test]
@@ -423,6 +679,74 @@ fn a_dart_root_is_the_nearest_pubspec_yaml_else_the_repository() {
     assert_eq!(root("lib/src/app.dart"), top, "else the repository");
 }
 
+#[test]
+fn a_member_of_a_pub_workspace_roots_at_the_pubspec_that_lists_the_workspace() {
+    let s = Scratch::new("pub-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(
+        "pubspec.yaml",
+        "name: _\nworkspace:\n  - protobuf\n  - tools\n",
+    );
+    write(
+        "protobuf/pubspec.yaml",
+        "name: protobuf\nresolution: workspace\n",
+    );
+    write(
+        "tools/pubspec.yaml",
+        "name: tools\nresolution: 'workspace' # with the rest\nworkspace: [gen]\n",
+    );
+    write(
+        "tools/gen/pubspec.yaml",
+        "name: gen\nresolution: workspace\n",
+    );
+    write(
+        "example/pubspec.yaml",
+        "name: example\ndependencies:\n  protobuf:\n    path: ../protobuf\n",
+    );
+    let root = |f: &str| root(&top.join(f), &top, []);
+    assert_eq!(root("tool/release.dart"), top);
+    assert_eq!(root("protobuf/lib/protobuf.dart"), top);
+    assert_eq!(
+        root("tools/lib/tools.dart"),
+        top,
+        "a member that lists members of its own is still a member"
+    );
+    assert_eq!(root("tools/gen/lib/gen.dart"), top, "and so are they");
+    assert_eq!(
+        root("example/lib/main.dart"),
+        top.join("example"),
+        "a package that is no member keeps a server of its own"
+    );
+    let member = top.join("protobuf");
+    assert_eq!(
+        super::root(&member.join("lib/protobuf.dart"), "dart", &member, [], None),
+        member,
+        "a workspace above the opened folder is no root"
+    );
+    write("local/pubspec.yaml", "name: local\nresolution: local\n");
+    assert_eq!(
+        root("local/lib/local.dart"),
+        top.join("local"),
+        "a resolution other than workspace makes no member"
+    );
+    write("vend/pubspec.yaml", "name: vend\nworkspace:\n  - m\n");
+    write(
+        "vend/m/pubspec.yaml",
+        "name: m\nresolution: \"workspace\"\n",
+    );
+    assert_eq!(
+        root("vend/m/lib/m.dart"),
+        top.join("vend"),
+        "the nearer of two workspaces"
+    );
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -460,11 +784,7 @@ impl Scratch {
     }
 
     fn got(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.0.join("got.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
+        stand_in::got(&self.0.join("got.jsonl"))
     }
 
     fn methods(&self) -> Vec<String> {
@@ -924,6 +1244,34 @@ fn a_server_that_never_answers_holds_the_request_and_is_killed_half_a_second_aft
 }
 
 #[test]
+fn a_server_killed_after_quit_takes_its_children_with_it() {
+    let s = Scratch::new("children");
+    let server = s.start(&json!({
+        "initialized": [{ "child": true }],
+        "shutdown": [{ "silent": true }],
+        "exit": [{}],
+    }));
+    let child = child_of(&s);
+    assert!(alive(child));
+    drop(server);
+    wait_gone(child);
+}
+
+fn child_of(s: &Scratch) -> u32 {
+    let got = s.until(|got| got.iter().any(|m| m["child"].is_u64()));
+    let child = got.iter().find_map(|m| m["child"].as_u64()).unwrap();
+    u32::try_from(child).unwrap()
+}
+
+fn wait_gone(pid: u32) {
+    let by = Instant::now() + LONG;
+    while alive(pid) {
+        assert!(Instant::now() < by, "the server's child outlived its kill");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn a_dropped_client_shuts_its_server_down_and_leaves_no_process() {
     let s = Scratch::new("quit");
     let (a, b) = (s.root().join("a.rs"), s.root().join("b.rs"));
@@ -1062,9 +1410,19 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, text).unwrap();
     };
-    let ws = "[workspace]\nmembers = [\"crates/*\", \"./tools/gen/\", \"fuzz\", \"deep/**\", \"pin/keep\"]\nexclude = [\"crates/old\", \"pin\"]\n";
+    let ws = "[workspace]\nmembers = [\"crates/*\", \"crates/**/app\", \"templates/{{crate_name}}/*\", \"braced/{b,c}\", \"./tools/gen/\", \"fuzz\", \"deep/**\", \"pin/keep\"]\nexclude = [\"crates/old\", \"pin\"]\n";
     write("Cargo.toml", ws);
     write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
+    write("crates/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    write(
+        "crates/group/inner/Cargo.toml",
+        "[package]\nname = \"inner\"\n",
+    );
+    write(
+        "templates/{{crate_name}}/sub/Cargo.toml",
+        "[package]\nname = \"sub\"\n",
+    );
+    write("braced/b/Cargo.toml", "[package]\nname = \"b\"\n");
     write("tools/gen/Cargo.toml", "[package]\nname = \"gen\"\n");
     write("crates/old/Cargo.toml", "[package]\nname = \"old\"\n");
     write("deep/x/y/Cargo.toml", "[package]\nname = \"y\"\n");
@@ -1073,6 +1431,13 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
     write("other/Cargo.toml", "[package]\nname = \"other\"\n");
     let root = |f: &str, top: &Path| root(&top.join(f), top, []);
     assert_eq!(root("crates/a/src/lib.rs", &top), top);
+    assert_eq!(root("crates/app/src/lib.rs", &top), top);
+    assert_eq!(
+        root("crates/group/inner/src/lib.rs", &top),
+        top.join("crates/group/inner")
+    );
+    assert_eq!(root("templates/{{crate_name}}/sub/src/lib.rs", &top), top);
+    assert_eq!(root("braced/b/src/lib.rs", &top), top.join("braced/b"));
     assert_eq!(root("tools/gen/src/main.rs", &top), top);
     assert_eq!(root("crates/old/src/lib.rs", &top), top.join("crates/old"));
     assert_eq!(root("fuzz/src/lib.rs", &top), top.join("fuzz"));
@@ -1152,6 +1517,43 @@ fn a_uri_round_trips_and_text_before_a_header_is_skipped() {
 }
 
 #[test]
+fn a_uri_that_names_no_utf_8_path_names_no_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"/p/\xFF/a.rs"));
+    assert_eq!(wire::uri(path), "file:///p/%FF/a.rs");
+    assert_eq!(wire::path(&wire::uri(path)), None);
+    assert_eq!(
+        wire::path("file:///p/%EF%BF%BD.rs").unwrap(),
+        Path::new("/p/\u{FFFD}.rs")
+    );
+}
+
+#[test]
+fn a_garbled_stream_finds_the_next_header_or_ends() {
+    let glued = b"noiseContent-Length: 2\r\n\r\n{}junkContent-Length: 7\r\n\r\n{\"a\":1}";
+    let mut glued = &glued[..];
+    assert_eq!(wire::read(&mut glued), Some(json!({})));
+    assert_eq!(wire::read(&mut glued), Some(json!({ "a": 1 })));
+    assert_eq!(wire::read(&mut glued), None);
+    let twice = b"noiseContent-Length: 5Content-Length: 2\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &twice[..]), Some(json!({})));
+    let unheld = b"Content-Length: 1000000000000000\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &unheld[..]), None);
+    let huge = format!(
+        "Content-Length: {}\r\n\r\n{{}}",
+        isize::MAX.unsigned_abs() + 1
+    );
+    let mut huge = huge.as_bytes();
+    assert_eq!(wire::read(&mut huge), None);
+    assert_eq!(
+        huge, b"{}",
+        "ends at once, never reading on to the stream's end"
+    );
+    let short = b"Content-Length: 99\r\n\r\n{}";
+    assert_eq!(wire::read(&mut &short[..]), None);
+}
+
+#[test]
 fn merl_declares_declarations_as_neovim_does_so_pyright_leaves_the_stub_out() {
     let s = Scratch::new("declaration");
     let mut server = s.start(&json!({}));
@@ -1164,9 +1566,10 @@ fn merl_declares_declarations_as_neovim_does_so_pyright_leaves_the_stub_out() {
 fn a_server_that_refuses_initialize_is_logged_and_never_ready() {
     let s = Scratch::new("refused");
     let mut server = s.start(&json!({
-        "initialize": [{ "error": { "code": -32603, "message": "bad options" } }],
+        "initialize": [{ "error": { "code": -32603, "message": "bad options" }, "child": true }],
     }));
     wait_for(&mut server, State::Exited);
+    wait_gone(child_of(&s));
     assert!(!s.methods().contains(&"initialized".to_owned()));
     let log = std::fs::read_to_string(s.0.join("cache/servers.log")).unwrap();
     assert!(log.contains("refused initialize"), "{log}");
@@ -1458,6 +1861,30 @@ fn an_answer_in_an_open_file_outside_the_root_keeps_the_caller_s_path_and_text()
         line: 0,
         col: 13,
         end: (0, 13),
+    };
+    assert_eq!(answer(&asked), vec![place]);
+}
+
+#[test]
+fn an_answer_in_a_closed_file_outside_the_root_lands_on_the_path_it_was_shown_under() {
+    let s = Scratch::new("outside-closed");
+    let outside = s.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, s.0.join("linked")).unwrap();
+    let lib = s.0.join("linked/lib.rs");
+    std::fs::write(&lib, "pub fn a() {}\n").unwrap();
+    let real = std::fs::canonicalize(&lib).unwrap();
+    let mut server = s.start(&definition_replies(&at(&wire::uri(&real), 0, 7)));
+    server.open(&lib, "pub fn a() {}\n".into());
+    server.close(&lib);
+    let asked = server
+        .definition(&s.root().join("a.rs"), "fn b() { a() }\n".into(), 0, 9)
+        .unwrap();
+    let place = Place {
+        path: lib,
+        line: 0,
+        col: 7,
+        end: (0, 7),
     };
     assert_eq!(answer(&asked), vec![place]);
 }

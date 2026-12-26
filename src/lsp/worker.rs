@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -47,6 +48,7 @@ pub struct Ask {
 
 pub struct Ended {
     pub docs: Docs,
+    pub refused: Option<String>,
     pub at: Instant,
 }
 
@@ -126,13 +128,18 @@ impl Docs {
 pub struct Paths {
     pub root: PathBuf,
     pub real_root: PathBuf,
+    pub outside: Mutex<HashMap<PathBuf, PathBuf>>,
 }
 
 impl Paths {
     pub fn doc(&self, path: PathBuf, text: String) -> Doc {
-        let real = match path.strip_prefix(&self.root) {
-            Ok(rest) => self.real_root.join(rest),
-            Err(_) => std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()),
+        let real = if let Ok(rest) = path.strip_prefix(&self.root) {
+            self.real_root.join(rest)
+        } else {
+            let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let mut outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+            outside.insert(real.clone(), path.clone());
+            real
         };
         Doc {
             uri: wire::uri(&real),
@@ -143,10 +150,11 @@ impl Paths {
     }
 
     fn caller_path(&self, real: PathBuf) -> PathBuf {
-        match real.strip_prefix(&self.real_root) {
-            Ok(rest) => self.root.join(rest),
-            Err(_) => real,
+        if let Ok(rest) = real.strip_prefix(&self.real_root) {
+            return self.root.join(rest);
         }
+        let outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+        outside.get(&real).cloned().unwrap_or(real)
     }
 }
 
@@ -177,6 +185,7 @@ pub struct Worker {
     encoding: Encoding,
     capabilities: Value,
     initialized: Option<Instant>,
+    refused: Option<String>,
     quiescent: bool,
     progress: HashSet<String>,
     progress_seen: bool,
@@ -208,6 +217,7 @@ pub fn spawn(
         .env_clear()
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&paths.real_root)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -219,7 +229,7 @@ pub fn spawn(
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
-        drop(child.kill());
+        kill(&mut child);
         drop(child.wait());
         return Err((docs, std::io::Error::other("no pipes to the server")));
     };
@@ -250,6 +260,7 @@ pub fn spawn(
         encoding: Encoding::Utf16,
         capabilities: Value::Null,
         initialized: None,
+        refused: None,
         quiescent: false,
         progress: HashSet::new(),
         progress_seen: false,
@@ -437,6 +448,7 @@ impl Worker {
         }
         Ended {
             docs: std::mem::take(&mut self.docs),
+            refused: self.refused.take(),
             at: Instant::now(),
         }
     }
@@ -668,7 +680,8 @@ impl Worker {
     fn refused(&mut self, error: &Value) {
         let what = format!("{} refused initialize: {error}", self.command.display());
         note(&self.log, &what);
-        drop(self.child.kill());
+        self.refused = Some(error.to_string());
+        kill(&mut self.child);
     }
 
     fn on_initialize(&mut self, capabilities: &Value) {
@@ -773,8 +786,20 @@ fn reap(child: &mut Child, by: Instant) -> String {
             _ => break,
         }
     }
-    drop(child.kill());
+    kill(child);
     child
         .wait()
         .map_or_else(|e| e.to_string(), |s| format!("{s}, killed by merl"))
+}
+
+fn kill(child: &mut Child) {
+    let group = format!("-{}", child.id());
+    drop(
+        Command::new("kill")
+            .args(["-KILL", "--", &group])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status(),
+    );
+    drop(child.kill());
 }

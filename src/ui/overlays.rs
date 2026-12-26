@@ -17,7 +17,7 @@ use crate::theme::Theme;
 use crate::wrap;
 
 use super::expand;
-use super::status::draw_prompt;
+use super::status::{draw_prompt, fit_named};
 
 #[expect(
     clippy::string_slice,
@@ -293,8 +293,12 @@ pub(super) fn draw_picker(
         .areas(area);
 
     let accent = base.fg(theme.accent);
+    let mut title = picker_title(picker, pending);
+    if let Some(server) = &picker.server_at {
+        title = fit_named(&title, server, usize::from(area.width).saturating_sub(2));
+    }
     let block = Block::bordered()
-        .title(picker_title(picker, pending))
+        .title(title)
         .border_style(accent)
         .title_style(accent.add_modifier(Modifier::BOLD))
         .style(base);

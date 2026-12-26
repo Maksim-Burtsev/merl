@@ -76,43 +76,40 @@ points your task to.
 ## The bounded Punchcard loop
 
 Record every Punchcard call you run (`punchcard-design`, `punchcard`, `punchcard:verify`) by
-appending one line (`<tool> <round> <sha>`, e.g. `design 1/2 a1b2c3d`) to
+appending one line (`<tool> <round> <sha>`, e.g. `verify 1/2 a1b2c3d`) to
 `<scratch>/punchcard-runs` (using the absolute scratch path from your task file) so a restart
-keeps the count and post-fix re-reads can be counted — **at most 6 runs total, never reset by a
+keeps the count — **at most 6 runs total, never reset by a
 rebase or fallback**. Before starting a 7th run, stop: push what is good, set no auto-merge, label the PR
 (or the issue, for an `epic` task) `needs-owner`, and report what remains.
 
 When the task changed code (not docs, fixtures, screens or a version bump alone), have its shape
-read before your last push (and ahead of each regression check on own-PR tasks). Start one
+read once, before your last push (on own-PR tasks, before `/punchcard`), and never again on a
+fix (`AGENTS.md` step 8 says why). Start one
 `merl-finder` agent in the foreground (`run_in_background: false`) whose prompt gives the
 absolute paths (never literal `$S`): read
 `~/.claude/plugins/cache/punchcard/punchcard/2.2.0/skills/punchcard-design/SKILL.md`, follow it
-on `<merge-base>..<head>` of your branch in your worktree with `--output <scratch>/design.md`
-(pass `full` on the initial `0/2` read; omit `full` on re-reads and attach the review cards the
-fix answered), treat the attached task/issue description as the PR description, and end with its
+on `<merge-base>..<head>` of your branch in your worktree with `--output <scratch>/design.md
+full`, treat the attached task/issue description as the PR description, and end with its
 reply only. It changes nothing in the repository and writes only that `--output` file. You did
 not write the review, so you do not argue with it in the PR; a card you think is wrong goes into
 your report as that.
 
-After any design read (full `0/2` or delta re-read `1/2` / `2/2`):
-- `Next: proceed.` (`🟢`, `🟡`, or an unresolved `🟠` at `2/2`): go on. Record any `🟡` notes or
-  unresolved `2/2` `🟠` cards in your report (and for an own PR, in one comment on the PR —
-  never in the PR body).
+After the design read:
+- `Next: proceed.` (`🟢` or `🟡`): go on. Record any `🟡` notes in your report (and for an own
+  PR, in one comment on the PR — never in the PR body).
 - `Next: reshape …` (`🟠`): make **one bounded reshape pass** (at most one commit per `🟠`
   card, one concern per commit, touching only functions your branch changed plus at most one
-  new helper beside them; untouched sibling sites become an issue) preserving every earlier
-  fix's invariant, run your `tools/heavy tools/ci-local` check, push, and proceed straight to
-  the next regression check. Log one telemetry line per reshape in your report:
+  new helper beside them; untouched sibling sites become an issue), run your `tools/heavy
+  tools/ci-local` check, push, and proceed straight to the next regression check. Log one
+  telemetry line per reshape in your report:
   `reshape: <pr/issue> | <card> | <files> | verify=<pass/fail/na> | outcome=<kept/reverted>`.
-  **Never commit a design reshape after the last regression check** — if no `/punchcard` or
-  `/punchcard:verify` follows, treat `🟠` as report-only and log it in your report.
 - `Next: stop — hand to a human.` (`🔴`): do not rebuild it on your own. Push what you have, set
   no auto-merge, label the PR (or the issue, for an `epic` task) `needs-owner`, and report the
   cards.
 
 ## Kind `epic`
 
-Run the initial design read (`0/2`, `--output <scratch>/design.md full`) above before pushing.
+Run the design read (`0/2`, `--output <scratch>/design.md full`) above before pushing.
 On `Next: reshape …`, make one bounded reshape pass (at most one commit per `🟠` card, one
 concern per commit), re-run `tools/heavy tools/ci-local clippy tests`, and push — do not run a
 second design read on the task branch (the epic's `/punchcard` covers the reshape). On `Next: stop — hand to a human.`, push and label the
@@ -144,9 +141,9 @@ conflict, `tools/heavy tools/ci-local`, push: `git diff --stat origin/master...H
 only your task's files. On 2026-12-11 three language PRs open at once spent their last runs on
 fallback reviews after each other's merges, and one ran out of runs.
 
-Run the interleaved loop (`D 0/2 → P 0/2 → D 1/2 → V 1/2 → D 2/2 → V 2/2`, at most 6 runs logged
+Run the bounded loop (`D 0/2 → P 0/2 → V 1/2 → V 2/2`, at most 6 runs logged
 in `<scratch>/punchcard-runs`):
-1. Run the initial design read (`0/2`, `--output <scratch>/design.md full`). On
+1. Run the design read (`0/2`, `--output <scratch>/design.md full`). On
    `Next: stop — hand to a human.`, stop under `needs-owner`. On `Next: reshape …`, make one
    bounded reshape pass (at most one commit per `🟠` card, one concern per commit), run
    `tools/heavy tools/ci-local`, push, and move to step 2.
@@ -164,15 +161,9 @@ in `<scratch>/punchcard-runs`):
    - `🟠 Ship after #N.` (blockers on the branch's change, or any `🟡` finding or owner's-call
      trim you edit the branch for): fix with `<scratch>/design.md` in hand so fixes land in the
      owning layer, run `tools/heavy tools/ci-local`, push, and continue to step 3.
-3. Before each `/punchcard:verify --review <scratch>/review.md` round (`1/2`, then `2/2` if
-   verify asks for another fix): if commits landed since the last design read and `< 2/2` design
-   re-reads are spent, run `merl-finder` on `--output <scratch>/design.md` once (passing the
-   review cards your fix answered) to check the fix delta (`Next: stop — hand to a human.` stops
-   under `needs-owner`; `Next: reshape …` gets one bounded reshape pass — at most one commit per
-   `🟠` card, one concern per commit, keeping every fix's invariant — `tools/heavy
-   tools/ci-local` green and pushed, then proceed to step 4).
-4. Run `/punchcard:verify --review <scratch>/review.md` (with `merl-finder` subagents in
-   foreground). If verify falls back to a full review (`0/2`, no `Next:` line), count it in
+3. Run `/punchcard:verify --review <scratch>/review.md` (`1/2`, then `2/2` if it asks for
+   another fix; its `merl-finder` subagents in the foreground). If verify falls back to a full
+   review (`0/2`, no `Next:` line), count it in
    `<scratch>/punchcard-runs` and apply step 2's three outcomes. Otherwise follow its `Next:`
    line:
    - `Next: merge.`: an invisible PR gets `gh pr merge --squash --auto --match-head-commit <sha>`
@@ -180,8 +171,7 @@ in `<scratch>/punchcard-runs`):
    - `Next: fix #N, then verify (1 of 2 left).`: fix, run `tools/heavy tools/ci-local`, push,
      and loop back to step 3 (within the 6-run cap).
    - `Next: stop — hand to a human.` (or hitting the 6-run cap): set no auto-merge, label the
-     PR `needs-owner`, and report what remains (including any leftover `🟡`/`🟠` cards and any
-     fix delta no design read saw).
+     PR `needs-owner`, and report what remains (including any leftover `🟡`/`🟠` cards).
 
 Report in up to 8 lines: the PR's link, what a user sees now, anything you had to decide, any
-leftover `🟡`/`🟠` cards or unread fix deltas, and one `reshape:` telemetry line per reshape.
+leftover `🟡`/`🟠` cards, and one `reshape:` telemetry line per reshape.

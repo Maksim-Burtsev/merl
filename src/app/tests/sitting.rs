@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use super::notes::{note, screen};
 use super::review_folder::Clones;
-use super::served::{alive, got, pids, until};
+use super::served::{alive, pids, roots, until};
 use super::*;
 use crate::lsp::tests::stand_in;
 use crate::servers::Machine;
@@ -440,7 +440,7 @@ fn the_server_of_the_repository_left_stops_and_the_next_one_starts_in_its_own() 
     let mut a = sitting.open(branch(xs.b(), "work", false)).unwrap();
     d_on(&mut a.app, "a.py", "x");
     assert!(a.app.searching());
-    until(|| !pids(&log).is_empty());
+    until(|| roots(&log).len() == 1);
     let of_a = pids(&log)[0];
     assert!(alive(of_a));
     closed(&mut sitting, a);
@@ -452,16 +452,10 @@ fn the_server_of_the_repository_left_stops_and_the_next_one_starts_in_its_own() 
     let b_root = b.app.root.clone();
     assert_eq!(b_root, ys.dir.join("a"));
     b.app.tick();
-    until(|| pids(&log).len() > 1);
-    let started: Vec<_> = (got(&log).into_iter())
-        .filter(|m| m["method"] == "initialize")
-        .map(|m| m["params"]["rootUri"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(started.len(), 2, "{started:?}");
-    assert!(
-        started[1].ends_with(&b_root.display().to_string()),
-        "{started:?}"
-    );
+    until(|| roots(&log).len() == 2);
+    let started = roots(&log);
+    let b_root = b_root.display().to_string();
+    assert!(started.iter().any(|r| r.ends_with(&b_root)), "{started:?}");
     let of_b = *pids(&log).last().unwrap();
     assert!(alive(of_b));
     let (left, servers_stopped_on_drop) = sitting.quit(b, &mut Vec::new());

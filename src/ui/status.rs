@@ -138,17 +138,26 @@ fn fit_message(app: &App, spans: &mut [Span], width: usize) {
         let name = fit_path(name, room.saturating_sub(wrap::width(why)));
         format!("  {name}{why}")
     } else if let Some((_, at)) = app.message_name.as_ref().filter(|(m, _)| m == message) {
-        let (head, rest) = message.split_at(at.start);
-        let (name, tail) = rest.split_at(at.len());
-        let name = fit_name(
-            name,
-            room.saturating_sub(wrap::width(head) + wrap::width(tail)),
-        );
-        format!("  {head}{name}{tail}")
+        format!("  {}", fit_named(message, at, room))
     } else {
         return;
     };
     spans.last_mut().expect("the bar has spans").content = fitted.into();
+}
+
+pub(super) fn fit_named(text: &str, name_at: &std::ops::Range<usize>, room: usize) -> String {
+    let (Some(head), Some(name), Some(tail)) = (
+        text.get(..name_at.start),
+        text.get(name_at.clone()),
+        text.get(name_at.end..),
+    ) else {
+        return text.to_owned();
+    };
+    let name = fit_name(
+        name,
+        room.saturating_sub(wrap::width(head) + wrap::width(tail)),
+    );
+    format!("{head}{name}{tail}")
 }
 
 fn draw_clock(frame: &mut Frame, time: &str, w: usize, style: Style, area: Rect) {

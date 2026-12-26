@@ -1559,3 +1559,23 @@ fn the_files_picker_s_tag_on_its_selected_row_takes_the_theme_s_selected_text_co
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_picker_whose_server_mark_drifted_draws_its_title_whole() {
+    let mut app = App::new(
+        PathBuf::from("/work/app"),
+        Tree::default(),
+        Vec::new(),
+        Buffer::empty(),
+        None,
+    );
+    app.show_picker(crate::app::PickerKind::Definitions, Vec::new());
+    let picker = app.picker.as_mut().unwrap();
+    picker.title = "cr\u{e9}\u{e9}: via a-b".into();
+    picker.server_at = Some(3..99);
+    let theme = crate::theme::load(crate::theme::DEFAULT).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+    terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
+    let screen = rows(&terminal).join("\n");
+    assert!(screen.contains("cr\u{e9}\u{e9}: via a-b (0/0)"), "{screen}");
+}

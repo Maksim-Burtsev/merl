@@ -982,6 +982,114 @@ JavaScript the same as TypeScript
 }
 
 #[test]
+fn a_fresh_worktree_of_a_dart_package_lacks_a_package_config_and_a_clone_says_nothing() {
+    let dir = scratch("listing-dart");
+    let main = dir.join("main");
+    std::fs::create_dir_all(main.join("packages/ui/lib")).unwrap();
+    std::fs::create_dir_all(main.join("packages/other/lib")).unwrap();
+    std::fs::write(main.join("packages/ui/lib/a.dart"), "\n").unwrap();
+    std::fs::write(main.join("packages/other/lib/b.dart"), "\n").unwrap();
+    std::fs::write(main.join(".gitignore"), ".dart_tool\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "."]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    git(&main, &[&who[..], &["commit", "-qm", "x"]].concat());
+    git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
+    git(&dir, &["clone", "-q", "main", "clone"]);
+    let wt = dir.join("wt");
+    let ui = wt.join("packages/ui");
+    let other = wt.join("packages/other");
+    program(&dir.join("bin/dart"));
+    let m = machine(&dir, &["bin"]);
+    let row = format!("Dart       dart  {}\n", dir.join("bin/dart").display());
+    let lacking = format!("{row}           no package config in this worktree\n");
+    let config = ".dart_tool/package_config.json";
+    std::fs::create_dir_all(dir.join(".dart_tool")).unwrap();
+    std::fs::write(dir.join(config), "{}\n").unwrap();
+    for folder in [&wt, &ui] {
+        assert_eq!(listing(folder, false, &m), lacking, "{}", folder.display());
+    }
+    assert_eq!(listing(&main, false, &m), row, "the main checkout");
+    assert_eq!(listing(&dir.join("clone"), false, &m), row, "a fresh clone");
+    std::fs::create_dir_all(wt.join(".dart_tool")).unwrap();
+    std::fs::write(wt.join(config), "{}\n").unwrap();
+    for folder in [&wt, &ui] {
+        assert_eq!(listing(folder, false, &m), row, "{}", folder.display());
+    }
+    std::fs::remove_dir_all(wt.join(".dart_tool")).unwrap();
+    std::fs::create_dir_all(other.join(".dart_tool")).unwrap();
+    std::fs::write(other.join(config), "{}\n").unwrap();
+    assert_eq!(listing(&wt, false, &m), row, "another package has one");
+    assert_eq!(listing(&ui, false, &m), lacking, "this package lacks one");
+    std::fs::remove_dir_all(other.join(".dart_tool")).unwrap();
+    assert_eq!(listing(&wt, false, &m), lacking);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_listing_says_when_typescript_language_server_has_no_typescript_in_reach() {
+    let dir = scratch("listing-no-ts");
+    let cli = dir.join("npm/node_modules/typescript-language-server/lib/cli.mjs");
+    program(&cli);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    symlink(&cli, dir.join("bin/typescript-language-server")).unwrap();
+    let app = dir.join("app");
+    std::fs::create_dir_all(app.join("packages/web/src")).unwrap();
+    std::fs::write(app.join("packages/web/src/a.ts"), "\n").unwrap();
+    std::fs::write(app.join("menu.js"), "\n").unwrap();
+    let mut m = machine(&dir, &["bin"]);
+    let says = |m: &Machine| {
+        let listing = listing(&app, false, m);
+        assert!(listing.contains("runs"), "{listing}");
+        listing.contains("           no TypeScript in the project or next to the server\n")
+    };
+    let d = dir.display();
+    assert_eq!(
+        listing(&app, false, &m),
+        format!(
+            "TypeScript typescript-language-server  {d}/bin/typescript-language-server
+           runs {}
+           no TypeScript in the project or next to the server
+JavaScript the same as TypeScript
+",
+            cli.display()
+        )
+    );
+    for (found, place) in [
+        ("beside the server", "npm/node_modules/typescript"),
+        ("at the top", "app/node_modules/typescript"),
+        ("above the project", "node_modules/typescript"),
+        ("in a package", "app/packages/web/node_modules/typescript"),
+        ("in Yarn's SDKs", "app/.yarn/sdks/typescript"),
+    ] {
+        std::fs::create_dir_all(dir.join(place)).unwrap();
+        assert!(!says(&m), "{found}");
+        std::fs::remove_dir_all(dir.join(place)).unwrap();
+        assert!(says(&m), "{found}, removed");
+    }
+    std::fs::create_dir_all(dir.join("shared/typescript")).unwrap();
+    let multi = std::env::join_paths([Path::new("/nowhere"), &dir.join("shared")]).unwrap();
+    m.env.push(("NODE_PATH".into(), multi));
+    assert!(!says(&m), "on NODE_PATH");
+    m.env.pop();
+    for ignored in ["", "/nowhere:", "tests/fixtures"] {
+        m.env.push(("NODE_PATH".into(), ignored.into()));
+        assert!(says(&m), "ignored NODE_PATH {ignored:?}");
+        m.env.pop();
+    }
+    std::fs::remove_file(dir.join("bin/typescript-language-server")).unwrap();
+    program(&dir.join("bin/typescript-language-server"));
+    assert_eq!(
+        listing(&app, false, &m),
+        format!(
+            "TypeScript typescript-language-server  {d}/bin/typescript-language-server\nJavaScript the same as TypeScript\n"
+        ),
+        "a version manager's shim hides where the server is"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn compile_commands_are_looked_for_where_builds_put_them() {
     let dir = scratch("cc");
     assert_eq!(compile_commands(&dir), None);
@@ -996,5 +1104,111 @@ fn compile_commands_are_looked_for_where_builds_put_them() {
         std::fs::write(dir.join(folder).join("compile_commands.json"), "[]").unwrap();
         assert_eq!(compile_commands(&dir), Some(dir.join(folder)));
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn from_the_working_folder(path: &Path) -> PathBuf {
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let mut relative: PathBuf = std::iter::repeat_n("..", up).collect();
+    relative.push(path.strip_prefix("/").unwrap());
+    relative
+}
+
+#[test]
+fn an_empty_or_relative_path_entry_is_skipped() {
+    let dir = scratch("relative-path");
+    let project = dir.join("project");
+    program(&dir.join("near/rust-analyzer"));
+    program(&dir.join("near/cargo"));
+    let near = from_the_working_folder(&dir.join("near"));
+    assert!(executable(&near.join("rust-analyzer")), "{near:?}");
+    let mut m = machine(&dir, &[]);
+    let entries = [
+        PathBuf::new(),
+        near,
+        ".".into(),
+        dir.join("bin"),
+        PathBuf::new(),
+    ];
+    m.env[0].1 = std::env::join_paths(entries).unwrap();
+    let Found::Missing { looked, .. } = find(RUST, &project, &m) else {
+        panic!("found through a relative entry");
+    };
+    assert_eq!(
+        looked,
+        [
+            dir.join("bin"),
+            dir.join("home/.local/share/nvim/mason/bin"),
+            zed(&dir),
+            dir.join("toolchain"),
+        ]
+    );
+    assert_eq!(cargo(&m), None, "cargo is looked for in the same places");
+    let m = machine(&dir, &["near"]);
+    assert_eq!(
+        server(find(RUST, &project, &m)).program,
+        dir.join("near/rust-analyzer")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_relative_command_is_the_file_from_merl_s_working_folder_by_its_full_path() {
+    let dir = scratch("relative-command");
+    program(&dir.join("abs/ra"));
+    let command = from_the_working_folder(&dir.join("abs/ra"));
+    let mut m = machine(&dir, &[]);
+    m.config.insert(
+        "rust".into(),
+        ServerSetting::Command(command.display().to_string()),
+    );
+    let s = server(find(RUST, &dir.join("project"), &m));
+    assert_eq!(s.program, std::env::current_dir().unwrap().join(command));
+    assert_eq!(s.real, dir.join("abs/ra"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_bare_repository_s_worktree_lacks_node_modules_and_borrows_no_venv() {
+    let dir = scratch("bare");
+    let main = dir.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("a.ts"), "\n").unwrap();
+    std::fs::write(main.join("a.py"), "\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "."]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    );
+    git(&dir, &["clone", "-q", "--bare", "main", "x.git"]);
+    let add = ["worktree", "add", "-q", "--detach", "wt"];
+    git(&dir, &[&["--git-dir=x.git"][..], &add].concat());
+    program(&dir.join(".venv/bin/python"));
+    program(&dir.join("bin/pylsp"));
+    let mut m = machine(&dir, &["bin"]);
+    m.config
+        .insert("typescript".into(), ServerSetting::On(false));
+    let (python, wt) = (dir.join("bin/pylsp"), dir.join("wt"));
+    let python = format!("Python     pylsp  {}\n", python.display());
+    assert_eq!(
+        listing(&wt, false, &m),
+        format!(
+            "{python}TypeScript off in config.toml\n           no node_modules in this worktree\n"
+        )
+    );
+    std::fs::create_dir_all(wt.join("node_modules")).unwrap();
+    assert_eq!(
+        listing(&wt, false, &m),
+        format!("{python}TypeScript off in config.toml\n")
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

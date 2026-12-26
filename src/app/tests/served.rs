@@ -1,7 +1,7 @@
 use super::review_deleted::{on_deleted, orders_review};
 use super::*;
 use crate::app::served::{Asking, Refused, Servers};
-use crate::lsp::tests::stand_in;
+use crate::lsp::tests::stand_in::{self, got};
 use crate::servers::Machine;
 use crate::theme::ServerSetting;
 use serde_json::{Value, json};
@@ -35,12 +35,6 @@ fn served(tag: &str, on: &Value) -> (PathBuf, App, PathBuf) {
     a.no_external();
     let log = serve(&mut a, on);
     (dir, a, log)
-}
-
-pub(super) fn got(log: &Path) -> Vec<Value> {
-    (std::fs::read_to_string(log).unwrap_or_default().lines())
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
 }
 
 fn methods(log: &Path) -> Vec<String> {
@@ -226,6 +220,97 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
 }
 
+fn rewrite(file: &Path, text: &str, mode: u32) {
+    let to = |m| std::os::unix::fs::PermissionsExt::from_mode(m);
+    std::fs::set_permissions(file, to(0o644)).unwrap();
+    std::fs::write(file, text).unwrap();
+    std::fs::set_permissions(file, to(mode)).unwrap();
+}
+
+#[test]
+fn a_file_rewritten_while_d_waits_drops_the_press_and_the_next_d_lands() {
+    let cases: [(_, _, _, _, &[u64]); 3] = [
+        ("itself", 0, (0, 4), 800, &[0, 3]),
+        ("another-line", 0, (4, 4), 800, &[0, 3]),
+        ("loading", 1500, (7, 4), 0, &[3]),
+    ];
+    let both = cases.iter().flat_map(|case| [(case, 0o444), (case, 0o644)]);
+    for (&(case, starts_ms, (line, col), answers_ms, asked), mode) in both {
+        let tag = format!("rewritten-{case}-{mode:o}");
+        let (dir, mut a, _) = served(&tag, &json!({}));
+        let file = dir.join("b.py");
+        let b = uri(&file);
+        let log = serve(
+            &mut a,
+            &json!({
+                "initialize": [{ "result": { "capabilities": stand_in::capabilities() },
+                    "after_ms": starts_ms }],
+                "textDocument/definition": [
+                    { "result": at_(&b, line, col), "after_ms": answers_ms },
+                    { "result": at_(&b, 7, 4) },
+                ],
+                "textDocument/implementation": [{ "result": at_(&b, 7, 4) }],
+            }),
+        );
+        let asked_from = || -> Vec<u64> {
+            (got(&log).iter())
+                .filter(|m| m["method"] == "textDocument/definition")
+                .map(|m| m["params"]["position"]["line"].as_u64().unwrap())
+                .collect()
+        };
+        rewrite(&file, B, mode);
+        d_on(&mut a, "b.py", "^def make");
+        until(|| starts_ms > 0 || !asked_from().is_empty());
+        assert!(a.searching(), "{tag}: {}", a.message);
+        assert_eq!(a.buf.readonly.is_some(), mode == 0o444, "{tag}");
+
+        rewrite(&file, &format!("def other():\n    return 0\n\n{B}"), mode);
+        a.reload(false);
+        a.tick();
+        assert!(!a.searching(), "{tag}: {}", a.message);
+        assert_eq!(
+            (at(&a), a.col, a.message.as_str()),
+            ((file.clone(), 0), 4, "reloaded"),
+            "{tag}"
+        );
+
+        d_on(&mut a, "b.py", "^def make");
+        answered(&mut a);
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((file, 7), "make: via pyright"),
+            "{tag}"
+        );
+        assert_eq!(asked_from(), asked, "{tag}");
+        assert!(!asked_for_implementations(&log), "{tag}");
+        assert_eq!(
+            counted(&mut a),
+            [
+                "dropped/Python/pyright/waited",
+                "jump/Python/pyright/waited"
+            ],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn ctrl_r_on_an_unchanged_file_keeps_the_d_that_waits() {
+    let (dir, mut a, _) = served("reread", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let answer = json!({ "result": at_(&b, 4, 4), "after_ms": 800 });
+    serve(&mut a, &json!({ "textDocument/definition": [answer] }));
+    d_on(&mut a, "b.py", "^def make");
+    press(&mut a, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    a.tick();
+    assert!(a.searching(), "{}", a.message);
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 4), "make: via pyright")
+    );
+}
+
 #[test]
 fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself() {
     for col in [4, 6, 8] {
@@ -304,6 +389,180 @@ fn a_server_that_answers_with_the_whole_declaration_is_on_itself_on_the_first_li
         assert_eq!(asked_for_implementations(&log), implementations);
         assert_eq!((a.line, a.col), lands, "from line {line}");
     }
+}
+
+#[test]
+fn a_shell_function_answered_whole_is_landed_on_at_its_name() {
+    let code = "make() { make; }
+
+function other {
+    other
+}
+foo-bar() (
+  foo-bar
+)
+x=${x:-2}
+other
+y=$(y 1)
+";
+    let (one_line, keyword) = (((0, 0), (0, 16)), ((2, 0), (4, 1)));
+    let (hyphen, variable) = (((5, 0), (7, 1)), ((8, 0), (8, 9)));
+    for (what, at, (from, to), lands, said) in [
+        (
+            "a call after `function`",
+            (3, 4),
+            keyword,
+            (2, 9),
+            "other: via",
+        ),
+        (
+            "a recursive call on the first line",
+            (0, 9),
+            one_line,
+            (0, 0),
+            "make: via",
+        ),
+        (
+            "the name in the definition",
+            (0, 2),
+            one_line,
+            (0, 2),
+            "make: no definition",
+        ),
+        (
+            "the name after `function`",
+            (2, 11),
+            keyword,
+            (2, 11),
+            "other: no definition",
+        ),
+        (
+            "a part of a hyphenated name",
+            (6, 7),
+            hyphen,
+            (5, 0),
+            "bar: via",
+        ),
+        (
+            "a part of it in the definition",
+            (5, 5),
+            hyphen,
+            (5, 5),
+            "bar: no definition",
+        ),
+        (
+            "a variable in its own assignment",
+            (8, 5),
+            variable,
+            (8, 5),
+            "x: no definition",
+        ),
+        (
+            "a variable set from a command of its name",
+            (10, 4),
+            ((10, 0), (10, 8)),
+            (10, 4),
+            "y: no definition",
+        ),
+        (
+            "an answer without the word",
+            (9, 0),
+            ((2, 0), (2, 0)),
+            (2, 0),
+            "other: via",
+        ),
+    ] {
+        let tag = format!("served-shell-name-{}-{}", at.0, at.1);
+        let (dir, mut a) = project_app(&tag, &[("b.sh", code)]);
+        a.no_external();
+        let b = uri(&dir.join("b.sh"));
+        let on = definition(&from_to(&b, from, to));
+        serve_as(&mut a, &on, ("bash", "bash-language-server"));
+        d_at(&mut a, "b.sh", at.0, at.1);
+        assert_eq!((a.line, a.col), lands, "{what}");
+        assert!(a.message.starts_with(said), "{what}: {}", a.message);
+    }
+}
+
+#[test]
+fn an_indented_or_unrelated_shell_function_lands_by_the_same_rule() {
+    let code = "make() { make; }\nother\n  function inner {\n    inner\n  }\n";
+    let (one_line, indented) = (((0, 0), (0, 16)), ((2, 2), (4, 3)));
+    for (i, (what, at, (from, to), lands, said)) in [
+        (
+            "an answer on another function",
+            (1, 0),
+            one_line,
+            (0, 0),
+            "other: via",
+        ),
+        (
+            "an indented function",
+            (3, 4),
+            indented,
+            (2, 11),
+            "inner: via",
+        ),
+        (
+            "the name of an indented function",
+            (2, 15),
+            indented,
+            (2, 15),
+            "inner: no definition",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tag = format!("served-shell-indented-{i}");
+        let (dir, mut a) = project_app(&tag, &[("b.sh", code)]);
+        a.no_external();
+        let b = uri(&dir.join("b.sh"));
+        let on = definition(&from_to(&b, from, to));
+        serve_as(&mut a, &on, ("bash", "bash-language-server"));
+        d_at(&mut a, "b.sh", at.0, at.1);
+        assert_eq!((a.line, a.col), lands, "{what}");
+        assert!(a.message.starts_with(said), "{what}: {}", a.message);
+    }
+}
+
+#[test]
+fn a_non_shell_function_answered_whole_keeps_its_start() {
+    let code = "function make() {\n  return make()\n}\n";
+    let (dir, mut a) = project_app("served-ts-whole", &[("a.ts", code)]);
+    a.no_external();
+    let ts = uri(&dir.join("a.ts"));
+    let on = definition(&from_to(&ts, (0, 0), (2, 1)));
+    serve_as(&mut a, &on, ("typescript", "typescript-language-server"));
+    d_at(&mut a, "a.ts", 1, 9);
+    assert_eq!((a.line, a.col), (0, 0));
+}
+
+#[test]
+fn the_list_s_title_marks_its_server_even_when_the_status_line_adds_a_note() {
+    let files = [
+        ("use.c", "int main(void) { return twice(1); }\n"),
+        (
+            "util.h",
+            "int twice(int);\nint twice(int x) { return x * 2; }\n",
+        ),
+    ];
+    let (dir, mut a) = project_app("served-title-lacking", &files);
+    a.no_external();
+    let util = uri(&dir.join("util.h"));
+    let on = definition(&json!([at_(&util, 0, 4), at_(&util, 1, 4)]));
+    serve_as(&mut a, &on, ("c", "commands"));
+    d_on(&mut a, "use.c", "return twice");
+    answered(&mut a);
+    assert_eq!(
+        a.message,
+        "twice: via commands, 2 declarations, no compile commands"
+    );
+    let picker = a.picker.as_ref().unwrap();
+    assert_eq!(
+        picker.title.get(picker.server_at.clone().unwrap()),
+        Some("commands")
+    );
 }
 
 #[test]
@@ -491,6 +750,69 @@ fn a_server_that_dies_says_it_exited_and_the_next_d_starts_it_again() {
     assert_eq!(a.message, "pyright exited");
     assert_eq!(pids(&log).len(), 2, "started once more");
     assert_eq!(counted(&mut a), ["died/Python/pyright/waited"; 2]);
+}
+
+#[test]
+fn a_typescript_server_that_finds_no_typescript_says_so_on_every_d() {
+    let files = [("app.ts", "const a = 1\nconst b = a\n")];
+    let said_after = |tag: &str, refusal: &str| {
+        let (_, mut a) = project_app(tag, &files);
+        a.no_external();
+        let error = json!({ "code": -32603, "message": refusal });
+        let on = json!({ "initialize": [{ "error": error }] });
+        let log = serve_as(&mut a, &on, TYPESCRIPT_SERVER);
+        let said = [(); 3].map(|()| {
+            d_on(&mut a, "app.ts", "const b = a");
+            answered(&mut a);
+            a.message.clone()
+        });
+        assert_eq!(pids(&log).len(), 2, "left down after its second death");
+        assert_eq!(
+            counted(&mut a),
+            [
+                "died/TypeScript/typescript-language-server/waited",
+                "died/TypeScript/typescript-language-server/waited",
+                "died/TypeScript/typescript-language-server/-",
+            ]
+        );
+        let marked = (a.message_name.as_ref()).and_then(|(m, at)| m.get(at.clone()));
+        assert_eq!(marked, Some(TYPESCRIPT_SERVER.1));
+        said
+    };
+    let none = "Request initialize failed with message: Could not find a valid TypeScript installation. Please ensure that the \"typescript\" dependency is installed in the workspace or that a valid `tsserver.path` is specified. Exiting.";
+    assert_eq!(
+        said_after("served-without-ts", none),
+        ["no TypeScript for typescript-language-server"; 3]
+    );
+    assert_eq!(
+        said_after("served-refused", "Request initialize failed"),
+        ["typescript-language-server exited"; 3]
+    );
+    for (tag, remove_program) in [
+        ("served-cleared-exit", false),
+        ("served-cleared-spawn", true),
+    ] {
+        let (_, mut a) = project_app(tag, &files);
+        a.no_external();
+        let error = json!({ "code": -32603, "message": none });
+        let on = json!({ "initialize": [{ "error": error }] });
+        serve_as(&mut a, &on, TYPESCRIPT_SERVER);
+        d_on(&mut a, "app.ts", "const b = a");
+        answered(&mut a);
+        assert_eq!(a.message, "no TypeScript for typescript-language-server");
+        let bin = a.root.with_extension("bin").join(TYPESCRIPT_SERVER.1);
+        std::fs::remove_file(&bin).unwrap();
+        if !remove_program {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for _ in 0..2 {
+            d_on(&mut a, "app.ts", "const b = a");
+            answered(&mut a);
+            assert_eq!(a.message, "typescript-language-server exited", "{tag}");
+        }
+    }
 }
 
 #[test]
@@ -813,7 +1135,7 @@ fn shown_once_rooted(servers: &mut Servers, file: &Path) {
     }
 }
 
-fn roots(log: &Path) -> Vec<String> {
+pub(super) fn roots(log: &Path) -> Vec<String> {
     let mut roots: Vec<String> = (got(log).iter())
         .filter(|m| m["method"] == "initialize")
         .map(|m| m["params"]["rootUri"].as_str().unwrap().to_owned())
@@ -920,6 +1242,22 @@ fn a_d_left_while_cargo_answers_is_counted_as_dropped() {
     assert!(a.searching(), "{}", a.message);
     assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
     assert_eq!(opened(&log), Vec::<String>::new());
+}
+
+#[test]
+fn a_read_only_file_rewritten_while_cargo_answers_drops_the_d() {
+    let (dir, mut a, log) = rooting_app("served-rooting-rewritten");
+    let file = dir.join("util/src/lib.rs");
+    let text = std::fs::read_to_string(&file).unwrap();
+    rewrite(&file, &text, 0o444);
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching() && opened(&log).is_empty(), "{}", a.message);
+    rewrite(&file, &format!("pub fn y() {{}}\n{text}"), 0o444);
+    a.reload(false);
+    a.tick();
+    assert!(!a.searching(), "{}", a.message);
+    assert_eq!(a.message, "reloaded");
+    assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
 }
 
 #[test]
@@ -1091,15 +1429,74 @@ fn d_on_a_file_outside_the_folder_brings_back_the_server_that_idled_out() {
         servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
     };
     drop(ask(&mut servers, &dir.join("pkg/m.py")));
-    until(|| pids(&log).len() == 1);
+    until(|| roots(&log).len() == 1);
     servers.tick(Instant::now() + Duration::from_secs(601), None);
     until(|| !alive(pids(&log)[0]));
     servers.show(&outside, "x = 1\n".into(), Instant::now());
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(pids(&log).len(), 1, "a file shown started it again");
     assert!(ask(&mut servers, &outside).is_ok());
-    until(|| pids(&log).len() == 2);
+    until(|| roots(&log).len() == 2);
     assert_eq!(roots(&log), [uri(&dir.join("pkg")), uri(&dir.join("pkg"))]);
+    drop(a);
+}
+
+#[test]
+fn d_on_a_file_outside_the_folder_brings_back_the_server_three_others_stopped() {
+    let (dir, a) = project_app(
+        "served-outside-capped",
+        &[
+            ("pkg/pyproject.toml", ""),
+            ("pkg/m.py", "x = 1\n"),
+            ("other/pyproject.toml", ""),
+            ("other/n.py", "x = 1\n"),
+            ("main.go", "package main\n"),
+            ("m.lua", "x = 1\n"),
+            ("m.php", "<?php\n"),
+        ],
+    );
+    let outside = dir.with_extension("site-packages").join("lib.py");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside, "x = 1\n").unwrap();
+    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    for key in ["go", "lua", "php"] {
+        let command = machine.config["python"].clone();
+        machine.config.insert(key.to_owned(), command);
+    }
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let show = |servers: &mut Servers, file: &Path| {
+        servers.show(file, "x = 1\n".into(), Instant::now());
+    };
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
+    };
+    let three_others = |servers: &mut Servers, started: usize| {
+        for (n, file) in ["main.go", "m.lua", "m.php"].iter().enumerate() {
+            assert!(ask(servers, &dir.join(file)).is_ok());
+            until(|| pids(&log).len() == started + n + 1);
+        }
+        until(|| !alive(pids(&log)[started - 1]));
+    };
+    for (n, file) in ["pkg/m.py", "other/n.py"].iter().enumerate() {
+        assert!(ask(&mut servers, &dir.join(file)).is_ok());
+        until(|| roots(&log).len() == n + 1);
+    }
+    three_others(&mut servers, 2);
+    show(&mut servers, &outside);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(pids(&log).len(), 5, "a file outside shown started it again");
+    assert!(ask(&mut servers, &outside).is_ok());
+    until(|| roots(&log).len() == 6);
+    let all = got(&log);
+    let last = all.iter().rfind(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(last["params"]["rootUri"], uri(&dir.join("other")));
+    three_others(&mut servers, 6);
+    show(&mut servers, &dir.join("pkg/m.py"));
+    until(|| pids(&log).len() == 10);
+    three_others(&mut servers, 10);
+    std::fs::remove_dir_all(dir.join("pkg")).unwrap();
+    let refused = ask(&mut servers, &outside);
+    assert!(matches!(refused, Err(Refused::NoServer)), "folder gone");
     drop(a);
 }
 
@@ -1726,6 +2123,103 @@ fn clangd_is_told_where_the_compile_commands_are_and_the_status_says_nothing_mor
         initialize["params"]["initializationOptions"],
         json!({ "compilationDatabasePath": dir.join("out") })
     );
+}
+
+#[test]
+fn the_next_d_restarts_clangd_once_the_compile_commands_it_started_with_are_not_these() {
+    let (dir, a) = project_app(
+        "served-c-restart",
+        &[("src/main.c", "x\n"), ("m.py", "x\n"), ("m.lua", "x\n")],
+    );
+    let bin = dir.with_extension("bin");
+    let main = dir.join("src/main.c");
+    let on = definition(&at_(&uri(&main), 0, 0));
+    let (mut machine, log) = stand_in::as_server(&bin, &on, ("c", "clangd"));
+    for key in ["python", "lua"] {
+        let command = machine.config["c"].clone();
+        machine.config.insert(key.to_owned(), command);
+    }
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let ask = |servers: &mut Servers, file: &Path| {
+        let Ok(asking) = servers.ask(file, "x\n".into(), (0, 0), "x".into(), false) else {
+            panic!("no server for {}", file.display());
+        };
+        let answer = asking.asked.answer.recv_timeout(Duration::from_secs(30));
+        assert!(matches!(answer, Ok(Ok(places)) if places.len() == 1));
+        (pids(&log).len(), asking.lacking.is_some())
+    };
+    let told = || {
+        let all = got(&log);
+        let last = all.iter().rfind(|m| m["method"] == "initialize").unwrap();
+        last["params"]["initializationOptions"]["compilationDatabasePath"].clone()
+    };
+    let write = |folder: &str| {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("compile_commands.json"), "[]").unwrap();
+    };
+    let forget = |folder: &str| {
+        std::fs::remove_file(dir.join(folder).join("compile_commands.json")).unwrap();
+    };
+    ask(&mut servers, &dir.join("m.py"));
+    ask(&mut servers, &dir.join("m.lua"));
+    assert_eq!(ask(&mut servers, &main), (3, true));
+    write("cmake-build-debug");
+    servers.show(&main, "x\n".into(), Instant::now());
+    drop(servers.ask(&main, "x\n".into(), (0, 0), "x".into(), true));
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(pids(&log).len(), 3, "a file shown, or a press's second ask");
+    assert_eq!(ask(&mut servers, &main), (4, false));
+    until(|| !alive(pids(&log)[2]));
+    assert_eq!(told(), json!(dir.join("cmake-build-debug")));
+    write("cmake-build-debug");
+    assert_eq!(ask(&mut servers, &main).0, 4, "written again");
+    write("out");
+    assert_eq!(ask(&mut servers, &main), (5, false), "moved");
+    assert_eq!(told(), json!(dir.join("out")));
+    write("build");
+    assert_eq!(ask(&mut servers, &main), (6, false), "clangd's own place");
+    assert_eq!(told(), Value::Null);
+    write("");
+    assert_eq!(ask(&mut servers, &main), (7, false), "the root");
+    for folder in ["", "build", "out", "cmake-build-debug"] {
+        forget(folder);
+    }
+    assert_eq!(ask(&mut servers, &main), (8, true), "deleted");
+    write("out");
+    let outside = dir.with_extension("sdk").join("stdio.h");
+    assert_eq!(ask(&mut servers, &outside), (9, false));
+    assert_eq!(ask(&mut servers, &dir.join("m.py")).0, 9, "not C's");
+    assert!(pids(&log)[..2].iter().all(|&pid| alive(pid)));
+    forget("out");
+    assert_eq!(ask(&mut servers, &main), (10, true), "deleted, once told");
+    assert_eq!(told(), Value::Null);
+    until(|| !pids(&log)[2..9].iter().any(|&pid| alive(pid)));
+    write("out");
+    std::fs::remove_file(bin.join("clangd")).unwrap();
+    assert_eq!(ask(&mut servers, &main).0, 10, "no program to restart");
+    assert!(alive(pids(&log)[9]));
+    drop(a);
+}
+
+#[test]
+fn a_clangd_whose_folder_is_deleted_is_not_stopped_for_one_that_cannot_start_there() {
+    let (dir, a) = project_app(
+        "served-c-deleted",
+        &[("sub/x.c", "x\n"), ("sub/compile_commands.json", "[]")],
+    );
+    let bin = dir.with_extension("bin");
+    let (machine, log) = stand_in::as_server(&bin, &json!({}), ("c", "clangd"));
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x\n".into(), (0, 0), "x".into(), false)
+    };
+    assert!(ask(&mut servers, &dir.join("sub/x.c")).is_ok());
+    until(|| roots(&log) == [uri(&dir.join("sub"))]);
+    std::fs::remove_dir_all(dir.join("sub")).unwrap();
+    let outside = dir.with_extension("sdk").join("stdio.h");
+    assert!(ask(&mut servers, &outside).is_ok());
+    assert!(alive(pids(&log)[0]));
+    drop(a);
 }
 
 #[test]

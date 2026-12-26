@@ -7,6 +7,7 @@ use super::served::{Asking, Refused, Servers};
 use super::{
     App, Arc, Buffer, CMode, Duration, HashMap, Instant, KeyCode, KeyEvent, KeyModifiers, Kind,
     Mode, PathBuf, Paths, PickItem, PickerKind, TextLine, Tree, Walked, buffer, git, search,
+    whole_at,
 };
 use crate::d_count::{Outcome, Pressed};
 use crate::lsp::Failed;
@@ -287,11 +288,9 @@ impl App {
             Ok(asking) => Ok(Some(asking)),
             Err(Refused::Rooting) => Ok(None),
             Err(Refused::NoServer) => Err(no_server()),
-            Err(Refused::Exited(name)) => Err(Box::new(Told::served(
-                Outcome::Died,
-                &name,
-                format!("{name} exited"),
-            ))),
+            Err(Refused::Exited { name, said }) => {
+                Err(Box::new(Told::served(Outcome::Died, &name, said)))
+            }
         }
     }
 
@@ -308,8 +307,8 @@ impl App {
                 }
                 Err(RecvTimeoutError::Timeout) => return None,
                 Err(RecvTimeoutError::Disconnected) => {
-                    let name = &asking.name;
-                    return Some(Told::served(Outcome::Died, name, format!("{name} exited")));
+                    let said = self.background.servers.as_mut()?.exited(asking);
+                    return Some(Told::served(Outcome::Died, &asking.name, said));
                 }
             };
             if let Some(told) = self.told_of(asking, places) {
@@ -324,9 +323,8 @@ impl App {
                     let message = "no definition".into();
                     return Some(Told::served(Outcome::NoAnswer, &asking.name, message));
                 }
-                Err(Refused::Exited(name)) => {
-                    let message = format!("{name} exited");
-                    return Some(Told::served(Outcome::Died, &name, message));
+                Err(Refused::Exited { name, said }) => {
+                    return Some(Told::served(Outcome::Died, &name, said));
                 }
             }
         }
@@ -337,6 +335,9 @@ impl App {
         let mut on_itself = false;
         for mut p in places {
             p.path = asking.in_worktree(p.path);
+            if asking.answered_with_whole_functions() {
+                self.narrow_to_the_name(&asking.word, &mut p);
+            }
             if p.path == asking.path && p.covers(asking.at) {
                 on_itself = true;
             } else if !found.iter().any(|f| f.path == p.path && f.line == p.line) {
@@ -369,6 +370,23 @@ impl App {
                 ..Told::served(Outcome::List, name, said)
             },
         })
+    }
+
+    fn narrow_to_the_name(&self, word: &str, p: &mut crate::lsp::Place) {
+        let shown = p.path.strip_prefix(&self.root).unwrap_or(&p.path);
+        let line = self.file_line(shown, p.line).unwrap_or_default();
+        let end = if p.end.0 == p.line {
+            p.end.1
+        } else {
+            line.len()
+        };
+        let answer = line.get(p.col..end).unwrap_or_default();
+        let name = search::shell_function_name(answer)
+            .filter(|name| whole_at(name, word, "").is_some())
+            .and_then(|name| Some((whole_at(answer, name, ".:-")?, name.len())));
+        if let Some((at, len)) = name {
+            (p.col, p.end) = (p.col + at, (p.line, p.col + at + len));
+        }
     }
 
     fn served_item(&self, p: &crate::lsp::Place) -> PickItem {
@@ -524,6 +542,10 @@ impl App {
         if let Some((kind, title, items)) = told.picked {
             self.show_picker(kind, items);
             if let Some(p) = &mut self.picker {
+                let server = (self.message_name.as_ref())
+                    .filter(|(message, _)| *message == told.message)
+                    .and_then(|(message, at)| message.get(at.clone()));
+                p.server_at = (server.and_then(|name| naming(&title, name))).map(|(_, at)| at);
                 p.title = title;
             }
         }

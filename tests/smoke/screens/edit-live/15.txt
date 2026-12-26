@@ -1,4 +1,4 @@
-wait app/service.py  37:39  [code]
+wait app/service.py  37:39  [code]  app/uow.py gone
  9
 10
 11 class OrderService:
@@ -53,5 +53,5 @@ wait app/service.py  37:39  [code]
 
 
 
-app/service.py  37:39  [code]                                                                                                                                                      14:32
+app/service.py  37:39  [code]  app/uow.py gone                                                                                                                                     14:32
 cursor (x,y,shown) 41,28,0

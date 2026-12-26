@@ -34,6 +34,7 @@ pub struct Act {
     exit: Option<i32>,
     stderr: String,
     stderr_open_s: u64,
+    child: bool,
 }
 
 impl Table {
@@ -83,6 +84,28 @@ pub fn as_server(bin: &Path, on: &Value, (key, program): (&str, &str)) -> (Machi
     (machine, log)
 }
 
+pub fn got(log: &Path) -> Vec<Value> {
+    (std::fs::read(log).unwrap_or_default())
+        .split_inclusive(|&b| b == b'\n')
+        .filter(|line| line.ends_with(b"\n"))
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_line_the_stand_in_is_still_writing_is_left_for_the_next_read() {
+    let log = std::env::temp_dir().join(format!("merl-half-line-{}", std::process::id()));
+    let whole = "{\"pid\":1}\n{\"method\":\"é\"}\n";
+    let mid_letter = whole.find('é').unwrap() + 1;
+    for cut in [whole.len() - 1, mid_letter] {
+        std::fs::write(&log, whole.as_bytes().get(..cut).unwrap()).unwrap();
+        assert_eq!(got(&log), [json!({ "pid": 1 })], "cut at byte {cut}");
+    }
+    std::fs::write(&log, whole).unwrap();
+    assert_eq!(got(&log), [json!({ "pid": 1 }), json!({ "method": "é" })]);
+    std::fs::remove_file(log).unwrap();
+}
+
 fn fill(template: &Value, got: &Value) -> Value {
     let mut text = template.to_string();
     let params = &got["params"];
@@ -120,6 +143,19 @@ fn serve() {
         let nth = seen.entry(method.clone()).or_default();
         let act = table.act(&method, *nth);
         *nth += 1;
+        if act.child {
+            let held = "sleep 60 </dev/null >/dev/null 2>&1 & echo $!";
+            let started = std::process::Command::new("sh")
+                .args(["-c", held])
+                .output()
+                .unwrap();
+            let child: u64 = String::from_utf8_lossy(&started.stdout)
+                .trim()
+                .parse()
+                .unwrap();
+            log.write_all(format!("{}\n", json!({ "child": child })).as_bytes())
+                .unwrap();
+        }
         if !act.stderr.is_empty() {
             eprintln!("{}", act.stderr);
         }

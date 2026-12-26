@@ -1,4 +1,4 @@
-wait A notify.py
+wait │    notify.py
 ┌orders──────────────────────┐ 9
 │▸ .github                   │10
 │▸ .venv                     │11 class OrderService:
@@ -7,9 +7,9 @@ wait A notify.py
 │    api.py                  │14         self.uow = uow
 │    config.py               │15         self.settings = settings
 │    models.py               │16
-│  A notify.py               │17     def get(self, order_id: int) -> Order:
+│    notify.py               │17     def get(self, order_id: int) -> Order:
 │    repos.py                │18         order = self.repo.get(order_id)
-│  M service.py              │19         if order is None:
+│    service.py              │19         if order is None:
 │▸ data                      │20             raise OrderNotFound(order_id)
 │▸ deploy                    │21         return order
 │▸ docs                      │22

@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::fmt::Write;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
 pub fn read(input: &mut impl BufRead) -> Option<Value> {
@@ -18,14 +18,23 @@ pub fn read(input: &mut impl BufRead) -> Option<Value> {
             }
             if let Some(n) = line
                 .to_ascii_lowercase()
-                .strip_prefix("content-length:")
-                .and_then(|n| n.trim().parse::<usize>().ok())
+                .rsplit_once("content-length:")
+                .and_then(|(_, n)| n.trim().parse::<usize>().ok())
             {
                 length = Some(n);
             }
         }
-        let mut body = vec![0; length.unwrap_or_default()];
-        input.read_exact(&mut body).ok()?;
+        let length = length.unwrap_or_default();
+        isize::try_from(length).ok()?;
+        let mut body = Vec::new();
+        input
+            .by_ref()
+            .take(u64::try_from(length).ok()?)
+            .read_to_end(&mut body)
+            .ok()?;
+        if body.len() < length {
+            return None;
+        }
         if let Ok(message) = serde_json::from_slice(&body) {
             return Some(message);
         }
@@ -53,7 +62,8 @@ pub fn uri(path: &Path) -> String {
 
 pub fn path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
-    Some(PathBuf::from(crate::search::percent_decoded(rest)))
+    let bytes = crate::search::percent_decoded_bytes(rest);
+    String::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

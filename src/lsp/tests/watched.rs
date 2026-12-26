@@ -84,14 +84,46 @@ fn a_change_a_server_watches_reaches_it_in_one_notice_with_its_kind() {
 #[test]
 fn a_glob_is_matched_from_the_root_its_star_stops_at_a_slash_and_no_kind_is_every_kind() {
     let s = Scratch::new("watched-globs");
-    let on = registering(&json!([{ "globPattern": "Cargo.toml" }, { "globPattern": "*.py" }]));
+    let base = wire::uri(&s.root().canonicalize().unwrap());
+    let on = registering(&json!([
+        { "globPattern": "Cargo.toml" },
+        { "globPattern": "*.py" },
+        { "globPattern": { "baseUri": base, "pattern": "{**/*.ts,**/*.tsx}" } },
+        { "globPattern": { "baseUri": base, "pattern": "{src/**,tests/**}" } },
+        { "globPattern": { "baseUri": base, "pattern": "[z-a]*" } },
+    ]));
     let (mut server, root) = started(&s, &on, "watch");
-    let [manifest, top, deeper] = ["Cargo.toml", "a.py", "sub/b.py"].map(|f| root.join(f));
-    for f in [&manifest, &top, &deeper] {
+    let [manifest, top, deeper, root_ts, deep_tsx, deep_src] = [
+        "Cargo.toml",
+        "a.py",
+        "sub/b.py",
+        "index.ts",
+        "pkg/ui/app.tsx",
+        "src/lsp/watched.rs",
+    ]
+    .map(|f| root.join(f));
+    for f in [&manifest, &top, &deeper, &root_ts, &deep_tsx, &deep_src] {
         write(f, "");
     }
-    server.on_disk(&[manifest.clone(), top.clone(), deeper], false);
-    let one = json!([change(&manifest, 2), change(&top, 2)]);
+    server.on_disk(
+        &[
+            root,
+            manifest.clone(),
+            top.clone(),
+            deeper,
+            root_ts.clone(),
+            deep_tsx.clone(),
+            deep_src.clone(),
+        ],
+        false,
+    );
+    let one = json!([
+        change(&manifest, 2),
+        change(&top, 2),
+        change(&root_ts, 2),
+        change(&deep_tsx, 2),
+        change(&deep_src, 2),
+    ]);
     assert_eq!(notices(&s), [one]);
 }
 

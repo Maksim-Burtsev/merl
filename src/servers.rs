@@ -17,6 +17,7 @@ pub struct Language {
     pub ready: Ready,
     pub options: fn(root: &Path) -> Value,
     pub settings: fn(python: Option<&Path>) -> Value,
+    pub compile_commands: fn(root: &Path) -> Option<PathBuf>,
     pub lacking: fn(root: &Path, file: &Path) -> Option<&'static str>,
 }
 
@@ -46,6 +47,7 @@ const TYPESCRIPT: Language = Language {
             "vtsls": { "autoUseWorkspaceTsdk": true },
         })
     },
+    compile_commands: |_| None,
     lacking: |_, _| None,
 };
 
@@ -61,6 +63,7 @@ const C: Language = Language {
             .map_or(Value::Null, |dir| json!({ "compilationDatabasePath": dir }))
     },
     settings: |_| Value::Null,
+    compile_commands,
     lacking: |root, file| (!compile_commands_in_reach(root, file)).then_some("no compile commands"),
 };
 
@@ -88,6 +91,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |python| json!({ "python": { "pythonPath": python.and_then(Path::to_str) } }),
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -98,6 +102,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Quiescent,
         options: |_| json!({ "files": { "watcher": "server" } }),
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     TYPESCRIPT,
@@ -114,6 +119,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -124,6 +130,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -134,6 +141,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -144,6 +152,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -154,6 +163,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -164,6 +174,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     Language {
@@ -174,6 +185,7 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
     C,
@@ -200,10 +212,18 @@ pub const LANGUAGES: &[Language] = &[
         ready: Ready::Initialized,
         options: |_| Value::Null,
         settings: |_| Value::Null,
+        compile_commands: |_| None,
         lacking: |_, _| None,
     },
 ];
 
+const TYPESCRIPT_LANGUAGE_SERVER: &str = "typescript-language-server/lib/cli.mjs";
+const PROJECT_TYPESCRIPT: &[&str] = &[
+    "node_modules/typescript",
+    ".vscode/pnpify/typescript",
+    ".yarn/sdks/typescript",
+    ".pnpm/sdks/typescript",
+];
 const STRIPPED: &[&str] = &["RUSTUP_TOOLCHAIN", "CARGO"];
 const CARGO_WAITS: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -337,7 +357,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     let places = places(machine);
     for (name, args) in &programs {
         let program = if name.contains('/') {
-            Some(PathBuf::from(name)).filter(|p| executable(p))
+            (std::path::absolute(name).ok()).filter(|p| executable(p))
         } else {
             places.iter().find_map(|p| p.find(name))
         };
@@ -428,7 +448,9 @@ pub fn cargo_workspace(
 
 fn places(machine: &Machine) -> Vec<Place> {
     let path = machine.var("PATH").map(std::env::split_paths);
-    let mut folders: Vec<PathBuf> = path.into_iter().flatten().collect();
+    let mut folders: Vec<PathBuf> = (path.into_iter().flatten())
+        .filter(|folder| folder.is_absolute())
+        .collect();
     let mason = (machine.home.as_ref()).map(|h| h.join(".local/share/nvim/mason/bin"));
     folders.extend(mason);
     let mut places: Vec<Place> = Vec::new();
@@ -446,6 +468,22 @@ fn places(machine: &Machine) -> Vec<Place> {
         }
     }
     places
+}
+
+pub fn exited(name: &str, refused: Option<&str>) -> String {
+    if refused.is_some_and(|r| r.contains("Could not find a valid TypeScript installation")) {
+        format!("no TypeScript for {name}")
+    } else {
+        format!("{name} exited")
+    }
+}
+
+fn typescript_beside(server: &Path, machine: &Machine) -> bool {
+    let node_path = machine.var("NODE_PATH").map(std::env::split_paths);
+    let in_node_path = (node_path.into_iter().flatten()).filter(|d| d.is_absolute());
+    (server.ancestors().map(|d| d.join("node_modules")))
+        .chain(in_node_path)
+        .any(|d| d.join("typescript").exists())
 }
 
 fn executable(path: &Path) -> bool {
@@ -500,17 +538,29 @@ fn venv(root: &Path, machine: &Machine) -> Option<(PathBuf, Option<Borrowed>)> {
     Some((v, borrowed))
 }
 
-fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {
+struct LinkedWorktree {
+    common_dir: PathBuf,
+    top: PathBuf,
+}
+
+fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     let dirs = crate::git::dirs(root)?;
-    let common = &dirs.common_refs_dir;
-    if dirs.worktree_head_dir == *common || common.file_name()? != ".git" {
+    if dirs.worktree_head_dir == dirs.common_refs_dir {
         return None;
     }
     let top = crate::git::git(root, &["rev-parse", "--show-toplevel"]).ok()?;
-    Some((
-        common.parent()?.to_path_buf(),
-        canonicalize(Path::new(&top)).ok()?,
-    ))
+    Some(LinkedWorktree {
+        common_dir: dirs.common_refs_dir,
+        top: canonicalize(Path::new(&top)).ok()?,
+    })
+}
+
+fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let LinkedWorktree { common_dir, top } = linked_worktree(root)?;
+    if common_dir.file_name()? != ".git" {
+        return None;
+    }
+    Some((common_dir.parent()?.to_path_buf(), top))
 }
 
 pub fn compile_commands(root: &Path) -> Option<PathBuf> {
@@ -541,11 +591,22 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<10} {text}\n");
-    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
+    let worktree = linked_worktree(&folder);
+    let without_node_modules = worktree.as_ref().is_some_and(|LinkedWorktree { top, .. }| {
         !(folder.ancestors())
-            .take_while(|d| d.starts_with(&top))
+            .take_while(|d| d.starts_with(top))
             .any(|d| d.join("node_modules").is_dir())
     });
+    let above_its_files = |lang: &Language, top: &Path, names: &[&str]| {
+        let of_lang = |f: &&PathBuf| language(f, "").is_some_and(|l| l.key == lang.key);
+        let mut dirs = std::collections::HashSet::new();
+        for file in files.iter().filter(of_lang) {
+            let file = folder.join(file);
+            let above = file.ancestors().skip(1).take_while(|d| d.starts_with(top));
+            dirs.extend(above.map(Path::to_path_buf));
+        }
+        (dirs.iter()).any(|d| names.iter().any(|name| d.join(name).exists()))
+    };
     let mut out = String::new();
     let mut listed: Vec<&Language> = Vec::new();
     for lang in LANGUAGES {
@@ -563,6 +624,13 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
                 out.push_str(&row(lang.name, format!("{name}  {}", shown(&s.program))));
                 if shown(&s.real) != shown(&s.program) {
                     out.push_str(&row("", format!("runs {}", shown(&s.real))));
+                }
+                if s.real.ends_with(TYPESCRIPT_LANGUAGE_SERVER)
+                    && !typescript_beside(&s.real, machine)
+                    && !above_its_files(lang, Path::new("/"), PROJECT_TYPESCRIPT)
+                {
+                    let what = "no TypeScript in the project or next to the server";
+                    out.push_str(&row("", what.into()));
                 }
                 if let Some(python) = &s.python_path {
                     out.push_str(&row("", format!("python {}", shown(python))));
@@ -588,6 +656,12 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         }
         if lang.key == TYPESCRIPT.key && without_node_modules {
             out.push_str(&row("", "no node_modules in this worktree".into()));
+        }
+        if lang.key == "dart"
+            && let Some(LinkedWorktree { top, .. }) = &worktree
+            && !above_its_files(lang, top, &[".dart_tool/package_config.json"])
+        {
+            out.push_str(&row("", "no package config in this worktree".into()));
         }
     }
     if out.is_empty() {

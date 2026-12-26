@@ -1,7 +1,10 @@
 # Merging
 
-- Bug fixes, precision work, refactors, tests and docs: merge your own PR and close its issue
-  without asking. Once `/punchcard` ends with nothing to fix on the branch (`🟢 Ship it.` or
+- Bug fixes, refactors, tests and docs that change nothing a user sees with default settings:
+  merge your own PR and close its issue without asking. Work behind a hidden setting that is off
+  by default counts as invisible. A changed answer by default waits for the owner as the next
+  bullet says, also when the issue names it as `Wanted` or the owner already picked the option.
+  Once `/punchcard` ends with nothing to fix on the branch (`🟢 Ship it.` or
   `🟡 Ship with care.` with no further commits) — or, after any fix commit, `/punchcard:verify`
   ends with `Next: merge.` (`AGENTS.md` step 8) — push and run
   `gh pr merge --squash --auto --match-head-commit <sha>` with the `<sha>` from line 1 of the
@@ -9,8 +12,8 @@
   `check (macos-latest)`, and `Site / build` once added to ruleset #23263909 — until then, also
   check `Site / build` is not failing before leaving a PR on auto-merge), and nobody waits on
   CI. On a red check after auto-merge is armed: run `gh pr merge --disable-auto` first, fix,
-  run `tools/ci-local`, push, and resume `AGENTS.md` step 8 (design re-read if `< 2/2`, then
-  `/punchcard:verify`, within the 6-run cap); re-arm `--auto --match-head-commit <new-sha>`
+  run `tools/ci-local`, push, and resume `AGENTS.md` step 8 (`/punchcard:verify`, within the
+  6-run cap); re-arm `--auto --match-head-commit <new-sha>`
   only on `Next: merge.` (if no verify round or run is left, leave auto-merge off and label
   `needs-owner`).
 - A change the user has to learn (a new or changed key, screen, animation or default, and also

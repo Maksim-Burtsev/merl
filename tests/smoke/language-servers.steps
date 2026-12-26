@@ -53,3 +53,16 @@ wait total: no definition, no compile commands
 merl docs/notes.md
 wait docs/notes.md  1:1
 check ! pgrep -f "$PWD/../stand-in-langserver"
+# `merl --tutor` under the same setting plays d from answers recorded once from pyright (#1663):
+# on load_config the status line names pyright, though config.toml gives Python to the stand-in.
+merl --tutor
+wait Enter starts
+key Enter o
+type store
+key Enter
+wait Tutor 2/
+key Enter /
+type load_config
+key Enter Enter n Enter d
+wait load_config: via pyright
+key Enter
