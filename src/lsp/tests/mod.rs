@@ -5,8 +5,8 @@ mod watched;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{
-    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, known_language_id,
-    language_id, wire,
+    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, cargo_package,
+    known_language_id, language_id, wire,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -374,6 +374,125 @@ fn a_package_in_node_modules_is_never_a_root_of_its_own() {
         ),
         inside.join("packages/core"),
         "unless merl was opened inside node_modules"
+    );
+}
+
+#[test]
+fn vendor_and_dot_build_are_never_a_root_in_any_language() {
+    let s = Scratch::new("vendor-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    for f in [
+        ".git/HEAD",
+        "Cargo.toml",
+        "vendor/either/Cargo.toml",
+        "app/Package.swift",
+        "app/.build/checkouts/Parser/Package.swift",
+        "app/.build/index-build/checkouts/Parser/Package.swift",
+        "Gemfile",
+        "vendor/bundle/ruby/3.4.0/gems/rack/Gemfile",
+        "vendor/acme/lib/.git",
+        "vendored/own/Cargo.toml",
+    ] {
+        touch(f);
+    }
+    for (file, own) in [
+        ("vendor/either/src/lib.rs", ""),
+        ("app/.build/checkouts/Parser/Sources/Parser/P.swift", "app"),
+        (
+            "app/.build/index-build/checkouts/Parser/Sources/Parser/P.swift",
+            "app",
+        ),
+        ("vendor/bundle/ruby/3.4.0/gems/rack/lib/rack.rb", ""),
+        ("vendor/acme/lib/src/A.php", ""),
+        ("vendored/own/src/lib.rs", "vendored/own"),
+    ] {
+        assert_eq!(root(&top.join(file), &top, []), top.join(own), "{file}");
+    }
+    let vendored = top.join("vendor/either/src/lib.rs");
+    assert_eq!(
+        cargo_package(&vendored, &top),
+        Some(top.clone()),
+        "cargo is asked about the project, not about the vendored crate"
+    );
+    let inside = top.join("vendor/either");
+    assert_eq!(
+        root(&vendored, &inside, []),
+        inside,
+        "unless merl was opened inside it"
+    );
+}
+
+#[test]
+fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
+    let s = Scratch::new("uv-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(
+        "pyproject.toml",
+        "[tool.uv.workspace]\n\
+         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"lib[ab]\", \"svc-[!x]\"]\n\
+         exclude = [\"packages/old\", \"deep/no*\", \"cli/x\"]\n",
+    );
+    let project = |name: &str, more: &str| {
+        write(
+            &format!("{name}/pyproject.toml"),
+            &format!("[project]\nname = \"p\"\n{more}"),
+        );
+    };
+    for name in [
+        "packages/api",
+        "packages/api/examples/demo",
+        "packages/group/inner",
+        "packages/old",
+        "cli",
+        "deep/x/y",
+        "deep/x",
+        "deep/not/y",
+        "liba",
+        "libc",
+        "svc-a",
+        "svc-x",
+        "tools/lone",
+    ] {
+        project(name, "");
+    }
+    project("packages/apart", "[tool.uv]\nmanaged = false\n");
+    project("packages/own", "[tool.uv.workspace]\nmembers = [\"sub\"]\n");
+    project("packages/own/sub", "");
+    let root = |f: &str| root(&top.join(f).join("src/a.py"), &top, []);
+    for member in ["packages/api", "cli", "deep/x", "deep/x/y", "liba", "svc-a"] {
+        assert_eq!(root(member), top, "{member} is a member");
+    }
+    assert_eq!(root("scripts"), top, "a folder with no pyproject.toml");
+    for apart in [
+        "packages/api/examples/demo",
+        "packages/group/inner",
+        "packages/old",
+        "packages/apart",
+        "packages/own",
+        "deep/not/y",
+        "libc",
+        "svc-x",
+        "tools/lone",
+    ] {
+        assert_eq!(root(apart), top.join(apart), "{apart} is no member");
+    }
+    assert_eq!(root("packages/own/sub"), top.join("packages/own"));
+    let member = top.join("packages/api");
+    assert_eq!(
+        super::root(&member.join("src/a.py"), "python", &member, [], None),
+        member,
+        "a workspace above the opened folder is no root"
     );
 }
 
