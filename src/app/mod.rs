@@ -460,7 +460,7 @@ pub struct App {
     pub notes: notes::Notes,
     pub marks: HashMap<PathBuf, char>,
     pub viewed: HashMap<PathBuf, u64>,
-    seen: HashMap<PathBuf, HashSet<TextLine>>,
+    seen: HashMap<PathBuf, HashMap<TextLine, Vec<std::ops::Range<usize>>>>,
     hidden: HashMap<PathBuf, u64>,
     ticked_this_round: HashSet<PathBuf>,
     unfolded: HashSet<PathBuf>,

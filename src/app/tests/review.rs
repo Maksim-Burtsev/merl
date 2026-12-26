@@ -2846,7 +2846,7 @@ fn c_in_a_hunk_taller_than_the_screen_stands_on_its_first_row_not_drawn_yet() {
         stops.push(now.1);
     }
     assert!(
-        a.seen[Path::new("big")].is_superset(&(0..60).map(TextLine::File).collect()),
+        (0..60).all(|l| a.seen[Path::new("big")].contains_key(&TextLine::File(l))),
         "every row of the hunk was drawn before c left it: {stops:?}"
     );
     assert_eq!(
@@ -3086,8 +3086,218 @@ fn c_steps_through_a_change_the_pinned_declarations_keep_from_fitting() {
         stops.push(a.line);
     }
     assert!(
-        a.seen[Path::new("k.py")].is_superset(&(32..52).map(TextLine::File).collect()),
+        (32..52).all(|l| a.seen[Path::new("k.py")].contains_key(&TextLine::File(l))),
         "every row of the block was drawn before c left it: {stops:?}"
     );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+fn data_line(name: &str, n: usize) -> String {
+    let numbers: Vec<_> = (0..n).map(|i| i.to_string()).collect();
+    format!("{name} = [{}]\n", numbers.join(", "))
+}
+
+struct Screens {
+    term: ratatui::Terminal<ratatui::backend::TestBackend>,
+    theme: crate::theme::Theme,
+    drawn: Vec<String>,
+}
+
+impl Screens {
+    fn new(a: &mut App, w: u16, h: u16) -> Self {
+        a.show_tree = false;
+        let mut screens = Self {
+            term: ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap(),
+            theme: crate::theme::load(crate::theme::DEFAULT).unwrap(),
+            drawn: Vec::new(),
+        };
+        screens.draw(a);
+        screens
+    }
+
+    fn draw(&mut self, a: &mut App) {
+        self.term
+            .draw(|f| crate::ui::draw(f, a, &self.theme))
+            .unwrap();
+        let buf = self.term.backend().buffer();
+        self.drawn.extend((0..buf.area.height).map(|y| {
+            (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        }));
+    }
+
+    fn key(&mut self, a: &mut App, code: KeyCode, m: KeyModifiers) -> (TextLine, usize) {
+        press(a, code, m);
+        self.draw(a);
+        (a.at(), a.col)
+    }
+
+    fn c(&mut self, a: &mut App) -> (TextLine, usize) {
+        self.key(a, KeyCode::Char('c'), KeyModifiers::NONE)
+    }
+
+    fn resize(&mut self, a: &mut App, w: u16, h: u16) {
+        self.term.backend_mut().resize(w, h);
+        self.draw(a);
+    }
+
+    fn rows_never_drawn(&self, a: &App, t: TextLine) -> Vec<String> {
+        let text = a.text(t);
+        (a.text_rows(text).into_iter())
+            .map(|r| text.get(r).unwrap().trim_end().to_owned())
+            .filter(|row| !self.drawn.iter().any(|d| d.contains(row.as_str())))
+            .collect()
+    }
+}
+
+fn on_the_first_change_of_big(dir: &Path) -> (App, Screens) {
+    let mut a = review_start(dir, None);
+    a.jump_to(&dir.join("big"), 1);
+    let mut s = Screens::new(&mut a, 80, 24);
+    s.c(&mut a);
+    (a, s)
+}
+
+#[test]
+fn c_draws_every_row_of_a_changed_line_taller_than_the_screen() {
+    let base = numbered("b", 0..60);
+    let long = data_line("data", 1000);
+    let with = |line: &str| {
+        numbered("b", 0..20) + line + &numbered("b", 21..50) + "changed\n" + &numbered("b", 51..60)
+    };
+    let next = (TextLine::File(50), 0);
+    for (tag, old, new, t) in [
+        ("longadded", base, with(&long), TextLine::File(20)),
+        (
+            "longgone",
+            numbered("b", 0..20) + &long + &numbered("b", 21..60),
+            with("short\n"),
+            TextLine::Deleted(20, 0),
+        ),
+    ] {
+        let dir = feature_repo(tag, &[("big", old)], &[("big", new)]);
+        let (mut a, mut s) = on_the_first_change_of_big(&dir);
+        let rows = a.text_rows(a.text(t));
+        assert!(rows.len() > 2 * a.view_h);
+        let mut stops = Vec::new();
+        while stops.last() != Some(&next) && stops.len() < 12 {
+            stops.push(s.c(&mut a));
+        }
+        assert_eq!(stops.pop(), Some(next), "{tag}: then the next change");
+        assert_eq!(s.rows_never_drawn(&a, t), [""; 0], "{tag}: {stops:?}");
+        assert!(
+            stops
+                .iter()
+                .all(|&(at, col)| at == t && rows.iter().any(|r| r.start == col)),
+            "{tag}: each stop is a row's first column: {stops:?}"
+        );
+        assert!(
+            stops.windows(2).all(|w| w[0].1 < w[1].1),
+            "{tag}: {stops:?}"
+        );
+        assert_eq!(
+            s.key(&mut a, KeyCode::Char('C'), KeyModifiers::NONE),
+            (TextLine::File(20), 0),
+            "{tag}: C returns to the hunk's start"
+        );
+        assert_eq!(
+            s.c(&mut a),
+            next,
+            "{tag}: once every row was drawn, c leaves it at once"
+        );
+        drop(std::fs::remove_dir_all(dir));
+    }
+}
+
+#[test]
+fn c_draws_the_last_line_of_a_tall_change_to_its_last_row() {
+    let changed = numbered("b", 0..10)
+        + &numbered("new", 10..40)
+        + &data_line("tail", 300)
+        + &numbered("b", 41..60);
+    let dir = feature_repo(
+        "talltail",
+        &[("big", numbered("b", 0..60))],
+        &[("big", changed)],
+    );
+    let (mut a, mut s) = on_the_first_change_of_big(&dir);
+    let mut stops = Vec::new();
+    while a.rel_current() == Some("big".into()) && stops.len() < 20 {
+        stops.push(s.c(&mut a));
+    }
+    assert_ne!(a.rel_current(), Some("big".into()), "c did leave the file");
+    a.jump_to(&dir.join("big"), 1);
+    let tail = s.rows_never_drawn(&a, TextLine::File(40));
+    assert_eq!(tail, [""; 0], "{stops:?}");
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_row_read_before_a_resize_or_out_of_order_is_not_walked_again() {
+    let changed = numbered("b", 0..20) + &data_line("data", 700) + &numbered("b", 21..60);
+    let dir = feature_repo(
+        "longresized",
+        &[("big", numbered("b", 0..60))],
+        &[("big", changed)],
+    );
+    let t = TextLine::File(20);
+    let first_byte_below = |a: &App| {
+        let rows = a.text_rows(a.text(t));
+        let below = match a.top_line {
+            20 => a.top_row + a.view_h,
+            top => a.view_h - (20 - top),
+        };
+        rows[below - a.ghost_rows(20)].start
+    };
+    for (w, h) in [(50, 24), (110, 24), (80, 12)] {
+        let (mut a, mut s) = on_the_first_change_of_big(&dir);
+        let read = first_byte_below(&a);
+        s.resize(&mut a, w, h);
+        let drawn_by_the_resize = first_byte_below(&a);
+        let rows = a.text_rows(a.text(t));
+        let (at, col) = s.c(&mut a);
+        let row = rows.iter().position(|r| r.start == col).unwrap();
+        let unread = read.max(drawn_by_the_resize);
+        assert!(
+            at == t && rows[row].start <= unread && unread < rows[row].end,
+            "{w}x{h}: {unread} is the first byte not drawn, c stands on {:?}",
+            rows[row]
+        );
+    }
+    let (mut a, mut s) = on_the_first_change_of_big(&dir);
+    let below = first_byte_below(&a);
+    s.key(&mut a, KeyCode::End, KeyModifiers::NONE);
+    let end = s.key(&mut a, KeyCode::End, KeyModifiers::NONE);
+    assert_eq!((end, a.top_line), ((t, a.text(t).len()), 20));
+    let drawn_by_end = a.text_rows(a.text(t))[a.top_row - a.ghost_rows(20)].start;
+    let mut stops = Vec::new();
+    while a.rel_current() == Some("big".into()) && stops.len() < 12 {
+        stops.push(s.c(&mut a));
+    }
+    assert_ne!(a.rel_current(), Some("big".into()), "c did leave the file");
+    stops.pop();
+    assert_eq!(stops[0], (t, below), "the first row End passed over");
+    assert!(
+        stops.iter().all(|&(at, col)| at == t && col < drawn_by_end),
+        "End drew the rows from {drawn_by_end}: {stops:?}"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn c_leaves_a_wrapped_line_that_fits_the_screen_at_once() {
+    let line = data_line("data", 100);
+    let changed =
+        numbered("b", 0..20) + &line + &numbered("b", 21..50) + "x\n" + &numbered("b", 51..60);
+    let dir = feature_repo(
+        "wrappedfits",
+        &[("big", numbered("b", 0..60))],
+        &[("big", changed)],
+    );
+    let (mut a, mut s) = on_the_first_change_of_big(&dir);
+    assert!(a.text_rows(&line).len() > 5);
+    assert_eq!((a.at(), a.col), (TextLine::File(20), 0));
+    assert_eq!(s.c(&mut a), (TextLine::File(50), 0));
     drop(std::fs::remove_dir_all(dir));
 }
