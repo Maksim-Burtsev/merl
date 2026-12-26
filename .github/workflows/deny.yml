@@ -3,9 +3,27 @@ name: Deny
 on:
   push:
     branches: [master]
-    paths: [Cargo.lock, Cargo.toml, deny.toml, tools/licences/**, .github/workflows/release.yml]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - deny.toml
+      - tools/ci-local
+      - tools/licences/**
+      - "**/LICENSE*"
+      - docs/themes.md
+      - .github/workflows/deny.yml
+      - .github/workflows/release.yml
   pull_request:
-    paths: [Cargo.lock, Cargo.toml, deny.toml, tools/licences/**, .github/workflows/release.yml]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - deny.toml
+      - tools/ci-local
+      - tools/licences/**
+      - "**/LICENSE*"
+      - docs/themes.md
+      - .github/workflows/deny.yml
+      - .github/workflows/release.yml
   schedule:
     - cron: "0 6 * * 1"
 
