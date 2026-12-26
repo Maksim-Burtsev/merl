@@ -542,6 +542,9 @@ impl App {
         if let Some((kind, title, items)) = told.picked {
             self.show_picker(kind, items);
             if let Some(p) = &mut self.picker {
+                p.server_at = (self.message_name.as_ref())
+                    .filter(|(message, _)| *message == told.message)
+                    .map(|(_, at)| at.clone());
                 p.title = title;
             }
         }

@@ -6,7 +6,7 @@ merl snapshot: served-list-long-name
 │  cli.py                    │3 export const redux = (reducer, initial) => {
 │  config.py                 │4   const store = createStore(initial)
 │  export.csv                │5   return store
-│  Makef┌createStore: via typescript-language-server, 3 declarations (3┐
+│  Makef┌createStore: via typescript-language…, 3 declarations (3/3)───┐
 │  model│>                                                             │
 │  notes│src/vanilla.ts                                                │
 │  PLAN.│  1  export function createStore<T>(): StoreApi<T>            │
@@ -32,7 +32,7 @@ ahhhhhhhhhhhhhhhhhhhhhhhhhhhhacceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 aeeeeeeeeeeeeeeeeeeeeeeeeeeeeaccddddddeiiiiieaaaaaejefkkkkkkkjekkkkkkkfejjefeeee
 aeeeeeeeeeeeeeeeeeeeeeeeeeeeeallmmnnnnnmmmmmmmompppppppppppqmmmmmmmqmmmmmmmmmmmm
 aeeeeeeeeeeeeeeeeeeeeeeeeeeeeacceeiiiiiieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-aeeeeeeeabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaeeeeeeee
+aeeeeeeeabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaeeeeeeee
 aeeeeeeeaeereeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaeeeeeeee
 aeeeeeeeaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaeeeeeeee
 aeeeeeeeasssssttttttuvvvvvvvvuuuuuuuuuuuuwxwwwyuxxxxxxxxwxwuuuuuuuuuuuuaeeeeeeee
@@ -88,7 +88,7 @@ aggggggggggggggggggggggggggggacceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 aeeeeeeeeeeeeeeeeeeeeeeeeeeeeaccddddddedddddeaaaaaeheeeeeeeeeeeeeeeeeeeehheeeeee
 aeeeeeeeeeeeeeeeeeeeeeeeeeeeeaeeiijjjjjiiiiiiikillllllllllliiiiiiiiiiiiiiiiiiiii
 aeeeeeeeeeeeeeeeeeeeeeeeeeeeeacceeddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-aeeeeeeeabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaeeeeeeee
+aeeeeeeeabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaeeeeeeee
 aeeeeeeeaeemeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaeeeeeeee
 aeeeeeeeaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaeeeeeeee
 aeeeeeeeannnnnoooooopoooooooopppppppppppppqpppppqqqqqqqqpqpppppppppppppaeeeeeeee
