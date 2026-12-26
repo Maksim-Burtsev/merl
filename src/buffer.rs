@@ -72,6 +72,80 @@ pub fn text_of(bytes: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
     (!binary).then(|| String::from_utf8_lossy(bytes.strip_prefix(BOM).unwrap_or(bytes)))
 }
 
+pub struct FileText {
+    path: PathBuf,
+    lines: Vec<String>,
+    pub format: Format,
+    syntax: Option<&'static SyntaxReference>,
+    disk_hash: u64,
+}
+
+impl FileText {
+    pub fn of(path: PathBuf, bytes: &[u8]) -> Self {
+        let Some(text) = text_of(bytes) else {
+            return Self {
+                path,
+                lines: vec![String::new()],
+                format: Format {
+                    bom: false,
+                    crlf: false,
+                    trailing_newline: true,
+                    tabs: false,
+                    readonly: Some(BINARY),
+                },
+                syntax: None,
+                disk_hash: 0,
+            };
+        };
+        let lossy = matches!(text, std::borrow::Cow::Owned(_));
+        let mut lines: Vec<String> = text
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_owned())
+            .collect();
+        if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        let syntax = (lines.len() <= MAX_HL_LINES && bytes.len() <= MAX_HL_BYTES)
+            .then(|| syntax_for(&path, &text));
+        let mut format = Format {
+            bom: bytes.starts_with(BOM),
+            crlf: text.contains("\r\n"),
+            trailing_newline: text.ends_with('\n'),
+            tabs: lines.iter().any(|l| l.starts_with('\t')),
+            readonly: None,
+        };
+        format.readonly = if lossy {
+            Some("not UTF-8")
+        } else if format.bytes_of(&lines) != bytes {
+            Some("mixed line endings")
+        } else {
+            None
+        };
+        Self {
+            path,
+            lines,
+            format,
+            syntax,
+            disk_hash: hash(bytes),
+        }
+    }
+}
+
+impl Format {
+    fn bytes_of(&self, lines: &[String]) -> Vec<u8> {
+        let nl = if self.crlf { "\r\n" } else { "\n" };
+        let mut out = if self.bom { BOM.to_vec() } else { Vec::new() };
+        out.extend_from_slice(lines.join(nl).as_bytes());
+        if self.trailing_newline {
+            out.extend_from_slice(nl.as_bytes());
+        }
+        out
+    }
+}
+
 impl Buffer {
     pub fn empty() -> Self {
         Self::new(None, vec![String::new()], None)
@@ -103,40 +177,13 @@ impl Buffer {
     }
 
     pub fn from_bytes(path: PathBuf, bytes: &[u8]) -> Self {
-        let Some(text) = text_of(bytes) else {
-            let mut b = Self::new(Some(path), vec![String::new()], None);
-            b.readonly = Some(BINARY);
-            return b;
-        };
-        let bom = bytes.starts_with(BOM);
-        let lossy = matches!(text, std::borrow::Cow::Owned(_));
-        let crlf = text.contains("\r\n");
-        let trailing_newline = text.ends_with('\n');
-        let mut lines: Vec<String> = text
-            .split('\n')
-            .map(|l| l.trim_end_matches('\r').to_owned())
-            .collect();
-        if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
-            lines.pop();
-        }
-        if lines.is_empty() {
-            lines.push(String::new());
-        }
-        let syntax = (lines.len() <= MAX_HL_LINES && bytes.len() <= MAX_HL_BYTES)
-            .then(|| syntax_for(&path, &text));
-        let mut b = Self::new(Some(path), lines, syntax);
-        b.bom = bom;
-        b.crlf = crlf;
-        b.trailing_newline = trailing_newline;
-        b.readonly = if lossy {
-            Some("not UTF-8")
-        } else if b.to_bytes() != bytes {
-            Some("mixed line endings")
-        } else {
-            None
-        };
-        b.tabs = b.lines.iter().any(|l| l.starts_with('\t'));
-        b.disk_hash = hash(bytes);
+        Self::of(FileText::of(path, bytes))
+    }
+
+    pub fn of(text: FileText) -> Self {
+        let mut b = Self::new(Some(text.path), text.lines, text.syntax);
+        b.set_format(text.format);
+        b.disk_hash = text.disk_hash;
         b.start_tree_sitter();
         b
     }
@@ -198,13 +245,7 @@ impl Buffer {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let nl = if self.crlf { "\r\n" } else { "\n" };
-        let mut out = if self.bom { BOM.to_vec() } else { Vec::new() };
-        out.extend_from_slice(self.lines.join(nl).as_bytes());
-        if self.trailing_newline {
-            out.extend_from_slice(nl.as_bytes());
-        }
-        out
+        self.format().bytes_of(&self.lines)
     }
 
     pub fn format(&self) -> Format {

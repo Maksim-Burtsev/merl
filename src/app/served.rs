@@ -19,6 +19,7 @@ pub struct Servers {
     running: Vec<Running>,
     stopping: Vec<lsp::Server>,
     idle: Vec<(&'static str, PathBuf)>,
+    last_stopped: HashMap<&'static str, PathBuf>,
     missing: Vec<(&'static str, PathBuf)>,
     cargo: HashMap<PathBuf, Cargo>,
     pub(super) synced: Option<(PathBuf, u64)>,
@@ -31,11 +32,19 @@ enum Cargo {
 
 struct Rooting;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    Shown,
+    Pressed,
+    FollowUp,
+}
+
 struct Running {
     language: &'static str,
     root: PathBuf,
     name: String,
     borrowed: Option<Borrowed>,
+    compile_commands: Option<PathBuf>,
     lacking: fn(root: &Path, file: &Path) -> Option<&'static str>,
     server: lsp::Server,
     asked: Instant,
@@ -69,6 +78,7 @@ impl Servers {
             running: Vec::new(),
             stopping: Vec::new(),
             idle: Vec::new(),
+            last_stopped: HashMap::new(),
             missing: Vec::new(),
             cargo: HashMap::new(),
             synced: None,
@@ -76,7 +86,7 @@ impl Servers {
     }
 
     pub fn show(&mut self, path: &Path, text: String, now: Instant) -> bool {
-        match self.serving(path, &text, now, false) {
+        match self.serving(path, &text, now, Why::Shown) {
             Ok(Some(i)) => self.running[i].server.open(path, text),
             Ok(None) => self.close(path),
             Err(Rooting) => return false,
@@ -114,7 +124,12 @@ impl Servers {
         implementations: bool,
     ) -> Result<Asking, Refused> {
         let now = Instant::now();
-        let i = match self.serving(path, &text, now, true) {
+        let why = if implementations {
+            Why::FollowUp
+        } else {
+            Why::Pressed
+        };
+        let i = match self.serving(path, &text, now, why) {
             Ok(Some(i)) => i,
             Ok(None) => return Err(Refused::NoServer),
             Err(Rooting) => return Err(Refused::Rooting),
@@ -178,11 +193,12 @@ impl Servers {
         path: &Path,
         text: &str,
         now: Instant,
-        asked: bool,
+        why: Why,
     ) -> Result<Option<usize>, Rooting> {
         let Some(language) = servers::language(path, text) else {
             return Ok(None);
         };
+        let asked = why != Why::Shown;
         let root = if path.starts_with(&self.top) {
             let package = (language.key == "rust")
                 .then(|| lsp::cargo_package(path, &self.top))
@@ -197,20 +213,27 @@ impl Servers {
             let known = known.map(|(_, root)| root);
             lsp::root(path, language.key, &self.top, known, cargo_said.as_deref())
         } else {
-            let ours =
-                (0..self.running.len()).filter(|&i| self.running[i].language == language.key);
-            if let Some(latest) = ours.max_by_key(|&i| self.running[i].asked) {
-                return Ok(Some(latest));
-            }
-            let idled = self.idle.iter().rev().find(|(l, _)| *l == language.key);
-            match idled {
-                Some((_, root)) if asked => root.clone(),
-                _ => return Ok(None),
+            let ours = self.running.iter().filter(|r| r.language == language.key);
+            let latest = ours.max_by_key(|r| r.asked).map(|r| &r.root);
+            let stopped = || {
+                let root = self.last_stopped.get(language.key)?;
+                (asked && root.is_dir()).then_some(root)
+            };
+            match latest.or_else(stopped) {
+                Some(root) => root.clone(),
+                None => return Ok(None),
             }
         };
         let same = |r: &Running| r.language == language.key && r.root == root;
-        if let Some(i) = self.running.iter().position(same) {
-            return Ok(Some(i));
+        let compile_commands = (language.compile_commands)(&root);
+        let same = self.running.iter().position(same);
+        let restarts = |i: usize| {
+            why == Why::Pressed
+                && self.running[i].compile_commands != compile_commands
+                && root.is_dir()
+        };
+        if same.is_some_and(|i| !restarts(i)) {
+            return Ok(same);
         }
         let key = (language.key, root);
         if self.idle.contains(&key) {
@@ -223,16 +246,16 @@ impl Servers {
             return Ok(None);
         }
         let Found::Server(found) = servers::find(language, &key.1, &self.machine) else {
-            if !self.missing.contains(&key) {
+            if same.is_none() && !self.missing.contains(&key) {
                 self.missing.push(key);
             }
-            return Ok(None);
+            return Ok(same);
         };
         self.missing.retain(|k| *k != key);
-        if self.running.len() >= AT_ONCE
-            && let Some(oldest) = (0..self.running.len()).min_by_key(|&i| self.running[i].asked)
-        {
-            self.retire(oldest);
+        let oldest = || (0..self.running.len()).min_by_key(|&i| self.running[i].asked);
+        let full = self.running.len() >= AT_ONCE;
+        if let Some(i) = same.or_else(|| full.then(oldest)?) {
+            self.retire(i);
         }
         let name = name_of(&found.name);
         let launch = Launch {
@@ -247,6 +270,7 @@ impl Servers {
         self.running.push(Running {
             language: key.0,
             lacking: language.lacking,
+            compile_commands,
             root: key.1,
             name,
             borrowed: found.borrowed,
@@ -303,6 +327,7 @@ impl Servers {
     fn retire(&mut self, i: usize) {
         let r = self.running.remove(i);
         r.server.stop();
+        self.last_stopped.insert(r.language, r.root);
         self.stopping.push(r.server);
     }
 

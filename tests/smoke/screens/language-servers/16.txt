@@ -1,0 +1,57 @@
+wait load_config: via pyright
+ 1 """Configuration: where the notes live and how many are listed at once."""
+ 2
+ 3 import json
+ 4 from dataclasses import dataclass
+ 5 from pathlib import Path
+ 6
+ 7 DEFAULT_PATH = Path.home() / ".notes.json"
+ 8
+ 9
+10 @dataclass
+11 class Config:
+12     """Runtime settings of the notes CLI."""
+13
+14     path: Path = DEFAULT_PATH
+15     page_size: int = 20
+16
+17
+18 def load_config(path: Path | None = None) -> Config:
+19     """Read the settings from a JSON file, falling back to the defaults."""
+20     if path is None or not path.exists():      ╭ Tutor 5/28 · Back ───────────────────────────────────────────────────────────────╮
+21         return Config()                        │                                                                                  │
+22     raw = json.loads(path.read_text(encoding="u│  `d` jumped from store.py to config.py. `[` goes back in the jump history, to    │
+23     return Config(                             │  where you came from.                                                            │
+24         path=Path(raw.get("path", DEFAULT_PATH)│                                                                                  │
+25         page_size=int(raw.get("page_size", 20))╰─────────────────────────────────────────────── Enter starts · i shows this again ╯
+26     )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+config.py  18:5  [code]  ✓ Go to definition  load_config: via pyright                                                                                                              14:32
+cursor (x,y,shown) 7,17,0

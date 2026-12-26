@@ -69,6 +69,11 @@ impl App {
             .map(|to| item_at(Path::new(&to.path), to.line, to.col, &to.text))
             .collect();
         let (status, answer) = answer_of(&word, via, implementations, items);
+        let named = row.and_then(|r| {
+            let at = status.rfind(&r.via)?;
+            Some(at..at + r.via.len())
+        });
+        self.message_name = named.clone().map(|at| (status.clone(), at));
         match answer {
             Answer::Nowhere => Some(status),
             Answer::Jump(to) => {
@@ -80,6 +85,7 @@ impl App {
                 self.show_picker(PickerKind::Definitions, items);
                 if let Some(p) = &mut self.picker {
                     p.title.clone_from(&status);
+                    p.server_at = named;
                 }
                 Some(status)
             }

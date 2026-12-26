@@ -397,6 +397,7 @@ impl App {
             self.message = why;
             return;
         }
+        self.disk_turn += 1;
         let changed = match std::fs::read(path) {
             Ok(b) => buffer::hash(&b) != self.buf.disk_hash,
             Err(e) => {

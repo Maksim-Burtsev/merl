@@ -85,6 +85,7 @@ mod usages;
 pub use background::SEARCHING_AFTER;
 use external::Walked;
 pub(crate) use open::error_text;
+pub use open::{FromDisk, Taken};
 pub use preview::Preview;
 use project_search::at_label;
 use review::OldPicture;
@@ -439,6 +440,7 @@ pub struct App {
     pub no_watch: bool,
     pub dirty: bool,
     pub conflict: bool,
+    disk_turn: u64,
     last_edit: Option<Instant>,
     pub autosave: Duration,
     pub review_panel_colours: bool,
@@ -613,6 +615,7 @@ impl App {
             no_watch: false,
             dirty: false,
             conflict: false,
+            disk_turn: 0,
             last_edit: None,
             autosave: Duration::from_secs(1),
             review_panel_colours: true,

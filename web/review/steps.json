@@ -27,8 +27,8 @@
   ],
   "langs": {
     "python": { "fn": "burst_for", "burst": "burst.py", "bucket": "bucket.py", "old": "limits.py", "new": "plans.py", "server": "pyright" },
-    "typescript": { "fn": "burstFor", "burst": "src/burst.ts", "bucket": "src/bucket.ts", "old": "limits.ts", "new": "plans.ts" },
-    "go": { "fn": "BurstFor", "burst": "burst.go", "bucket": "bucket.go", "old": "limits.go", "new": "plans.go" },
+    "typescript": { "fn": "burstFor", "burst": "src/burst.ts", "bucket": "src/bucket.ts", "old": "limits.ts", "new": "plans.ts", "server": "typescript-language-server" },
+    "go": { "fn": "BurstFor", "burst": "burst.go", "bucket": "bucket.go", "old": "limits.go", "new": "plans.go", "server": "gopls" },
     "rust": { "fn": "burst_for", "burst": "src/burst.rs", "bucket": "src/bucket.rs", "old": "limits.rs", "new": "plans.rs", "server": "rust-analyzer" }
   }
 }

@@ -62,3 +62,8 @@ wait merl exited: 0
 # screen; a row more brings it back from the history
 size 80x25
 wait pylsp  bin/pylsp
+# In a linked worktree, --servers says what the servers found lack: typescript-language-server a
+# TypeScript (#1764), Dart its package config (#1803)
+run git worktree add -q --no-checkout --detach wt && mkdir -p wt/typescript-language-server/lib && printf '#!/bin/sh\n' > wt/typescript-language-server/lib/cli.mjs && chmod +x wt/typescript-language-server/lib/cli.mjs && cp -p wt/typescript-language-server/lib/cli.mjs wt/dart && printf 'export const a = 1\n' > wt/app.ts && printf 'void main() {}\n' > wt/main.dart && printf '[servers]\ntypescript = "wt/typescript-language-server/lib/cli.mjs"\ndart = "wt/dart"\n' > "$HOME/.config/merl/config.toml"
+merl --servers wt
+wait merl exited: 0
