@@ -47,11 +47,18 @@ local function pause()
     return false
   end)
 end
-local client = vim.lsp.get_client_by_id(vim.lsp.start(config, { attach = false }))
-vim.wait(180000, function()
-  return client.initialized
-end, 10)
+local function started()
+  local client = vim.lsp.get_client_by_id(vim.lsp.start(config, { attach = false }))
+  vim.wait(180000, function()
+    return client.initialized
+  end, 10)
+  return client
+end
+local client = started()
 local function open(c)
+  if client:is_stopped() then
+    client = started()
+  end
   local path = job.top .. '/' .. c[1]
   if vim.api.nvim_buf_get_name(0) ~= path then
     vim.cmd.edit(vim.fn.fnameescape(path))

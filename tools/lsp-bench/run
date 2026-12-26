@@ -83,7 +83,7 @@ LANGUAGE_ID = {".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typ
                ".m": "objective-c", ".mm": "objective-cpp", ".cs": "csharp"}
 COMMENT = {"python": "#", "lua": "--", "ruby": "#"}
 PAUSE_MS = 250
-IN_OPTION = re.compile(r"(^|\s|=\()-(\\.|\$\([^()]*\)|[^\\\s;|&()<>=])*$")
+IN_OPTION = re.compile(r"(^|[\s;|&(])-(\\.|\$\([^()]*\)|[^\\\s;|&()<>=])*$")
 ROOTED = "the client roots the file's server below the top, the referees at the top"
 
 
@@ -153,7 +153,8 @@ def drawable(line, lang):
     text, words = code(line, lang), []
     for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", text):
         before = text[:m.start()] if lang == "bash" else ""
-        if IN_OPTION.search(before):
+        arithmetic = before.count("((") > before.count("))")
+        if not arithmetic and IN_OPTION.search(before):
             continue
         if re.search(r"\$\{?[#!]?$", before) or m.group(0) not in KEYWORDS[lang] and not m.group(0)[0].isdigit():
             words.append(m)
@@ -536,9 +537,9 @@ def selftest():
                                      "f --a-b=c-d")] == [["a_ref"], ["node_modules", "x"], ["f", "y"], ["f", "c", "d"]], \
         "of a word that starts with -, only what follows its = is drawn (#1852)"
     assert [words(line) for line in ("-v)usage;;", "ls -l|my_filter", "f -q;g -q&h", "out=$(date -u)$suffix", "a=(--no-b c)",
-                                     "n=$((a*(-b)|-c))", "f -L$(g_dir)/lib x")] == [
+                                     "n=$((a*(-b)|-c))", "f -L$(g_dir)/lib x", "-v|--no-b|-c) f;;", "(-a|--no-b) f;;")] == [
         ["usage"], ["my_filter"], ["f", "g", "h"], ["out", "suffix"], ["a", "c"], ["n", "a", "b", "c"],
-        ["f", "g_dir", "x"]], \
+        ["f", "g_dir", "x"], ["f"], ["f"]], \
         "an option ends where its shell word does"
     assert code("echo '$x' `get_v $p`", "bash").split() == ["echo"], "no expansion in single quotes or backticks"
     assert [code(line, "bash") for line in ("foo|# c", "(# c")] == ["foo|", "("], "a comment starts after | or ("
