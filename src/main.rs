@@ -1985,6 +1985,30 @@ d = """
     }
 
     #[test]
+    fn ci_skips_the_tests_for_docs_and_never_for_a_script_they_read() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let flow = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+        let (_, rest) = flow.split_once("grep -qvE '").unwrap();
+        let docs = regex::Regex::new(rest.split_once('\'').unwrap().0).unwrap();
+        let mut scripts = Vec::new();
+        for name in SCRIPTS {
+            script_files(root, name, &mut scripts);
+        }
+        assert!(scripts.iter().any(|n| n.starts_with(".claude/")));
+        for name in &scripts {
+            assert!(!docs.is_match(name), "{name}: a PR of it alone skips CI");
+        }
+        for name in [
+            ".claude/skills/batch/SKILL.md",
+            ".claude/agents/merl-finder.md",
+            "docs/agents/d.md",
+            "AGENTS.md",
+        ] {
+            assert!(docs.is_match(name), "{name}: a docs-only PR runs all of CI");
+        }
+    }
+
+    #[test]
     fn scripts_and_config_hold_no_comment_but_the_kept_ones() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
