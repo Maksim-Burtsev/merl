@@ -337,7 +337,7 @@ pub fn find(lang: &Language, root: &Path, machine: &Machine) -> Found {
     let places = places(machine);
     for (name, args) in &programs {
         let program = if name.contains('/') {
-            Some(PathBuf::from(name)).filter(|p| executable(p))
+            (std::path::absolute(name).ok()).filter(|p| executable(p))
         } else {
             places.iter().find_map(|p| p.find(name))
         };
@@ -428,7 +428,9 @@ pub fn cargo_workspace(
 
 fn places(machine: &Machine) -> Vec<Place> {
     let path = machine.var("PATH").map(std::env::split_paths);
-    let mut folders: Vec<PathBuf> = path.into_iter().flatten().collect();
+    let mut folders: Vec<PathBuf> = (path.into_iter().flatten())
+        .filter(|folder| folder.is_absolute())
+        .collect();
     let mason = (machine.home.as_ref()).map(|h| h.join(".local/share/nvim/mason/bin"));
     folders.extend(mason);
     let mut places: Vec<Place> = Vec::new();
@@ -500,17 +502,29 @@ fn venv(root: &Path, machine: &Machine) -> Option<(PathBuf, Option<Borrowed>)> {
     Some((v, borrowed))
 }
 
-fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {
+struct LinkedWorktree {
+    common_dir: PathBuf,
+    top: PathBuf,
+}
+
+fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     let dirs = crate::git::dirs(root)?;
-    let common = &dirs.common_refs_dir;
-    if dirs.worktree_head_dir == *common || common.file_name()? != ".git" {
+    if dirs.worktree_head_dir == dirs.common_refs_dir {
         return None;
     }
     let top = crate::git::git(root, &["rev-parse", "--show-toplevel"]).ok()?;
-    Some((
-        common.parent()?.to_path_buf(),
-        canonicalize(Path::new(&top)).ok()?,
-    ))
+    Some(LinkedWorktree {
+        common_dir: dirs.common_refs_dir,
+        top: canonicalize(Path::new(&top)).ok()?,
+    })
+}
+
+fn checkouts(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let LinkedWorktree { common_dir, top } = linked_worktree(root)?;
+    if common_dir.file_name()? != ".git" {
+        return None;
+    }
+    Some((common_dir.parent()?.to_path_buf(), top))
 }
 
 pub fn compile_commands(root: &Path) -> Option<PathBuf> {
@@ -541,11 +555,12 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<10} {text}\n");
-    let without_node_modules = checkouts(&folder).is_some_and(|(_, top)| {
-        !(folder.ancestors())
-            .take_while(|d| d.starts_with(&top))
-            .any(|d| d.join("node_modules").is_dir())
-    });
+    let without_node_modules =
+        linked_worktree(&folder).is_some_and(|LinkedWorktree { top, .. }| {
+            !(folder.ancestors())
+                .take_while(|d| d.starts_with(&top))
+                .any(|d| d.join("node_modules").is_dir())
+        });
     let mut out = String::new();
     let mut listed: Vec<&Language> = Vec::new();
     for lang in LANGUAGES {
