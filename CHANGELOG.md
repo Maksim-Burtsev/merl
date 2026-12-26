@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-27
+
+### Added
+
+- `merl --servers` says `no TypeScript in the project or next to the server` when typescript-language-server has none to run with (#1764)
+- `merl --servers` says `no package config in this worktree` in a git worktree where `dart pub get` has not run (#1803)
+
+### Fixed
+
+- `merl --servers` no longer finds a server through an empty or relative entry of `PATH`, and says `no node_modules in this worktree` in a worktree of a bare repository too (#1721)
+- A big log that a program keeps writing to no longer freezes the keys while it is open outside a review: at 100 MB a press could take seconds (#1903)
+
+### Security
+
+- A file whose name holds line breaks no longer writes notes of its own into the file your agent reads: the name is quoted there as git quotes it (#1554)
+- A viewed tick no longer stays on a file changed on purpose to keep it: ticks rest on SHA-256, and the ones you have are kept (#1554)
+- merl no longer runs a `textconv` program from your git config, which a branch's `.gitattributes` could ask for: the diff is of the file's own lines, and a file git sees as binary, a `git-crypt` one too, has no marks (#1554)
+- `--review` and `--base` refuse a name that starts with `-`, typed or the remote's default branch, instead of handing it to git as an option (#1554)
+- `d` on a deleted line no longer writes outside `.git/merl` when the base's tree holds a path or a link made for that (#1554)
+- `--review` of a branch whose name runs through a link in the folder of another reviewed branch no longer deletes what the link leads to, your own clone included. A branch whose folder would lie in the one of another branch is refused, with a link or without: `fix/web/colours` in a clone named `web`, while the folder of a reviewed `fix` is still there. A review of any other branch clears it away (#1554)
+- A file, a picture too, that turns into a device or a pipe while it is open no longer freezes merl or fills its memory, and a save over it says why it failed and keeps your text (#1554)
+- An SVG that links a device as a picture no longer fills merl's memory when it is drawn (#1554)
+
 ## [0.12.0] - 2026-12-26
 
 ### Added
@@ -3591,7 +3614,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scroll position, the jump history and the find pattern.
 - Help overlay on `?`, listing every binding; Esc in normal mode clears the find highlights.
 
-[Unreleased]: https://github.com/Maksim-Burtsev/merl/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Maksim-Burtsev/merl/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.12.1
 [0.12.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Maksim-Burtsev/merl/releases/tag/v0.10.0
