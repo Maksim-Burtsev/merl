@@ -1,0 +1,27 @@
+wait merl exited: 0
+           no TypeScript in the project or next to the server
+           no node_modules in this worktree
+JavaScript the same as TypeScript
+Dart       dart  dart
+           no package config in this worktree
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+merl exited: 0
+cursor (x,y,shown) 0,24,0
