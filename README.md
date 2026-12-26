@@ -49,7 +49,7 @@ sudo mv merl /usr/local/bin/
 Or build it (Rust 1.95 or newer):
 
 ```sh
-cargo install --git https://github.com/Maksim-Burtsev/merl
+cargo install --locked --git https://github.com/Maksim-Burtsev/merl merl
 ```
 
 Then:
