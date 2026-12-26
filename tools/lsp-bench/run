@@ -221,7 +221,22 @@ def servers_path(environ):
 def job_for(spec, servers, top, cursors, out, log, home):
     cmd = [os.path.join(servers, spec["cmd"][0]), *spec["cmd"][1:]]
     return {"top": top, "cmd": cmd, "env": server_env(home), "options": spec["options"],
-            "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log}
+            "quiescent": spec["quiescent"], "cursors": [list(c) for c in cursors], "out": out, "log": log,
+            "settings": spec.get("settings")}
+
+
+def venv_python(job, lang, merl, home):
+    said = pressed.servers_said(merl, pressed.config(job, lang, home), job)
+    python = re.search(r"^ +python (.+)$", said, re.M)
+    return python and os.path.join(job["top"], python.group(1))
+
+
+def configured(value, section):
+    if section is None:
+        return None
+    for key in filter(None, section.split(".")):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
 
 
 def prepare(spec, servers, clone, home):
@@ -267,6 +282,7 @@ class Bare:
         self.p = subprocess.Popen(job["cmd"], cwd=job["top"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=open(job["log"], "ab"), env=dict(job["env"]), start_new_session=True)
         self.id, self.buf, self.quiet, self.opened = 1, b"", not job["quiescent"], set()
+        self.settings = job["settings"]
         uri = "file://" + quote(job["top"])
         caps = {"general": {"positionEncodings": ["utf-8", "utf-16"]},
                 "textDocument": {"synchronization": {"dynamicRegistration": False},
@@ -308,7 +324,7 @@ class Bare:
         if method and "id" in m:
             result = None
             if method == "workspace/configuration":
-                result = [None] * len(m["params"]["items"])
+                result = [configured(self.settings, item.get("section")) for item in m["params"]["items"]]
             elif method == "workspace/workspaceFolders":
                 uri = "file://" + quote(self.top)
                 result = [{"uri": uri, "name": ""}]
@@ -597,6 +613,7 @@ def selftest():
             os.path.join(servers, "gopls")) + " golang.org/x/tools/gopls v0.21.0", \
             "a server that prints nothing on --version is asked its version"
     bare_server = Bare.__new__(Bare)
+    bare_server.settings = None
     r, w = os.pipe()
     reply = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {"code": 0, "message": "no package metadata"}}).encode()
     os.write(w, b"Content-Length: %d\r\n\r\n" % len(reply) + reply)
@@ -619,6 +636,17 @@ def selftest():
             bare_server.p, bare_server.id, bare_server.buf = argparse.Namespace(stdin=stdin, stdout=stdout), 1, b""
             assert bare_server.request("textDocument/definition", {}, 5) == want, \
                 "an empty answer given while the server asked for its configuration is asked once more"
+    told = {"python": {"pythonPath": "/v/bin/python"}}
+    assert [configured(told, s) for s in ("python", "python.pythonPath", "", "python.analysis", "pyright.a", None)] == [
+        told["python"], "/v/bin/python", told, None, None, None], "a server's question is answered as merl's client does"
+    with tempfile.TemporaryDirectory() as d:
+        top, merl = os.path.realpath(d), os.path.join(d, "merl")
+        with open(merl, "w") as f:
+            f.write("#!/bin/sh\nprintf 'Python     pyls  /s/pyls\\n           python .venv/bin/python\\n'\n")
+        os.chmod(merl, 0o755)
+        job = {"top": top, "cmd": ["/s/pyls"], "env": server_env(d)}
+        assert venv_python(job, "python", merl, os.path.join(d, "home")) == os.path.join(top, ".venv/bin/python"), \
+            "every player is told the venv merl's finder names"
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "x.jsonl")
         with open(out, "w") as f:
@@ -870,6 +898,8 @@ def print_judged(verdicts, ref, rows_shown):
 
 def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown, prepare=""):
     failed, results, home = [], {}, os.path.join(cache, "home", name)
+    if lang == "python" and not a.merl:
+        print("  no --merl, whose --servers names the project's venv: no player is told of one")
     for player in a.players.split(","):
         needs = {"client": ("--client-bin", a.client_bin), "merl": ("--merl", a.merl)}.get(player)
         if needs and not needs[1]:
@@ -878,6 +908,9 @@ def play_project(name, lang, clone, cursors, spec, limits, a, cache, rows_shown,
         top = copy(clone, os.path.join(cache, "play", f"{name}-{player}"), prepare)
         out = os.path.join(cache, "out", f"{name}-{player}.jsonl")
         job = job_for(spec, a.servers, top, cursors, out, os.path.join(cache, "out", f"{name}-{player}.log"), home)
+        if lang == "python" and a.merl:
+            job["settings"] = {"python": {"pythonPath": venv_python(job, lang, os.path.abspath(a.merl),
+                                                                    f"{home}-asked")}}
         job_file = os.path.join(cache, "out", f"{name}-{player}.job.json")
         json.dump(job, open(job_file, "w"))
         if player == "merl":

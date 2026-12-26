@@ -14,6 +14,7 @@ local config = {
   cmd_env = env,
   root_dir = job.top,
   init_options = job.options,
+  settings = type(job.settings) == 'table' and job.settings or nil,
   capabilities = capabilities,
   handlers = {
     ['experimental/serverStatus'] = function(_, status)

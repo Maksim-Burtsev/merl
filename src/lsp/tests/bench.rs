@@ -122,6 +122,7 @@ struct Job {
     cmd: Vec<String>,
     env: Vec<(String, String)>,
     options: Value,
+    settings: Value,
     quiescent: bool,
     cursors: Vec<(String, usize, usize)>,
     out: PathBuf,
@@ -154,7 +155,7 @@ fn the_client_asked_directly_plays_a_job_of_tools_lsp_bench() {
         args: job.cmd[1..].iter().map(OsString::from).collect(),
         env: job.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
         options: job.options.clone(),
-        settings: Value::Null,
+        settings: job.settings.clone(),
         ready: if job.quiescent {
             Ready::Quiescent
         } else {

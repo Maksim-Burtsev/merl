@@ -563,6 +563,7 @@ fn the_client_s_bench_launches_each_server_as_merl_does() {
             "{}",
             lang.key
         );
+        assert_eq!(spec["settings"], (lang.settings)(None), "{}", lang.key);
     }
 }
 
@@ -659,7 +660,10 @@ fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
         borrowed.in_worktree(&main.join("src/pkg/db.py")),
         Some(wt.join("src/pkg/db.py"))
     );
-    let site = main.join(".venv/lib/python3.12/site-packages/click/core.py");
+    let library = ".venv/lib/python3.12/site-packages/click/core.py";
+    let site = main.join(library);
+    std::fs::create_dir_all(site.parent().unwrap()).unwrap();
+    std::fs::write(&site, "x = 1\n").unwrap();
     assert_eq!(borrowed.in_worktree(&site), None);
     assert_eq!(borrowed.in_worktree(&main.join("only_main.py")), None);
     assert_eq!(borrowed.in_worktree(&dir.join("elsewhere.py")), None);
@@ -671,8 +675,13 @@ fn a_worktree_borrows_the_main_checkout_s_venv_and_maps_answers_back() {
     let linked = server(find(PYTHON, &wt, &m));
     assert_eq!(
         (linked.python_path, linked.borrowed),
-        (Some(wt.join(".venv/bin/python")), Some(borrowed)),
+        (Some(wt.join(".venv/bin/python")), Some(borrowed.clone())),
         "a review folder links the main checkout's .venv in (git::check_out_folder)"
+    );
+    assert_eq!(
+        borrowed.in_worktree(&site),
+        Some(wt.join(library)),
+        "a library file is reached through the link"
     );
     std::fs::remove_file(wt.join(".venv")).unwrap();
     program(&wt.join(".venv/bin/python"));
