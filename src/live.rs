@@ -10,6 +10,7 @@ const QUIET: Duration = Duration::from_millis(200);
 const MAX_WAIT: Duration = Duration::from_secs(1);
 const READ_AT_ONCE: Duration = Duration::from_millis(50);
 const REST: u32 = 9;
+const LONGEST_REST: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct Debounce {
@@ -89,7 +90,8 @@ impl OpenFile {
     }
 
     pub fn rest(&mut self, now: Instant, after_work_of: Duration) {
-        self.rests_until = Some(now + after_work_of.saturating_sub(READ_AT_ONCE) * REST);
+        let rest = after_work_of.saturating_sub(READ_AT_ONCE) * REST;
+        self.rests_until = Some(now + rest.min(LONGEST_REST));
     }
 }
 
@@ -363,6 +365,8 @@ mod tests {
         f.rest(ms(150), Duration::from_millis(150));
         assert_eq!(f.wait(ms(1000)), Some(Duration::from_millis(50)));
         let last = f.read_due(ms(1050)).expect("changed while it was read");
+        f.rest(ms(1050), Duration::from_mins(1));
+        assert_eq!(f.rests_until, Some(ms(11_050)), "a stalled read");
 
         f.touch();
         f.opened(Some(small));

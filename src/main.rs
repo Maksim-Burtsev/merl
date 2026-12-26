@@ -535,6 +535,15 @@ impl Watching {
         }
     }
 
+    fn open_file_changed(&mut self, app: &mut App) -> bool {
+        let ticks_and_hunks_follow_the_disk = app.review.is_some();
+        if ticks_and_hunks_follow_the_disk {
+            return app.reload(false);
+        }
+        self.open_file.touch();
+        false
+    }
+
     fn reread_open_file(&mut self, app: &App) {
         self.open_file.opened(app.buf.path.as_deref());
         if let Some(opened) = self.open_file.read_due(Instant::now())
@@ -637,9 +646,7 @@ impl Watching {
                 true
             }
             Heard::Fs(ev) => {
-                if concerns_open_file(app, &ev) {
-                    self.open_file.touch();
-                }
+                let dirty = concerns_open_file(app, &ev) && self.open_file_changed(app);
                 #[cfg(not(target_family = "wasm"))]
                 if let Some(servers) = &mut app.background.servers {
                     servers.on_disk(&ev);
@@ -648,7 +655,7 @@ impl Watching {
                 if let Some(r) = &mut self.repo {
                     r.event(&ev, self.project.touched(&ev), Instant::now());
                 }
-                false
+                dirty
             }
             Heard::Reread { opened, read, took } => {
                 self.open_file.is_read(opened) && self.take_reread(app, read, took)

@@ -312,7 +312,7 @@ fn a_close_that_cannot_save_is_refused_and_only_the_quit_drops_the_edit() {
 #[test]
 fn a_listing_of_the_review_left_does_not_replace_the_open_one() {
     let (xs, ys) = two_repositories("sitting-stale");
-    let (mut sitting, heard) = sitting(None);
+    let (mut sitting, _heard) = sitting(None);
     let a = sitting.open(branch(xs.b(), "work", false)).unwrap();
     let (from_a, listing) = (a.live.heard.opened, a.app.review.clone().unwrap());
     closed(&mut sitting, a);
@@ -335,7 +335,6 @@ fn a_listing_of_the_review_left_does_not_replace_the_open_one() {
         let heard = b.live.on_msg(&mut b.app, Ok(Msg::From(from_a, heard)));
         assert_eq!(heard, ControlFlow::Continue(false));
     }
-    assert_eq!(b.live.open_file.wait(Instant::now()), None);
     assert_eq!(files(&b.app), ["other.py", "zz.txt"]);
     assert!(!b.app.files.is_empty() && b.app.marks.is_empty());
     assert_eq!(
@@ -343,13 +342,11 @@ fn a_listing_of_the_review_left_does_not_replace_the_open_one() {
         (&["y = 2".to_owned()][..], 1)
     );
     let own = b.live.heard.opened;
-    let changed = Msg::From(own, Heard::Fs(saved()));
-    assert!(b.live.on_msg(&mut b.app, Ok(changed)).is_continue());
-    assert!(
-        b.live.open_file.wait(Instant::now()).is_some(),
-        "its own messages are heard"
-    );
-    hear(&mut b, &heard, |b| b.buf.lines == ["y = 9"]);
+    let heard = b
+        .live
+        .on_msg(&mut b.app, Ok(Msg::From(own, Heard::Fs(saved()))));
+    assert_eq!(heard, ControlFlow::Continue(true));
+    assert_eq!(b.app.buf.lines, ["y = 9"], "its own messages are heard");
     let heard = Heard::ReviewListed(Ok(listing));
     let heard = b.live.on_msg(&mut b.app, Ok(Msg::From(own, heard)));
     assert_eq!(heard, ControlFlow::Continue(true));
@@ -363,25 +360,30 @@ fn a_file_open(tag: &str) -> (PathBuf, Sitting, Receiver<Msg>, Open) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("app.log"), "0\n").unwrap();
     let (mut sitting, heard) = sitting(None);
-    let open = sitting.open(plain(&dir, "app.log")).unwrap();
+    let mut open = sitting.open(plain(&dir, "app.log")).unwrap();
+    open.live.spawn_jobs(&mut open.app);
     (dir.join("app.log"), sitting, heard, open)
+}
+
+fn told(open: &mut Open, heard: Heard) -> ControlFlow<(), bool> {
+    let own = open.live.heard.opened;
+    open.live.on_msg(&mut open.app, Ok(Msg::From(own, heard)))
 }
 
 fn written(open: &mut Open, file: &Path, text: &str) -> ControlFlow<(), bool> {
     std::fs::write(file, text).unwrap();
     let ev = notify::Event::new(notify::EventKind::Any).add_path(file.to_path_buf());
-    let own = open.live.heard.opened;
-    (open.live).on_msg(&mut open.app, Ok(Msg::From(own, Heard::Fs(ev))))
+    told(open, Heard::Fs(ev))
 }
 
-fn read_of_the_open_file(open: &mut Open, heard: &Receiver<Msg>) -> Msg {
+fn read_of_the_open_file(open: &mut Open, heard: &Receiver<Msg>) -> Heard {
     let gives_up = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(Instant::now() < gives_up, "never read");
         open.live.spawn_jobs(&mut open.app);
         let msg = heard.recv_timeout(Duration::from_millis(20));
-        if let Ok(msg @ Msg::From(_, Heard::Reread { .. })) = msg {
-            return msg;
+        if let Ok(Msg::From(_, read @ Heard::Reread { .. })) = msg {
+            return read;
         }
     }
 }
@@ -399,7 +401,9 @@ fn a_file_written_many_times_in_a_row_holds_up_no_key_and_ends_as_it_is_on_disk(
         );
         assert_eq!(a.app.buf.lines, ["0"]);
     }
-    hear(&mut a, &heard, |a| a.buf.lines.len() == 101);
+    let read = read_of_the_open_file(&mut a, &heard);
+    assert_eq!(told(&mut a, read), ControlFlow::Continue(true), "drawn");
+    assert_eq!(a.app.buf.lines.len(), 101, "one read for them all");
     assert_eq!(a.app.message, "reloaded");
     std::fs::remove_file(&file).unwrap();
     hear(&mut a, &heard, |a| a.message == "app.log gone");
@@ -408,35 +412,81 @@ fn a_file_written_many_times_in_a_row_holds_up_no_key_and_ends_as_it_is_on_disk(
 }
 
 #[test]
-fn edits_made_while_the_file_is_read_are_a_conflict_and_a_save_over_it_stays() {
+fn a_file_costly_to_read_rests_and_one_opened_meanwhile_does_not() {
+    let (file, _sitting, heard, mut a) = a_file_open("rests");
+    let twin = file.with_file_name("twin.log");
+    std::fs::write(&twin, "0\n").unwrap();
+    assert!(written(&mut a, &file, "1\n").is_continue());
+    let read = match read_of_the_open_file(&mut a, &heard) {
+        Heard::Reread { opened, read, .. } => Heard::Reread {
+            opened,
+            read,
+            took: Duration::from_secs(1),
+        },
+        other => other,
+    };
+    assert_eq!(told(&mut a, read), ControlFlow::Continue(true));
+    assert!(written(&mut a, &file, "0\n").is_continue());
+    let rest = a.live.open_file.wait(Instant::now()).unwrap();
+    assert!(rest > Duration::from_secs(5), "{rest:?}");
+    press(&mut a.app, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    assert_eq!(a.app.buf.lines, ["0"], "Ctrl+R waits for no rest");
+
+    a.app.jump_to(&twin, 1);
+    a.live.spawn_jobs(&mut a.app);
+    a.app.jump_to(&file, 1);
+    a.live.spawn_jobs(&mut a.app);
+    assert!(written(&mut a, &file, "2\n").is_continue());
+    let late = read_of_the_open_file(&mut a, &heard);
+    a.app.jump_to(&twin, 1);
+    a.live.spawn_jobs(&mut a.app);
+    assert_eq!(told(&mut a, late), ControlFlow::Continue(false));
+    assert_eq!(
+        (a.app.rel_path(), a.app.buf.lines.as_slice()),
+        ("twin.log".to_owned(), &["0".to_owned()][..]),
+        "an answer about the file left, whose text was the same"
+    );
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn edits_made_while_the_file_is_read_are_a_conflict_and_a_save_makes_the_read_old() {
     let (file, _sitting, heard, mut a) = a_file_open("read-late");
     assert!(written(&mut a, &file, "theirs\n").is_continue());
     let late = read_of_the_open_file(&mut a, &heard);
     press(&mut a.app, KeyCode::Enter, NONE);
-    typed(&mut a.app, "mine ");
+    typed(&mut a.app, "m");
     assert!(!a.app.conflict);
-    let heard_late = a.live.on_msg(&mut a.app, Ok(late));
-    assert_eq!(heard_late, ControlFlow::Continue(true));
+    assert_eq!(told(&mut a, late), ControlFlow::Continue(true));
     assert!(a.app.conflict, "changed on disk");
-    assert_eq!(a.app.buf.lines, ["mine 0"]);
+    assert_eq!(a.app.buf.lines, ["m0"]);
 
-    assert!(written(&mut a, &file, "theirs again\n").is_continue());
-    let settled = Instant::now() + Duration::from_millis(300);
-    hear(&mut a, &heard, |_| Instant::now() > settled);
-    assert!(written(&mut a, &file, "and again\n").is_continue());
+    assert!(written(&mut a, &file, "0\n").is_continue());
+    let as_shown = read_of_the_open_file(&mut a, &heard);
+    assert_eq!(told(&mut a, as_shown), ControlFlow::Continue(true));
+    assert!(!a.app.conflict, "back as merl last saw it");
+    assert!(written(&mut a, &file, "0\n").is_continue());
+    let as_shown = read_of_the_open_file(&mut a, &heard);
+    std::fs::write(&file, "theirs\n").unwrap();
+    a.app.save();
+    assert!(a.app.conflict);
+    assert_eq!(told(&mut a, as_shown), ControlFlow::Continue(false));
+    assert!(a.app.conflict, "found by the save after the read");
+    assert!(
+        a.live.open_file.wait(Instant::now()).is_some(),
+        "read again"
+    );
+
     let late = read_of_the_open_file(&mut a, &heard);
+    press(&mut a.app, KeyCode::Backspace, NONE);
     press(&mut a.app, KeyCode::Char('s'), KeyModifiers::CONTROL);
     assert!(!a.app.conflict && !a.app.dirty);
-    let heard_late = a.live.on_msg(&mut a.app, Ok(late));
-    assert_eq!(heard_late, ControlFlow::Continue(false));
-    let settled = Instant::now() + Duration::from_millis(300);
-    hear(&mut a, &heard, |_| Instant::now() > settled);
+    assert_eq!(told(&mut a, late), ControlFlow::Continue(false));
     assert_eq!(
-        (a.app.buf.lines.as_slice(), a.app.conflict),
-        (&["mine 0".to_owned()][..], false),
-        "what was read before the save does not take the saved text away"
+        a.app.buf.lines,
+        ["0"],
+        "what was read before a save of the text merl knew does not come back over it"
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine 0\n");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 

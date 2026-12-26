@@ -11,10 +11,11 @@ pub struct Reread {
     path: PathBuf,
     link_text: Option<Vec<u8>>,
     shown: u64,
+    turn: u64,
 }
 
 pub struct FromDisk {
-    shown: u64,
+    turn: u64,
     found: Found,
 }
 
@@ -45,7 +46,7 @@ impl Reread {
             }
         };
         FromDisk {
-            shown: self.shown,
+            turn: self.turn,
             found,
         }
     }
@@ -284,11 +285,12 @@ impl App {
             link_text: self.reviewed_link(&path).map(|b| b.to_bytes()),
             path,
             shown: self.buf.disk_hash,
+            turn: self.disk_turn,
         })
     }
 
     pub fn take_reread(&mut self, read: FromDisk, force: bool) -> Taken {
-        if read.shown != self.buf.disk_hash {
+        if read.turn != self.disk_turn {
             return Taken::Outdated;
         }
         let mut buf = match read.found {
@@ -309,6 +311,7 @@ impl App {
             }
             Found::Other(text) => Buffer::of(text),
         };
+        self.disk_turn += 1;
         self.lock_unwritable(&mut buf);
         let reading = self.deleted.map(|(_, i)| (self.line_str().to_owned(), i));
         let old = std::mem::replace(&mut self.buf, buf);
