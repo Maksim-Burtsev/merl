@@ -577,12 +577,12 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         .collect();
     let shown = |p: &Path| p.strip_prefix(&folder).unwrap_or(p).display().to_string();
     let row = |label: &str, text: String| format!("{label:<10} {text}\n");
-    let without_node_modules =
-        linked_worktree(&folder).is_some_and(|LinkedWorktree { top, .. }| {
-            !(folder.ancestors())
-                .take_while(|d| d.starts_with(&top))
-                .any(|d| d.join("node_modules").is_dir())
-        });
+    let worktree = linked_worktree(&folder);
+    let without_node_modules = worktree.as_ref().is_some_and(|LinkedWorktree { top, .. }| {
+        !(folder.ancestors())
+            .take_while(|d| d.starts_with(top))
+            .any(|d| d.join("node_modules").is_dir())
+    });
     let above_its_files = |lang: &Language, top: &Path, names: &[&str]| {
         let of_lang = |f: &&PathBuf| language(f, "").is_some_and(|l| l.key == lang.key);
         let mut dirs = std::collections::HashSet::new();
@@ -642,6 +642,12 @@ pub fn listing(folder: &Path, shallow: bool, machine: &Machine) -> String {
         }
         if lang.key == TYPESCRIPT.key && without_node_modules {
             out.push_str(&row("", "no node_modules in this worktree".into()));
+        }
+        if lang.key == "dart"
+            && let Some(LinkedWorktree { top, .. }) = &worktree
+            && !above_its_files(lang, top, &[".dart_tool/package_config.json"])
+        {
+            out.push_str(&row("", "no package config in this worktree".into()));
         }
     }
     if out.is_empty() {
