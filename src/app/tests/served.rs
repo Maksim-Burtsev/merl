@@ -226,6 +226,97 @@ fn d_on_the_definition_itself_asks_the_server_for_implementations() {
     assert_eq!(counted(&mut a), ["jump/Python/pyright/waited"]);
 }
 
+fn rewrite(file: &Path, text: &str, mode: u32) {
+    let to = |m| std::os::unix::fs::PermissionsExt::from_mode(m);
+    std::fs::set_permissions(file, to(0o644)).unwrap();
+    std::fs::write(file, text).unwrap();
+    std::fs::set_permissions(file, to(mode)).unwrap();
+}
+
+#[test]
+fn a_file_rewritten_while_d_waits_drops_the_press_and_the_next_d_lands() {
+    let cases: [(_, _, _, _, &[u64]); 3] = [
+        ("itself", 0, (0, 4), 800, &[0, 3]),
+        ("another-line", 0, (4, 4), 800, &[0, 3]),
+        ("loading", 1500, (7, 4), 0, &[3]),
+    ];
+    let both = cases.iter().flat_map(|case| [(case, 0o444), (case, 0o644)]);
+    for (&(case, starts_ms, (line, col), answers_ms, asked), mode) in both {
+        let tag = format!("rewritten-{case}-{mode:o}");
+        let (dir, mut a, _) = served(&tag, &json!({}));
+        let file = dir.join("b.py");
+        let b = uri(&file);
+        let log = serve(
+            &mut a,
+            &json!({
+                "initialize": [{ "result": { "capabilities": stand_in::capabilities() },
+                    "after_ms": starts_ms }],
+                "textDocument/definition": [
+                    { "result": at_(&b, line, col), "after_ms": answers_ms },
+                    { "result": at_(&b, 7, 4) },
+                ],
+                "textDocument/implementation": [{ "result": at_(&b, 7, 4) }],
+            }),
+        );
+        let asked_from = || -> Vec<u64> {
+            (got(&log).iter())
+                .filter(|m| m["method"] == "textDocument/definition")
+                .map(|m| m["params"]["position"]["line"].as_u64().unwrap())
+                .collect()
+        };
+        rewrite(&file, B, mode);
+        d_on(&mut a, "b.py", "^def make");
+        until(|| starts_ms > 0 || !asked_from().is_empty());
+        assert!(a.searching(), "{tag}: {}", a.message);
+        assert_eq!(a.buf.readonly.is_some(), mode == 0o444, "{tag}");
+
+        rewrite(&file, &format!("def other():\n    return 0\n\n{B}"), mode);
+        a.reload(false);
+        a.tick();
+        assert!(!a.searching(), "{tag}: {}", a.message);
+        assert_eq!(
+            (at(&a), a.col, a.message.as_str()),
+            ((file.clone(), 0), 4, "reloaded"),
+            "{tag}"
+        );
+
+        d_on(&mut a, "b.py", "^def make");
+        answered(&mut a);
+        assert_eq!(
+            (at(&a), a.message.as_str()),
+            ((file, 7), "make: via pyright"),
+            "{tag}"
+        );
+        assert_eq!(asked_from(), asked, "{tag}");
+        assert!(!asked_for_implementations(&log), "{tag}");
+        assert_eq!(
+            counted(&mut a),
+            [
+                "dropped/Python/pyright/waited",
+                "jump/Python/pyright/waited"
+            ],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn ctrl_r_on_an_unchanged_file_keeps_the_d_that_waits() {
+    let (dir, mut a, _) = served("reread", &json!({}));
+    let b = uri(&dir.join("b.py"));
+    let answer = json!({ "result": at_(&b, 4, 4), "after_ms": 800 });
+    serve(&mut a, &json!({ "textDocument/definition": [answer] }));
+    d_on(&mut a, "b.py", "^def make");
+    press(&mut a, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    a.tick();
+    assert!(a.searching(), "{}", a.message);
+    answered(&mut a);
+    assert_eq!(
+        (at(&a), a.message.as_str()),
+        ((dir.join("b.py"), 4), "make: via pyright")
+    );
+}
+
 #[test]
 fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself() {
     for col in [4, 6, 8] {
@@ -920,6 +1011,22 @@ fn a_d_left_while_cargo_answers_is_counted_as_dropped() {
     assert!(a.searching(), "{}", a.message);
     assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
     assert_eq!(opened(&log), Vec::<String>::new());
+}
+
+#[test]
+fn a_read_only_file_rewritten_while_cargo_answers_drops_the_d() {
+    let (dir, mut a, log) = rooting_app("served-rooting-rewritten");
+    let file = dir.join("util/src/lib.rs");
+    let text = std::fs::read_to_string(&file).unwrap();
+    rewrite(&file, &text, 0o444);
+    d_on(&mut a, "util/src/lib.rs", "x|()");
+    assert!(a.searching() && opened(&log).is_empty(), "{}", a.message);
+    rewrite(&file, &format!("pub fn y() {{}}\n{text}"), 0o444);
+    a.reload(false);
+    a.tick();
+    assert!(!a.searching(), "{}", a.message);
+    assert_eq!(a.message, "reloaded");
+    assert_eq!(counted(&mut a), ["dropped/Rust//-"]);
 }
 
 #[test]

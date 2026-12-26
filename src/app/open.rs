@@ -249,6 +249,10 @@ impl App {
         self.lock_unwritable(&mut buf);
         let reading = self.deleted.map(|(_, i)| (self.line_str().to_owned(), i));
         let old = std::mem::replace(&mut self.buf, buf);
+        #[cfg(not(target_family = "wasm"))]
+        if old.disk_hash != self.buf.disk_hash {
+            self.drop_search();
+        }
         self.carry_collapsed(&old.lines);
         if self.review.is_some() {
             if let Some(rel) = self.rel_current() {
