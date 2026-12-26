@@ -116,8 +116,8 @@ fn viewed_marks_follow_the_walk_the_key_and_the_disk() {
     assert_eq!(a.message, "viewed");
     assert_eq!(
         a.viewed[Path::new("tail")],
-        0x5634_7619_43bd_e994,
-        "FNV-1a of `t1\\n`, kept on disk (#240): another hash takes every kept tick off"
+        "4ccedb991742c2f0169f4decaa6626cf10115e16c72b897d1d6a28d37ef98c14",
+        "SHA-256 of the length and `t1\\n`, kept on disk (#240): another hash takes every tick off"
     );
     a.focus = Focus::Tree;
     a.tree.reveal(Path::new("new"));
@@ -186,7 +186,7 @@ fn panel_rows(a: &App) -> Vec<String> {
 }
 
 fn marks(a: &App) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let sorted = |m: &HashMap<PathBuf, u64>| {
+    let sorted = |m: &HashMap<PathBuf, String>| {
         let mut v: Vec<_> = m.keys().cloned().collect();
         v.sort();
         v
@@ -2734,11 +2734,106 @@ fn a_review_says_the_unread_marks_over_the_pushed_branch_over_the_skipped_files(
 }
 
 #[test]
-fn a_file_the_branch_deleted_is_viewed_with_the_hash_zero() {
+fn a_file_the_branch_deleted_is_viewed_with_a_hash_of_zeros() {
     let (dir, mut a) = review_app("viewed-gone");
     a.jump_to(&dir.join("gone"), 1);
     press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
-    assert_eq!(a.viewed.get(Path::new("gone")), Some(&0));
+    assert_eq!(a.viewed[Path::new("gone")], "0".repeat(64));
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_tick_on_a_file_that_became_a_pipe_does_not_wait_for_it() {
+    let (dir, mut a) = review_app("viewed-pipe");
+    let tail = dir.join("tail");
+    a.jump_to(&tail, 1);
+    std::fs::remove_file(&tail).unwrap();
+    let waits = crate::real::tests::waits_on_a_pipe(&tail, || {
+        press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
+    });
+    assert!(!waits);
+    assert_eq!(a.message, "viewed");
+    drop(std::fs::remove_dir_all(dir));
+}
+
+const READ: &str = "return admin // E0lBQTieOKP\n";
+const SAME_OLD_HASH: &str = "return true // v8VzFjY_WVD\n";
+
+#[test]
+fn a_tick_goes_from_a_change_made_to_keep_the_old_hash() {
+    let (dir, mut a) = review_app_with("viewed-forged", &[("auth.js", READ.as_bytes())]);
+    a.jump_to(&dir.join("auth.js"), 1);
+    press(&mut a, KeyCode::Char('m'), KeyModifiers::NONE);
+    assert_eq!(marks(&a).0, [PathBuf::from("auth.js")]);
+    let of_0_12 = a.forgeable_hash_of_0_12(Path::new("auth.js"));
+    std::fs::write(dir.join("auth.js"), SAME_OLD_HASH).unwrap();
+    assert_eq!(a.forgeable_hash_of_0_12(Path::new("auth.js")), of_0_12);
+    assert_eq!(
+        marks(&review_start(&dir, None)),
+        (vec![], vec![PathBuf::from("auth.js")])
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn the_ticks_of_0_12_are_kept_and_hashed_again_on_the_first_open() {
+    let (dir, _) = review_app_with("viewed-0-12", &[("auth.js", READ.as_bytes())]);
+    let store = dir.join(".git/merl/viewed");
+    let day = crate::stats::date(crate::stats::utc_today());
+    let line =
+        |branch: &str, hash: &str, path: &str| format!("{day}\t{branch}\tmain\t{hash}\t{path}\n");
+    let other = line("other", "49a7ca3c589d6cea", "auth.js");
+    let old = line("feature", "49a7ca3c589d6cea", "auth.js")
+        + &line("feature", "5634761943bde994", "tail")
+        + &line("feature", "0000000000000000", "gone")
+        + &line("feature", "00000000000000aa", "new")
+        + &other;
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, old).unwrap();
+    let kept = ["auth.js", "gone", "tail"].map(PathBuf::from);
+    let changed_since = vec![PathBuf::from("new")];
+    assert_eq!(
+        marks(&review_start(&dir, None)),
+        (kept.to_vec(), changed_since)
+    );
+    let saved = std::fs::read_to_string(&store).unwrap();
+    assert_eq!(saved.matches("49a7ca3c589d6cea").count(), 1, "{saved}");
+    assert!(saved.contains(&other), "a branch not opened yet: {saved}");
+
+    std::fs::write(dir.join("auth.js"), SAME_OLD_HASH).unwrap();
+    assert_eq!(
+        marks(&review_start(&dir, None)).0,
+        kept[1..],
+        "no old hash is left to match"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn a_tick_of_0_12_waits_for_its_file_and_its_answer_to_be_as_they_were() {
+    let (dir, a) = review_app("viewed-0-12-back");
+    let notes = dir.join(".git/merl/notes/feature");
+    let answered = "# merl notes\n\ntail:1\n> t1\nwhy\nagent: because\n";
+    std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    std::fs::write(&notes, answered).unwrap();
+    let store = dir.join(".git/merl/viewed");
+    let day = crate::stats::date(crate::stats::utc_today());
+    let unanswered = a.forgeable_hash_of_0_12(Path::new("tail"));
+    let hash = review_start(&dir, None).forgeable_hash_of_0_12(Path::new("tail"));
+    assert_ne!(hash, unanswered);
+    let old = format!("{day}\tfeature\tmain\t{hash}\ttail\n");
+    std::fs::write(&store, &old).unwrap();
+
+    let tail = vec![PathBuf::from("tail")];
+    std::fs::write(dir.join("tail"), "wip\n").unwrap();
+    assert_eq!(marks(&review_start(&dir, None)), (vec![], tail.clone()));
+    std::fs::write(dir.join("tail"), "t1\n").unwrap();
+    std::fs::remove_file(&notes).unwrap();
+    assert_eq!(marks(&review_start(&dir, None)), (vec![], tail.clone()));
+    assert_eq!(std::fs::read_to_string(&store).unwrap(), old);
+    std::fs::write(&notes, answered).unwrap();
+    assert_eq!(marks(&review_start(&dir, None)), (tail, vec![]));
+    assert!(!std::fs::read_to_string(&store).unwrap().contains(&hash));
     drop(std::fs::remove_dir_all(dir));
 }
 

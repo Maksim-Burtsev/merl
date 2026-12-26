@@ -247,7 +247,7 @@ fn counts(f: &crate::git::ReviewFile) -> String {
 
 fn used(
     review: Option<&Review>,
-    viewed: &HashMap<PathBuf, u64>,
+    viewed: &HashMap<PathBuf, String>,
     n: &crate::tree::Node,
     depth: usize,
 ) -> usize {
@@ -260,7 +260,7 @@ fn used(
     }
 }
 
-fn agent_skipped(review: Option<&Review>, viewed: &HashMap<PathBuf, u64>, path: &Path) -> bool {
+fn agent_skipped(review: Option<&Review>, viewed: &HashMap<PathBuf, String>, path: &Path) -> bool {
     (review.and_then(|r| r.file(path))).is_some_and(|f| f.left_out(viewed))
 }
 

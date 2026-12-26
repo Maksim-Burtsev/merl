@@ -182,6 +182,25 @@ fn unescape(line: &str) -> &str {
     }
 }
 
+fn path_on_one_line(path: &Path) -> String {
+    let raw = path.display().to_string();
+    let reads_as_quoted = raw.starts_with('"') && raw.ends_with('"');
+    if reads_as_quoted || raw.contains(git::unprintable) {
+        git::quote(&raw)
+    } else {
+        raw
+    }
+}
+
+fn path_written(line: &str) -> PathBuf {
+    let path = PathBuf::from(git::unquote(line));
+    if path_on_one_line(&path) == line {
+        path
+    } else {
+        line.into()
+    }
+}
+
 pub fn parse(text: &str) -> Vec<Note> {
     let mut lines = text.lines().skip_while(|l| l.starts_with('#')).peekable();
     let mut out = Vec::new();
@@ -224,7 +243,7 @@ pub fn parse(text: &str) -> Vec<Note> {
         }
         let (by_agent, text) = msgs.remove(0);
         out.push(Note {
-            path: path.into(),
+            path: path_written(path),
             first,
             last,
             quote: block[..quotes].iter().map(ToString::to_string).collect(),
@@ -264,7 +283,7 @@ pub fn format(notes: &[Note], head: &str) -> String {
         } else {
             format!("{}-{}", n.first, n.last)
         };
-        _ = write!(s, "\n{}:{range}\n", n.path.display());
+        _ = write!(s, "\n{}:{range}\n", path_on_one_line(&n.path));
         for q in &n.quote {
             s += q;
             s += "\n";

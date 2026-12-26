@@ -1,4 +1,5 @@
 use super::*;
+use crate::real::tests::waits_on_a_pipe;
 
 #[test]
 fn a_new_walk_keeps_the_cursor_row_and_an_open_picker() {
@@ -592,6 +593,54 @@ fn a_file_that_does_not_open_is_named_from_the_root_with_the_reason() {
         "the open file stays"
     );
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_file_swapped_for_a_device_is_not_read() {
+    let (dir, mut a) = files_app("device");
+    let path = dir.join("a.rs");
+    a.jump_to(&path, 5);
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+    for force in [false, true] {
+        assert!(a.reload(force));
+        assert_eq!((a.message.as_str(), a.buf.lines.len()), ("a.rs gone", 40));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_save_does_not_wait_on_a_pipe_in_the_place_of_its_file() {
+    let (dir, mut a) = files_app("pipe");
+    let path = dir.join("a.rs");
+    a.jump_to(&path, 5);
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    typed(&mut a, "z");
+    std::fs::remove_file(&path).unwrap();
+    assert!(!waits_on_a_pipe(&path, || a.save()), "compared with it");
+    assert!(
+        a.dirty && a.conflict,
+        "as a file changed by another program"
+    );
+    assert!(!waits_on_a_pipe(&path, || a.save()), "written into it");
+    assert_eq!(a.message, "save failed: not a regular file");
+    assert!(a.dirty && a.conflict, "the text is not lost in it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_pipe_that_replaces_a_file_after_its_read_does_not_hold_the_keys() {
+    let (dir, mut a) = files_app("late-pipe");
+    let path = dir.join("a.rs");
+    a.jump_to(&path, 5);
+    std::fs::write(&path, "y\n").unwrap();
+    let read = a.reread().unwrap().read(false);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!waits_on_a_pipe(&path, || drop(a.take_reread(read, false))));
+    assert_eq!(a.buf.lines, ["y"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

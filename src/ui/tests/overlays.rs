@@ -548,7 +548,7 @@ fn review_panel_counts_end_at_the_border() {
         "{}",
         r[1]
     );
-    app.viewed.insert("a.rs".into(), 0);
+    app.viewed.insert("a.rs".into(), String::new());
     terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
     let r = rows(&terminal);
     assert!(
@@ -655,7 +655,7 @@ fn review_panel_dims_the_counts_and_leaves_the_status_plain() {
     assert_eq!(at(&terminal, "store.rs"), theme.fg);
     assert_eq!(at(&terminal, "+7 \u{2212}1"), theme.ghost_fg);
     assert_eq!(at(&terminal, "bin"), theme.ghost_fg);
-    app.viewed.insert("store.rs".into(), 0);
+    app.viewed.insert("store.rs".into(), String::new());
     terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
     assert_eq!(
         at(&terminal, "\u{2713} M store.rs"),
@@ -1419,7 +1419,7 @@ fn a_skipped_top_level_file_keeps_a_gap_before_its_counts_and_a_tick_takes_its_r
     assert!(r[1].starts_with("\u{2502}\u{1f916}"), "{}", r[1]);
     assert!(r[1].contains("\u{2026} +1 \u{2212}0\u{2502}"), "{}", r[1]);
     assert_eq!(at(&terminal, "+1 \u{2212}0"), theme.ghost_fg);
-    app.viewed.insert(name.into(), 0);
+    app.viewed.insert(name.into(), String::new());
     terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
     let r = rows(&terminal);
     assert!(r[1].starts_with("\u{2502}\u{2713} M a-top"), "{}", r[1]);

@@ -163,12 +163,7 @@ impl Buffer {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let meta = std::fs::metadata(path).with_context(|| format!("{}", path.display()))?;
-        if !meta.is_file() && !meta.is_dir() {
-            return Err(anyhow::anyhow!("not a regular file"))
-                .with_context(|| format!("{}", path.display()));
-        }
-        let bytes = std::fs::read(path).with_context(|| format!("{}", path.display()))?;
+        let bytes = read_file(path).with_context(|| format!("{}", path.display()))?;
         Ok(Self::from_bytes(path.to_path_buf(), &bytes))
     }
 
@@ -425,6 +420,13 @@ fn line_spans(
         }
     }
     spans
+}
+
+pub fn read_file(path: &Path) -> Result<Vec<u8>> {
+    if crate::real::device_or_pipe(path) {
+        anyhow::bail!("not a regular file");
+    }
+    Ok(std::fs::read(path)?)
 }
 
 pub fn hash(bytes: &[u8]) -> u64 {

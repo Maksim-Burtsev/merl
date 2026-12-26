@@ -461,9 +461,9 @@ pub struct App {
     pub review: Option<git::Review>,
     pub notes: notes::Notes,
     pub marks: HashMap<PathBuf, char>,
-    pub viewed: HashMap<PathBuf, u64>,
+    pub viewed: HashMap<PathBuf, String>,
     seen: HashMap<PathBuf, HashSet<TextLine>>,
-    hidden: HashMap<PathBuf, u64>,
+    hidden: HashMap<PathBuf, String>,
     ticked_this_round: HashSet<PathBuf>,
     unfolded: HashSet<PathBuf>,
     viewed_branch: Option<String>,
@@ -502,7 +502,8 @@ fn lock_no_write(buf: &mut Buffer) {
     let Some(path) = buf.path.as_deref() else {
         return;
     };
-    if let Err(e) = std::fs::OpenOptions::new().write(true).open(path)
+    if !crate::real::device_or_pipe(path)
+        && let Err(e) = std::fs::OpenOptions::new().write(true).open(path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
         buf.readonly.get_or_insert("no write permission");

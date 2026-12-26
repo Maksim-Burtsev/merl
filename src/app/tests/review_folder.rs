@@ -363,6 +363,55 @@ fn a_name_that_climbs_out_of_the_folders_deletes_nothing() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_branch_named_through_the_folder_of_another_one_deletes_nothing() {
+    let c = Clones::new("through");
+    let a = c.dir.join("a");
+    c.git("a", &["switch", "-q", "feat1"]);
+    std::os::unix::fs::symlink("../../../../../..", a.join("out")).unwrap();
+    std::fs::create_dir_all(a.join("plain/b")).unwrap();
+    c.commit("a", "plain/b/kept.py", "x = 1\n");
+    c.git("a", &["push", "-q", "origin", "feat1"]);
+    let (feat1, _) = c.open("feat1");
+    assert_eq!(feat1.join("out/b").canonicalize().unwrap(), c.b());
+    let edit = feat1.join("plain/b/kept.py");
+    std::fs::write(&edit, "my edit\n").unwrap();
+    c.git("remote.git", &["branch", "-m", "feat1", "moved"]);
+    for name in ["feat1/b/out", "feat1/b/plain"] {
+        c.git("remote.git", &["branch", name, "moved"]);
+        c.git("b", &["fetch", "-q", "--prune"]);
+        let e = git::Review::open_branch(&c.b(), name, None).unwrap_err();
+        let why = format!("{name} not opened, its folder would lie in the one of feat1");
+        assert_eq!(format!("{e:#}"), why);
+        for kept in [&edit, &c.b().join("README")] {
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), "my edit\n");
+        }
+    }
+    std::fs::remove_file(feat1.join(".git")).unwrap();
+    let e = git::Review::open_branch(&c.b(), "feat1/b/out", None).unwrap_err();
+    assert!(format!("{e:#}").contains("not opened"), "{e:#}");
+    assert!(c.b().join("README").is_file(), "a link git left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_package_s_node_modules_is_linked_only_inside_the_folder() {
+    let c = Clones::new("package-outside");
+    c.git("a", &["switch", "-q", "feat1"]);
+    std::fs::create_dir_all(c.dir.join("a/web")).unwrap();
+    c.commit("a", "web/package.json", "{}\n");
+    c.git("a", &["push", "-q", "origin", "feat1"]);
+    let (folder, _) = c.open("feat1");
+    let outside = c.dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::remove_dir_all(folder.join("web")).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("web")).unwrap();
+    std::fs::create_dir_all(c.b().join("web/node_modules")).unwrap();
+    c.open("feat1");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
 #[test]
 fn opening_a_review_again_keeps_your_edits_in_its_folder_and_says_it_is_behind() {
     let c = Clones::new("edits");

@@ -7,7 +7,9 @@ use image::metadata::Orientation;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageFormat};
 use resvg::{tiny_skia, usvg};
 
+use crate::buffer::read_file;
 use crate::mermaid::{FONT_PX, TEXT_IN_CELL};
+use crate::real::device_or_pipe;
 
 const NAMES: &[(&str, &str)] = &[
     ("png", "PNG"),
@@ -85,6 +87,9 @@ fn turned(o: Orientation) -> bool {
 }
 
 pub fn header(path: &Path) -> Option<(&'static str, u32, u32)> {
+    if device_or_pipe(path) {
+        return None;
+    }
     let reader = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
@@ -184,7 +189,7 @@ pub fn decode(path: &Path) -> Result<Drawn, String> {
         ImageError::Unsupported(_) => format!("{name} not drawn"),
         _ => format!("{name} not drawn: broken file"),
     };
-    let bytes = std::fs::read(path).map_err(|_| format!("{name} not drawn: unreadable"))?;
+    let bytes = read_file(path).map_err(|_| format!("{name} not drawn: unreadable"))?;
     let format = image::guess_format(&bytes).map_err(|_| format!("{name} not drawn"))?;
     let frames = match format {
         ImageFormat::Gif => animation(
@@ -346,16 +351,21 @@ pub fn links_missing_file(svg: &str, dir: &Path) -> bool {
 )]
 fn svg(path: &Path) -> Result<Drawn, String> {
     let broken = || "SVG not drawn: broken file".to_owned();
-    let data = std::fs::read(path).map_err(|_| "SVG not drawn: unreadable".to_owned())?;
+    let data = read_file(path).map_err(|_| "SVG not drawn: unreadable".to_owned())?;
     let dir = path.parent().unwrap_or_else(|| Path::new(""));
     if links_missing_file(&String::from_utf8_lossy(&data), dir) {
         return Err("SVG not drawn: a linked file is missing".into());
     }
-    let opt = usvg::Options {
+    let mut opt = usvg::Options {
         resources_dir: Some(dir.to_path_buf()),
         fontdb: fonts(),
         ..Default::default()
     };
+    let linked = usvg::ImageHrefResolver::default_string_resolver();
+    opt.image_href_resolver.resolve_string = Box::new(move |href, opt| {
+        let regular = opt.get_abs_path(Path::new(href)).is_file();
+        regular.then(|| linked(href, opt)).flatten()
+    });
     let tree = usvg::Tree::from_data(&data, &opt).map_err(|_| broken())?;
     let size = tree.size();
     let (w, h) = (size.width(), size.height());
