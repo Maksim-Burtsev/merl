@@ -2,9 +2,55 @@ use super::{
     App, Buffer, Center, Edit, Focus, HIST_MAX, HIST_NEAR, Mode, Path, PathBuf, PickItem, TextLine,
     Tree, buffer, edit, git, lock_no_write,
 };
+use crate::buffer::FileText;
 use crate::real::canonicalize;
 
 const A_LINK: &str = "a link";
+
+pub struct Reread {
+    path: PathBuf,
+    link_text: Option<Vec<u8>>,
+    shown: u64,
+    turn: u64,
+}
+
+pub struct FromDisk {
+    turn: u64,
+    found: Found,
+}
+
+enum Found {
+    Gone,
+    AsShown,
+    Other(FileText),
+}
+
+pub enum Taken {
+    Outdated,
+    Kept { redraw: bool },
+    Replaced(Vec<String>),
+}
+
+impl Reread {
+    pub fn read(self, even_as_shown: bool) -> FromDisk {
+        let is_link = self.link_text.is_some();
+        let found = match self.link_text.map_or_else(|| std::fs::read(&self.path), Ok) {
+            Err(_) => Found::Gone,
+            Ok(bytes) if !even_as_shown && buffer::hash(&bytes) == self.shown => Found::AsShown,
+            Ok(bytes) => {
+                let mut text = FileText::of(self.path, &bytes);
+                if is_link {
+                    text.format.readonly = Some(A_LINK);
+                }
+                Found::Other(text)
+            }
+        };
+        FromDisk {
+            turn: self.turn,
+            found,
+        }
+    }
+}
 
 impl App {
     pub(super) fn reveal(&mut self, path: &Path) {
@@ -224,28 +270,48 @@ impl App {
     }
 
     pub fn reload(&mut self, force: bool) -> bool {
-        let Some(path) = self.buf.path.clone() else {
+        let Some(reread) = self.reread() else {
             return false;
         };
-        let link = self.reviewed_link(&path);
-        let read = (link.as_ref()).map_or_else(|| std::fs::read(&path), |b| Ok(b.to_bytes()));
-        let Ok(bytes) = read else {
-            if force {
-                (self.dirty, self.conflict) = (false, false);
-            }
-            self.message = format!("{} gone", self.rel_path());
-            return true;
-        };
-        if !force {
-            if buffer::hash(&bytes) == self.buf.disk_hash {
-                return std::mem::take(&mut self.conflict);
-            }
-            if self.dirty {
-                self.conflict = true;
-                return true;
-            }
+        !matches!(
+            self.take_reread(reread.read(force), force),
+            Taken::Outdated | Taken::Kept { redraw: false }
+        )
+    }
+
+    pub fn reread(&self) -> Option<Reread> {
+        let path = self.buf.path.clone()?;
+        Some(Reread {
+            link_text: self.reviewed_link(&path).map(|b| b.to_bytes()),
+            path,
+            shown: self.buf.disk_hash,
+            turn: self.disk_turn,
+        })
+    }
+
+    pub fn take_reread(&mut self, read: FromDisk, force: bool) -> Taken {
+        if read.turn != self.disk_turn {
+            return Taken::Outdated;
         }
-        let mut buf = link.unwrap_or_else(|| Buffer::from_bytes(path.clone(), &bytes));
+        let mut buf = match read.found {
+            Found::Gone => {
+                if force {
+                    (self.dirty, self.conflict) = (false, false);
+                }
+                self.message = format!("{} gone", self.rel_path());
+                return Taken::Kept { redraw: true };
+            }
+            Found::AsShown => {
+                let redraw = std::mem::take(&mut self.conflict);
+                return Taken::Kept { redraw };
+            }
+            Found::Other(_) if self.dirty && !force => {
+                self.conflict = true;
+                return Taken::Kept { redraw: true };
+            }
+            Found::Other(text) => Buffer::of(text),
+        };
+        self.disk_turn += 1;
         self.lock_unwritable(&mut buf);
         let reading = self.deleted.map(|(_, i)| (self.line_str().to_owned(), i));
         let old = std::mem::replace(&mut self.buf, buf);
@@ -261,7 +327,7 @@ impl App {
             let to = |l: &mut usize| *l = carried(&old.lines, &self.buf.lines, *l);
             let here = self.at();
             let stop = self.history.get_mut(self.hist_idx);
-            let stop = stop.filter(|s| s.0 == path && s.1 == here);
+            let stop = stop.filter(|s| Some(&s.0) == self.buf.path.as_ref() && s.1 == here);
             let deleted = self.deleted.as_mut().map(|(k, _)| k);
             [&mut self.line, &mut self.top_line, &mut self.find_view.0]
                 .into_iter()
@@ -302,7 +368,7 @@ impl App {
         self.sync_want_x();
         self.clamp_scroll();
         self.message = "reloaded".into();
-        true
+        Taken::Replaced(old.lines)
     }
 
     fn find_deleted_again(&mut self, (text, i): (String, usize)) {

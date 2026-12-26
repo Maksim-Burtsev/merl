@@ -353,6 +353,141 @@ fn a_listing_of_the_review_left_does_not_replace_the_open_one() {
     assert_eq!(files(&b.app), ["a.py", "b.py"]);
 }
 
+fn a_file_open(tag: &str) -> (PathBuf, Sitting, Receiver<Msg>, Open) {
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let dir = dir.join(format!("merl-sitting-{tag}-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.log"), "0\n").unwrap();
+    let (mut sitting, heard) = sitting(None);
+    let mut open = sitting.open(plain(&dir, "app.log")).unwrap();
+    open.live.spawn_jobs(&mut open.app);
+    (dir.join("app.log"), sitting, heard, open)
+}
+
+fn told(open: &mut Open, heard: Heard) -> ControlFlow<(), bool> {
+    let own = open.live.heard.opened;
+    open.live.on_msg(&mut open.app, Ok(Msg::From(own, heard)))
+}
+
+fn written(open: &mut Open, file: &Path, text: &str) -> ControlFlow<(), bool> {
+    std::fs::write(file, text).unwrap();
+    let ev = notify::Event::new(notify::EventKind::Any).add_path(file.to_path_buf());
+    told(open, Heard::Fs(ev))
+}
+
+fn read_of_the_open_file(open: &mut Open, heard: &Receiver<Msg>) -> Heard {
+    let gives_up = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < gives_up, "never read");
+        open.live.spawn_jobs(&mut open.app);
+        let msg = heard.recv_timeout(Duration::from_millis(20));
+        if let Ok(Msg::From(_, read @ Heard::Reread { .. })) = msg {
+            return read;
+        }
+    }
+}
+
+#[test]
+fn a_file_written_many_times_in_a_row_holds_up_no_key_and_ends_as_it_is_on_disk() {
+    let (file, _sitting, heard, mut a) = a_file_open("growing");
+    for n in 1..=100 {
+        assert_eq!(
+            written(&mut a, &file, &"line\n".repeat(n)),
+            ControlFlow::Continue(false),
+            "the event itself reads nothing on the thread that takes the keys"
+        );
+        assert_eq!(a.app.buf.lines, ["0"]);
+    }
+    let read = read_of_the_open_file(&mut a, &heard);
+    assert_eq!(told(&mut a, read), ControlFlow::Continue(true), "drawn");
+    assert_eq!(a.app.buf.lines.len(), 100, "one read for them all");
+    assert_eq!(a.app.message, "reloaded");
+    std::fs::remove_file(&file).unwrap();
+    hear(&mut a, &heard, |a| a.message == "app.log gone");
+    assert_eq!(a.app.buf.lines.len(), 100, "a deleted file stays on screen");
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn a_file_costly_to_read_rests_and_one_opened_meanwhile_does_not() {
+    let (file, _sitting, heard, mut a) = a_file_open("rests");
+    let twin = file.with_file_name("twin.log");
+    std::fs::write(&twin, "0\n").unwrap();
+    assert!(written(&mut a, &file, "1\n").is_continue());
+    let read = match read_of_the_open_file(&mut a, &heard) {
+        Heard::Reread { opened, read, .. } => Heard::Reread {
+            opened,
+            read,
+            took: Duration::from_secs(1),
+        },
+        other => other,
+    };
+    assert_eq!(told(&mut a, read), ControlFlow::Continue(true));
+    assert!(written(&mut a, &file, "0\n").is_continue());
+    let rest = a.live.open_file.wait(Instant::now()).unwrap();
+    assert!(rest > Duration::from_secs(5), "{rest:?}");
+    press(&mut a.app, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    assert_eq!(a.app.buf.lines, ["0"], "Ctrl+R waits for no rest");
+
+    a.app.jump_to(&twin, 1);
+    a.live.spawn_jobs(&mut a.app);
+    a.app.jump_to(&file, 1);
+    a.live.spawn_jobs(&mut a.app);
+    assert!(written(&mut a, &file, "2\n").is_continue());
+    let late = read_of_the_open_file(&mut a, &heard);
+    a.app.jump_to(&twin, 1);
+    a.live.spawn_jobs(&mut a.app);
+    assert_eq!(told(&mut a, late), ControlFlow::Continue(false));
+    assert_eq!(
+        (a.app.rel_path(), a.app.buf.lines.as_slice()),
+        ("twin.log".to_owned(), &["0".to_owned()][..]),
+        "an answer about the file left, whose text was the same"
+    );
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn edits_made_while_the_file_is_read_are_a_conflict_and_a_save_makes_the_read_old() {
+    let (file, _sitting, heard, mut a) = a_file_open("read-late");
+    assert!(written(&mut a, &file, "theirs\n").is_continue());
+    let late = read_of_the_open_file(&mut a, &heard);
+    press(&mut a.app, KeyCode::Enter, NONE);
+    typed(&mut a.app, "m");
+    assert!(!a.app.conflict);
+    assert_eq!(told(&mut a, late), ControlFlow::Continue(true));
+    assert!(a.app.conflict, "changed on disk");
+    assert_eq!(a.app.buf.lines, ["m0"]);
+
+    assert!(written(&mut a, &file, "0\n").is_continue());
+    let as_shown = read_of_the_open_file(&mut a, &heard);
+    assert_eq!(told(&mut a, as_shown), ControlFlow::Continue(true));
+    assert!(!a.app.conflict, "back as merl last saw it");
+    assert!(written(&mut a, &file, "0\n").is_continue());
+    let as_shown = read_of_the_open_file(&mut a, &heard);
+    std::fs::write(&file, "theirs\n").unwrap();
+    a.app.save();
+    assert!(a.app.conflict);
+    assert_eq!(told(&mut a, as_shown), ControlFlow::Continue(false));
+    assert!(a.app.conflict, "found by the save after the read");
+    assert!(
+        a.live.open_file.wait(Instant::now()).is_some(),
+        "read again"
+    );
+
+    let late = read_of_the_open_file(&mut a, &heard);
+    press(&mut a.app, KeyCode::Backspace, NONE);
+    press(&mut a.app, KeyCode::Char('s'), KeyModifiers::CONTROL);
+    assert!(!a.app.conflict && !a.app.dirty);
+    assert_eq!(told(&mut a, late), ControlFlow::Continue(false));
+    assert_eq!(
+        a.app.buf.lines,
+        ["0"],
+        "what was read before a save of the text merl knew does not come back over it"
+    );
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn pictures_drawn_for_a_review_are_deleted_at_its_close_and_the_next_one_still_draws() {
     let (xs, ys) = two_repositories("sitting-pictures");

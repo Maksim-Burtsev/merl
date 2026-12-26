@@ -76,8 +76,16 @@ enum Heard {
     ReviewListed(Result<git::Review, String>),
     Marks(HashMap<PathBuf, char>),
     DiffDone(PathBuf, git::Diff),
-    SearchDone { seq: u64, rows: Vec<PickItem> },
+    SearchDone {
+        seq: u64,
+        rows: Vec<PickItem>,
+    },
     Diagram(mermaid::Done),
+    Reread {
+        opened: u64,
+        read: app::FromDisk,
+        took: Duration,
+    },
 }
 
 #[derive(Clone)]
@@ -434,6 +442,7 @@ struct Watching {
     project_watched: HashSet<PathBuf>,
     open_file_dir_watcher: Option<RecommendedWatcher>,
     open_file_dir_watched: Option<(PathBuf, PathBuf)>,
+    open_file: live::OpenFile,
     repo: Option<live::Repo>,
     copier: Option<Sender<String>>,
 }
@@ -467,6 +476,7 @@ impl Watching {
             project_watched,
             open_file_dir_watcher,
             open_file_dir_watched: None,
+            open_file: live::OpenFile::default(),
             repo,
             copier,
         }
@@ -478,6 +488,7 @@ impl Watching {
             &mut self.open_file_dir_watched,
             app,
         );
+        self.reread_open_file(app);
         if std::mem::take(&mut app.want_diff)
             && let Some(path) = app.buf.path.clone()
         {
@@ -522,6 +533,48 @@ impl Watching {
                 });
             });
         }
+    }
+
+    fn open_file_changed(&mut self, app: &mut App) -> bool {
+        let ticks_and_hunks_follow_the_disk = app.review.is_some();
+        if ticks_and_hunks_follow_the_disk {
+            return app.reload(false);
+        }
+        self.open_file.touch();
+        false
+    }
+
+    fn reread_open_file(&mut self, app: &App) {
+        self.open_file.opened(app.buf.path.as_deref());
+        if let Some(opened) = self.open_file.read_due(Instant::now())
+            && let Some(reread) = app.reread()
+        {
+            let tx = self.heard.clone();
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let read = reread.read(false);
+                let took = started.elapsed();
+                tx.send(Heard::Reread { opened, read, took });
+            });
+        }
+    }
+
+    fn take_reread(&mut self, app: &mut App, read: app::FromDisk, took: Duration) -> bool {
+        let started = Instant::now();
+        let dirty = match app.take_reread(read, false) {
+            app::Taken::Outdated => {
+                self.open_file.touch();
+                false
+            }
+            app::Taken::Kept { redraw } => redraw,
+            app::Taken::Replaced(old) => {
+                std::thread::spawn(move || drop(old));
+                true
+            }
+        };
+        let now = Instant::now();
+        self.open_file.rest(now, took + (now - started));
+        dirty
     }
 
     fn draw_diagrams(&self, app: &mut App) {
@@ -593,7 +646,7 @@ impl Watching {
                 true
             }
             Heard::Fs(ev) => {
-                let dirty = concerns_open_file(app, &ev) && app.reload(false);
+                let dirty = concerns_open_file(app, &ev) && self.open_file_changed(app);
                 #[cfg(not(target_family = "wasm"))]
                 if let Some(servers) = &mut app.background.servers {
                     servers.on_disk(&ev);
@@ -603,6 +656,9 @@ impl Watching {
                     r.event(&ev, self.project.touched(&ev), Instant::now());
                 }
                 dirty
+            }
+            Heard::Reread { opened, read, took } => {
+                self.open_file.is_read(opened) && self.take_reread(app, read, took)
             }
             Heard::ProjectWalked(tree, files) => {
                 self.project.walked(&tree, Instant::now());
@@ -694,6 +750,7 @@ fn event_loop(
         live.draw_diagrams(app);
         let idle = Duration::from_millis(if app.picker.is_some() { 10 } else { 100 });
         let idle = app.diagrams.wake.map_or(idle, |w| w.min(idle));
+        let idle = (live.open_file.wait(Instant::now())).map_or(idle, |w| w.min(idle));
         let idle = if app.parsing() { Duration::ZERO } else { idle };
         let idle = if sliding || app.searching() {
             idle.min(Duration::from_millis(15))
