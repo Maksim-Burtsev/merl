@@ -84,7 +84,13 @@ impl Servers {
         true
     }
 
-    pub fn close(&mut self, path: &Path) {
+    pub fn leave(&mut self, path: &Path) {
+        for r in &mut self.running {
+            r.server.leave(path);
+        }
+    }
+
+    fn close(&mut self, path: &Path) {
         for r in &mut self.running {
             r.server.close(path);
         }

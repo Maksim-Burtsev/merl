@@ -5,15 +5,17 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const OPEN_BUDGET: usize = 32 << 20;
+const OPEN_AT_ONCE: usize = 3;
 const STDERR_LINES: usize = 20;
 const INITIALIZE: u64 = 0;
 const SHUTDOWN: u64 = 1;
@@ -28,6 +30,7 @@ pub enum Event {
     Message(Value),
     Closed,
     Open(PathBuf, String),
+    Leave(PathBuf),
     Close(PathBuf),
     OnDisk(Vec<PathBuf>, bool),
     Ask(Ask),
@@ -58,6 +61,9 @@ pub struct Doc {
     pub uri: String,
     pub text: String,
     pub version: i64,
+    pub opened: SystemTime,
+    pub left: bool,
+    pub returned: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,28 +93,42 @@ impl Docs {
     }
 
     pub fn show(&mut self, doc: Doc) -> (Shown, Vec<Doc>) {
-        let shown = if let Some(at) = self.open.iter().position(|d| d.path == doc.path) {
-            let mut old = self.open.remove(at);
-            let shown = if old.text == doc.text {
+        let shown = if let Some(at) = self.open.iter().position(|d| d.uri == doc.uri) {
+            let shown = if self.open[at].text == doc.text {
                 Shown::Same
             } else {
-                old.text = doc.text;
-                old.version += 1;
+                self.rewrite(at, doc.text);
                 Shown::Changed
             };
-            self.open.push(old);
+            let mut back = self.open.remove(at);
+            back.path = doc.path;
+            back.returned |= std::mem::take(&mut back.left);
+            self.open.push(back);
             shown
         } else {
             self.open.push(doc);
             Shown::New
         };
         let mut closed = Vec::new();
-        while self.open.len() > 1
-            && self.open.iter().map(|d| d.text.len()).sum::<usize>() > self.budget
+        while self.open.len() > OPEN_AT_ONCE
+            || self.open.len() > 1
+                && self.open.iter().map(|d| d.text.len()).sum::<usize>() > self.budget
         {
             closed.push(self.open.remove(0));
         }
         (shown, closed)
+    }
+
+    fn rewrite(&mut self, at: usize, text: String) {
+        let doc = &mut self.open[at];
+        doc.text = text;
+        doc.version += 1;
+    }
+
+    pub fn leave(&mut self, path: &Path) {
+        if let Some(doc) = self.open.iter_mut().find(|d| d.path == path) {
+            doc.left = true;
+        }
     }
 
     pub fn close(&mut self, path: &Path) -> Option<Doc> {
@@ -146,6 +166,9 @@ impl Paths {
             path,
             text,
             version: 1,
+            opened: SystemTime::now(),
+            left: false,
+            returned: false,
         }
     }
 
@@ -388,8 +411,10 @@ impl Worker {
                 }
                 Ok(Event::Message(m)) => self.message(&m),
                 Ok(Event::Open(path, text)) => self.open(path, text),
+                Ok(Event::Leave(path)) => self.docs.leave(&path),
                 Ok(Event::Close(path)) => self.close(&path),
                 Ok(Event::OnDisk(paths, appeared)) => {
+                    self.changed_on_disk(&paths);
                     self.watched.heard(paths, appeared, Instant::now());
                 }
                 Ok(Event::Ask(ask)) => self.ask(ask),
@@ -439,6 +464,7 @@ impl Worker {
             for event in unread {
                 match event {
                     Event::Open(path, text) => drop(self.docs.show(self.paths.doc(path, text))),
+                    Event::Leave(path) => self.docs.leave(&path),
                     Event::Close(path) => drop(self.docs.close(&path)),
                     _ => {}
                 }
@@ -521,25 +547,62 @@ impl Worker {
         )
     }
 
+    fn changed_on_disk(&mut self, paths: &[PathBuf]) {
+        let named = |d: &Doc| (paths.iter()).any(|p| *p == d.path || wire::uri(p) == d.uri);
+        if self.docs.open.iter().any(|d| d.left && named(d)) {
+            self.send_left_as_on_disk();
+        }
+    }
+
+    fn send_left_as_on_disk(&mut self) {
+        for at in (0..self.docs.open.len()).rev() {
+            let doc = &self.docs.open[at];
+            if !doc.left {
+                continue;
+            }
+            match text_on_disk(&doc.path) {
+                None => {
+                    let gone = self.docs.open.remove(at);
+                    self.sync_close(&gone);
+                }
+                Some(text) if !doc.text.lines().eq(text.lines()) => {
+                    self.docs.rewrite(at, text);
+                    self.sync_change(&self.docs.open[at]);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
     fn open(&mut self, path: PathBuf, text: String) {
+        self.send_left_as_on_disk();
         let doc = self.paths.doc(path, text);
+        if (self.docs.get(&doc.path)).is_some_and(|d| d.uri != doc.uri) {
+            self.close(&doc.path);
+        }
         let (shown, closed) = self.docs.show(doc);
         for doc in closed {
             self.sync_close(&doc);
         }
-        let Some(doc) = self.docs.last().filter(|_| self.initialized.is_some()) else {
+        let Some(doc) = self.docs.last() else {
             return;
         };
         match shown {
-            Shown::New => self.sync_open(doc),
-            Shown::Changed => self.notify(
+            Shown::New if self.initialized.is_some() => self.sync_open(doc),
+            Shown::Changed => self.sync_change(doc),
+            Shown::New | Shown::Same => {}
+        }
+    }
+
+    fn sync_change(&self, doc: &Doc) {
+        if self.initialized.is_some() {
+            self.notify(
                 "textDocument/didChange",
                 &json!({
                     "textDocument": { "uri": doc.uri, "version": doc.version },
                     "contentChanges": [{ "text": doc.text }],
                 }),
-            ),
-            Shown::Same => {}
+            );
         }
     }
 
@@ -689,6 +752,9 @@ impl Worker {
         self.capabilities = capabilities.clone();
         self.notify("initialized", &json!({}));
         self.initialized = Some(Instant::now());
+        for doc in &mut self.docs.open {
+            (doc.opened, doc.returned) = (SystemTime::now(), false);
+        }
         for doc in &self.docs.open {
             self.sync_open(doc);
         }
@@ -730,7 +796,7 @@ impl Worker {
             }
             return;
         }
-        let places = locations(&m["result"])
+        let places: Vec<Place> = locations(&m["result"])
             .filter_map(|(uri, (line, character), end)| {
                 let real = wire::path(uri)?;
                 let open =
@@ -756,8 +822,55 @@ impl Worker {
                 })
             })
             .collect();
+        if self.reopened_after_a_kept_answer(&request, &places) {
+            self.held.push(request);
+            return;
+        }
         drop(request.reply.send(Ok(places)));
     }
+
+    fn reopened_after_a_kept_answer(&mut self, request: &Request, places: &[Place]) -> bool {
+        let asked = self.docs.open.iter().position(|d| d.uri == request.uri);
+        let Some(at) = asked.filter(|&at| self.docs.open[at].returned) else {
+            return false;
+        };
+        let doc = &self.docs.open[at];
+        let rewritten_since = |p: &Place| p.path != doc.path && changed_after(&p.path, doc.opened);
+        if doc.version != request.version
+            || !places.is_empty() && !places.iter().any(rewritten_since)
+        {
+            return false;
+        }
+        self.sync_close(doc);
+        let doc = &mut self.docs.open[at];
+        (doc.opened, doc.returned) = (SystemTime::now(), false);
+        self.sync_open(&self.docs.open[at]);
+        true
+    }
+}
+
+fn changed_after(path: &Path, opened: SystemTime) -> bool {
+    let changed = |m: &std::fs::Metadata| {
+        let nanos = Duration::from_nanos(m.ctime_nsec().try_into().unwrap_or(0));
+        UNIX_EPOCH + Duration::from_secs(m.ctime().try_into().unwrap_or(0)) + nanos
+    };
+    let renamed = |dir: &Path| {
+        std::fs::metadata(dir).is_ok_and(|m| {
+            let gained_or_lost_an_entry = m.modified().is_ok_and(|at| at >= changed(&m));
+            changed(&m) > opened && !gained_or_lost_an_entry
+        })
+    };
+    std::fs::metadata(path).map_or(true, |m| changed(&m) > opened)
+        || path.ancestors().skip(1).any(renamed)
+}
+
+fn text_on_disk(path: &Path) -> Option<String> {
+    let budget = u64::try_from(OPEN_BUDGET).ok()?;
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file() && m.len() <= budget)?;
+    let bytes = std::fs::read(path).ok()?;
+    crate::buffer::text_of(&bytes).map(Cow::into_owned)
 }
 
 type Position = (usize, usize);

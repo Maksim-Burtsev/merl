@@ -438,7 +438,7 @@ impl App {
         if let Some((left, _)) = servers.synced.take()
             && at.as_ref().is_none_or(|(path, _)| *path != left)
         {
-            servers.close(&left);
+            servers.leave(&left);
         }
         let Some(at) = at else {
             return;

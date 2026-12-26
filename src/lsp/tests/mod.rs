@@ -766,6 +766,10 @@ impl Scratch {
     }
 
     fn start_at(&self, root: &Path, on: &Value, ready: Ready) -> Server {
+        self.start_with(root, on, ready, Docs::default())
+    }
+
+    fn start_with(&self, root: &Path, on: &Value, ready: Ready, docs: Docs) -> Server {
         let table = json!({ "log": self.0.join("got.jsonl"), "on": on });
         let launch = Launch {
             command: std::env::current_exe().unwrap(),
@@ -780,7 +784,7 @@ impl Scratch {
             settings: json!({ "python": { "pythonPath": "/venv/bin/python" } }),
             ready,
         };
-        Server::start(launch, root, self.0.join("cache/servers.log"))
+        Server::holding(docs, launch, root, self.0.join("cache/servers.log"))
     }
 
     fn got(&self) -> Vec<Value> {
@@ -1108,10 +1112,12 @@ fn a_server_that_exits_mid_request_is_logged_started_once_more_then_left_down() 
 fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens() {
     let s = Scratch::new("dying");
     let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|n| s.root().join(n));
+    let (left, _) = written(&s, "left.rs", "fn rewritten() {}\n");
     let mut server = s.start(&json!({
         "textDocument/implementation": [{ "exit": 3, "silent": true, "stderr_open_s": 3 }],
     }));
     server.open(&a, "fn a() {}\n".into());
+    server.open(&left, "fn left() {}\n".into());
     server.open(&c, "fn c() {}\n".into());
     let first = server
         .implementation(&c, "fn c() {}\n".into(), 0, 3)
@@ -1125,6 +1131,7 @@ fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens()
     }
     let missed = "the worker ended before the test had acted: the test is too slow, not merl";
     server.close(&a);
+    server.leave(&left);
     server.open(&b, "fn b() {}\n".into());
     assert_ne!(server.state(), State::Exited, "{missed}");
     let lost = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
@@ -1139,7 +1146,12 @@ fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens()
     assert_eq!(answer(&again), Vec::new());
     assert_eq!(
         reopened_by_the_second(&s),
-        [("b.rs", "fn b() {}\n"), ("c.rs", "fn c2() {}\n")].map(|(n, t)| (n.into(), t.into()))
+        [
+            ("b.rs", "fn b() {}\n"),
+            ("c.rs", "fn c2() {}\n"),
+            ("left.rs", "fn rewritten() {}\n")
+        ]
+        .map(|(n, t)| (n.into(), t.into()))
     );
 }
 
@@ -1147,10 +1159,12 @@ fn a_file_left_or_opened_while_its_server_is_dying_is_what_the_restart_reopens()
 fn a_file_left_or_opened_after_its_server_ended_and_before_its_reap_is_reopened() {
     let s = Scratch::new("ended");
     let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|n| s.root().join(n));
+    let (left, _) = written(&s, "left.rs", "fn rewritten() {}\n");
     let mut server = s.start(&json!({
         "textDocument/implementation": [{ "exit": 3, "silent": true }],
     }));
     server.open(&a, "fn a() {}\n".into());
+    server.open(&left, "fn left() {}\n".into());
     server.open(&c, "fn c() {}\n".into());
     let first = server
         .implementation(&c, "fn c() {}\n".into(), 0, 3)
@@ -1158,12 +1172,18 @@ fn a_file_left_or_opened_after_its_server_ended_and_before_its_reap_is_reopened(
     let gone = first.answer.recv_timeout(LONG);
     assert_eq!(gone, Err(RecvTimeoutError::Disconnected));
     server.close(&a);
+    server.leave(&left);
     server.open(&b, "fn b() {}\n".into());
     let again = server.definition(&c, "fn c() {}\n".into(), 0, 3).unwrap();
     assert_eq!(answer(&again), Vec::new());
     assert_eq!(
         reopened_by_the_second(&s),
-        [("b.rs", "fn b() {}\n"), ("c.rs", "fn c() {}\n")].map(|(n, t)| (n.into(), t.into()))
+        [
+            ("b.rs", "fn b() {}\n"),
+            ("c.rs", "fn c() {}\n"),
+            ("left.rs", "fn rewritten() {}\n")
+        ]
+        .map(|(n, t)| (n.into(), t.into()))
     );
 }
 
@@ -1370,6 +1390,9 @@ fn open_files_are_closed_oldest_first_once_their_text_passes_the_budget() {
         uri: name.to_owned(),
         text: text.to_owned(),
         version: 1,
+        opened: std::time::UNIX_EPOCH,
+        left: false,
+        returned: false,
     };
     let mut docs = Docs::under(25);
     assert_eq!(docs.show(doc("a", "0123456789")), (Shown::New, vec![]));
@@ -1381,6 +1404,290 @@ fn open_files_are_closed_oldest_first_once_their_text_passes_the_budget() {
     assert_eq!((shown, closed.len()), (Shown::Changed, 0));
     let (shown, closed) = docs.show(doc("big", &"x".repeat(40)));
     assert_eq!((shown, closed.len()), (Shown::New, 2));
+}
+
+fn sent(s: &Scratch) -> Vec<String> {
+    (s.got().iter())
+        .filter_map(|m| {
+            let what = m["method"].as_str()?.strip_prefix("textDocument/")?;
+            let uri = m["params"]["textDocument"]["uri"].as_str()?;
+            Some(format!("{what} {}", uri.rsplit('/').next()?))
+        })
+        .collect()
+}
+
+fn written(s: &Scratch, name: &str, text: &str) -> (PathBuf, String) {
+    let file = s.root().join(name);
+    std::fs::write(&file, text).unwrap();
+    (file, text.to_owned())
+}
+
+fn visit(server: &mut Server, (file, text): &(PathBuf, String)) {
+    let asked = server.definition(file, text.clone(), 0, 0).unwrap();
+    assert_eq!(answer(&asked).len(), 1);
+    server.leave(file);
+}
+
+fn in_a_file_nobody_touches(line: usize) -> Value {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    at(&wire::uri(&manifest), line, 0)
+}
+
+fn answers_somewhere() -> Value {
+    definition_replies(&in_a_file_nobody_touches(0))
+}
+
+#[test]
+fn a_document_past_the_budget_is_closed_in_the_running_server() {
+    let s = Scratch::new("budget");
+    let mut server = s.start_with(
+        &s.root(),
+        &answers_somewhere(),
+        Ready::Initialized,
+        Docs::under(25),
+    );
+    let [a, b] = ["a.rs", "b.rs"].map(|n| written(&s, n, "fn a_long_name() {}\n"));
+    wait_for(&mut server, State::Ready);
+    visit(&mut server, &a);
+    visit(&mut server, &b);
+    assert_eq!(
+        sent(&s),
+        [
+            "didOpen a.rs",
+            "definition a.rs",
+            "didClose a.rs",
+            "didOpen b.rs",
+            "definition b.rs"
+        ]
+    );
+}
+
+#[test]
+fn the_last_three_files_shown_stay_open_and_a_fourth_closes_the_oldest() {
+    let s = Scratch::new("kept");
+    let mut server = s.start(&answers_somewhere());
+    let [a, b, c, d] = ["a.rs", "b.rs", "c.rs", "d.rs"].map(|n| written(&s, n, "fn x() {}\n"));
+    wait_for(&mut server, State::Ready);
+    for file in [&a, &b, &c, &a, &d] {
+        visit(&mut server, file);
+    }
+    assert_eq!(
+        sent(&s),
+        [
+            "didOpen a.rs",
+            "definition a.rs",
+            "didOpen b.rs",
+            "definition b.rs",
+            "didOpen c.rs",
+            "definition c.rs",
+            "definition a.rs",
+            "didClose b.rs",
+            "didOpen d.rs",
+            "definition d.rs"
+        ]
+    );
+}
+
+#[test]
+fn a_kept_file_rewritten_on_disk_is_sent_again_at_once_and_a_deleted_one_closed() {
+    let s = Scratch::new("kept-rewritten");
+    let mut server = s.start(&answers_somewhere());
+    let [a, b] = ["a.rs", "b.rs"].map(|n| written(&s, n, "fn x() {}\n"));
+    wait_for(&mut server, State::Ready);
+    visit(&mut server, &a);
+    visit(&mut server, &b);
+    written(&s, "a.rs", "\u{feff}\nfn x() {}\n");
+    server.on_disk(std::slice::from_ref(&a.0), false);
+    let got = s.until(|got| (got.iter()).any(|m| m["method"] == "textDocument/didChange"));
+    let change = &got.last().unwrap()["params"];
+    assert_eq!(change["contentChanges"][0]["text"], "\nfn x() {}\n");
+    assert_eq!(change["textDocument"]["version"], 2);
+    std::fs::remove_file(&a.0).unwrap();
+    server.on_disk(std::slice::from_ref(&a.0), false);
+    s.until(|got| (got.iter()).any(|m| m["method"] == "textDocument/didClose"));
+    assert_eq!(sent(&s)[4..], ["didChange a.rs", "didClose a.rs"]);
+}
+
+#[test]
+fn a_kept_file_shown_by_another_path_is_not_opened_twice_and_hears_of_a_change_by_either() {
+    let s = Scratch::new("kept-two-paths");
+    let mut server = s.start(&answers_somewhere());
+    let (real, link) = (s.0.join("lib"), s.0.join("link"));
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    std::fs::write(real.join("l.rs"), "fn l() {}\n").unwrap();
+    wait_for(&mut server, State::Ready);
+    for dir in [&real, &link] {
+        visit(&mut server, &(dir.join("l.rs"), "fn l() {}\n".into()));
+    }
+    std::fs::write(real.join("l.rs"), "\nfn l() {}\n").unwrap();
+    server.on_disk(&[real.join("l.rs").canonicalize().unwrap()], false);
+    s.until(|got| (got.iter()).any(|m| m["method"] == "textDocument/didChange"));
+    assert_eq!(
+        sent(&s),
+        [
+            "didOpen l.rs",
+            "definition l.rs",
+            "definition l.rs",
+            "didChange l.rs"
+        ]
+    );
+}
+
+#[test]
+fn a_kept_path_that_now_leads_to_another_file_is_asked_about_there() {
+    let s = Scratch::new("kept-repointed");
+    let mut server = s.start(&answers_somewhere());
+    let link = s.0.join("current");
+    let file = (link.join("l.rs"), "fn l() {}\n".to_owned());
+    for version in ["v1", "v2"] {
+        let dir = s.0.join(version);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("l.rs"), &file.1).unwrap();
+        drop(std::fs::remove_file(&link));
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        visit(&mut server, &file);
+    }
+    let versions = s.got().into_iter().filter_map(|m| {
+        let uri = m["params"]["textDocument"]["uri"].as_str()?.to_owned();
+        let what = m["method"].as_str()?.strip_prefix("textDocument/")?;
+        Some(format!("{what} {}", uri.rsplit('/').nth(1)?))
+    });
+    assert_eq!(
+        versions.collect::<Vec<_>>(),
+        [
+            "didOpen v1",
+            "definition v1",
+            "didClose v1",
+            "didOpen v2",
+            "definition v2"
+        ]
+    );
+}
+
+#[test]
+fn a_kept_file_that_differs_only_in_line_endings_is_not_sent_and_one_turned_binary_is_closed() {
+    let s = Scratch::new("kept-endings");
+    let mut server = s.start(&answers_somewhere());
+    let a = (written(&s, "a.rs", "a\r\nb\n").0, "a\r\nb\r\n".to_owned());
+    let b = written(&s, "b.rs", "fn b() {}\n");
+    wait_for(&mut server, State::Ready);
+    visit(&mut server, &a);
+    visit(&mut server, &b);
+    written(&s, "a.rs", "\0");
+    visit(&mut server, &b);
+    assert_eq!(
+        sent(&s)[2..],
+        [
+            "didOpen b.rs",
+            "definition b.rs",
+            "didClose a.rs",
+            "definition b.rs"
+        ]
+    );
+}
+
+fn progress(kind: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "method": "$/progress",
+        "params": { "token": "index", "value": { "kind": kind } } })
+}
+
+#[test]
+fn a_file_come_back_to_is_opened_anew_when_its_answer_is_in_a_file_changed_since_or_none() {
+    let s = Scratch::new("kept-stale");
+    let main = written(&s, "main.cc", "#include \"a.h\"\n");
+    let header = written(&s, "a.h", "int a();\n");
+    let on_line = |line| json!({ "result": at(&wire::uri(&header.0), line, 4) });
+    let mut server = s.start(&json!({
+        "initialized": [{ "send": [progress("begin"), progress("end")] }],
+        "textDocument/definition":
+            [on_line(0), on_line(0), on_line(0), on_line(1), { "result": null }, on_line(1)],
+    }));
+    let d = |server: &mut Server| {
+        let asked = server.definition(&main.0, main.1.clone(), 0, 0).unwrap();
+        answer(&asked)[0].line
+    };
+    let back = |server: &mut Server| {
+        server.leave(&main.0);
+        server.open(&main.0, main.1.clone());
+    };
+    wait_for(&mut server, State::Ready);
+    assert_eq!(d(&mut server), 0);
+    back(&mut server);
+    assert_eq!(d(&mut server), 0);
+    assert_eq!(sent(&s)[1..], ["definition main.cc", "definition main.cc"]);
+    std::thread::sleep(Duration::from_millis(30));
+    written(&s, "a.h", "\nint a();\n");
+    assert_eq!(d(&mut server), 1, "the old line is asked again");
+    let anew = [
+        "definition main.cc",
+        "didClose main.cc",
+        "didOpen main.cc",
+        "definition main.cc",
+    ];
+    assert_eq!(sent(&s)[3..], anew);
+    back(&mut server);
+    assert_eq!(d(&mut server), 1, "no answer is asked again");
+    assert_eq!(sent(&s)[7..], anew);
+}
+
+#[test]
+fn an_answer_in_a_file_moved_away_or_under_a_folder_swapped_in_is_asked_again() {
+    let renames = [
+        ("moved", vec![("inc/a.h", "a.h")]),
+        ("swapped", vec![("inc", "old"), ("new", "inc")]),
+    ];
+    for (tag, renames) in renames {
+        let s = Scratch::new(&format!("kept-{tag}"));
+        for dir in ["inc", "new"] {
+            std::fs::create_dir_all(s.root().join(dir)).unwrap();
+            written(&s, &format!("{dir}/a.h"), "int a();\n");
+        }
+        let main = written(&s, "main.cc", "#include \"a.h\"\n");
+        std::thread::sleep(Duration::from_millis(30));
+        let kept = json!({ "result": at(&wire::uri(&s.root().join("inc/a.h")), 0, 4) });
+        let anew = json!({ "result": in_a_file_nobody_touches(5) });
+        let mut server = s.start(&json!({
+            "textDocument/definition": [kept, kept, kept, anew],
+        }));
+        wait_for(&mut server, State::Ready);
+        let mut lines = Vec::new();
+        for visits in 0..3 {
+            if visits == 2 {
+                std::thread::sleep(Duration::from_millis(30));
+                for (from, to) in &renames {
+                    std::fs::rename(s.root().join(from), s.root().join(to)).unwrap();
+                }
+            }
+            let asked = server.definition(&main.0, main.1.clone(), 0, 0).unwrap();
+            lines.push(answer(&asked)[0].line);
+            server.leave(&main.0);
+        }
+        assert_eq!(lines, [0, 0, 5], "{tag}");
+    }
+}
+
+#[test]
+fn a_file_that_never_left_the_screen_is_not_opened_anew() {
+    let s = Scratch::new("never-left");
+    let main = written(&s, "main.cc", "#include \"a.h\"\n");
+    let header = written(&s, "a.h", "int a();\n");
+    let mut server = s.start(&definition_replies(&at(&wire::uri(&header.0), 0, 4)));
+    wait_for(&mut server, State::Ready);
+    for _ in 0..2 {
+        let asked = server.definition(&main.0, main.1.clone(), 0, 0).unwrap();
+        assert_eq!(answer(&asked)[0].line, 0);
+        std::thread::sleep(Duration::from_millis(30));
+        written(&s, "a.h", "\nint a();\n");
+    }
+    assert_eq!(
+        sent(&s),
+        [
+            "didOpen main.cc",
+            "definition main.cc",
+            "definition main.cc"
+        ]
+    );
 }
 
 #[test]
