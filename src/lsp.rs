@@ -263,17 +263,7 @@ pub fn root<'a>(
     cargo_said: Option<&Path>,
 ) -> PathBuf {
     let markers = markers(language_id);
-    let in_node_modules = |d: &Path| {
-        (d.strip_prefix(top).into_iter())
-            .flat_map(Path::components)
-            .any(|c| c.as_os_str() == "node_modules")
-    };
-    let dirs: Vec<&Path> = file
-        .ancestors()
-        .skip(1)
-        .take_while(|d| d.starts_with(top))
-        .filter(|d| !in_node_modules(d))
-        .collect();
+    let dirs = outside_dependencies(file, top);
     let found = |names: &[&str]| {
         dirs.iter()
             .find(|d| names.iter().any(|n| d.join(n).exists()))
@@ -285,6 +275,7 @@ pub fn root<'a>(
             .map(Path::to_path_buf)
             .or_else(|| cargo_workspace(package, &dirs)),
         "dart" => pub_workspace(package, &dirs),
+        "python" => uv_workspace(package, &dirs),
         _ => None,
     });
     if let Some(own) = workspace.or(nearest) {
@@ -297,42 +288,80 @@ pub fn root<'a>(
         .unwrap_or_else(|| top.to_path_buf())
 }
 
-pub fn cargo_package(file: &Path, top: &Path) -> Option<PathBuf> {
+const DEPENDENCIES: &[&str] = &["node_modules", "vendor", ".build"];
+
+fn outside_dependencies<'a>(file: &'a Path, top: &Path) -> Vec<&'a Path> {
+    let in_dependencies = |d: &Path| {
+        (d.strip_prefix(top).into_iter())
+            .flat_map(Path::components)
+            .any(|c| DEPENDENCIES.iter().any(|name| c.as_os_str() == *name))
+    };
     (file.ancestors().skip(1))
         .take_while(|d| d.starts_with(top))
+        .filter(|d| !in_dependencies(d))
+        .collect()
+}
+
+pub fn cargo_package(file: &Path, top: &Path) -> Option<PathBuf> {
+    (outside_dependencies(file, top).into_iter())
         .find(|d| d.join("Cargo.toml").exists())
         .map(Path::to_path_buf)
+}
+
+fn manifest(path: &Path) -> Option<toml::Table> {
+    toml::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn listed(workspace: &toml::Value, key: &str) -> Vec<String> {
+    (workspace.get(key).and_then(|v| v.as_array()).into_iter())
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .map(|s| s.trim_start_matches("./").trim_end_matches('/').to_owned())
+        .collect()
+}
+
+fn glob(pattern: &str, mode: watched::Glob, rel: &str) -> bool {
+    watched::glob_regex(pattern, mode).is_some_and(|r| r.is_match(rel))
 }
 
 fn cargo_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
     let at = dirs.iter().position(|d| *d == package)?;
     dirs[at..].iter().find_map(|d| {
-        let text = std::fs::read_to_string(d.join("Cargo.toml")).ok()?;
-        let table = toml::from_str::<toml::Table>(&text).ok()?;
+        let table = manifest(&d.join("Cargo.toml"))?;
         let ws = table.get("workspace")?;
         let rel = package.strip_prefix(d).ok()?.to_str()?;
-        let listed = |key: &str| {
-            (ws.get(key).and_then(|v| v.as_array()).into_iter().flatten())
-                .filter_map(|v| v.as_str())
-                .map(|s| s.trim_start_matches("./").trim_end_matches('/').to_owned())
-                .collect::<Vec<_>>()
-        };
-        let glob = |m: &str| {
-            let re = regex::escape(m)
-                .replace(r"\*\*", ".*")
-                .replace(r"\*", "[^/]*")
-                .replace(r"\?", "[^/]");
-            regex::Regex::new(&format!("^{re}$")).is_ok_and(|r| r.is_match(rel))
-        };
-        let members = listed("members");
+        let members = listed(ws, "members");
         let member = rel.is_empty()
             || members.iter().any(|m| m == rel)
-            || members.iter().any(|m| glob(m))
-                && !listed("exclude")
+            || members
+                .iter()
+                .any(|m| glob(m, watched::Glob::WithinFolder, rel))
+                && !listed(ws, "exclude")
                     .iter()
                     .any(|e| Path::new(rel).starts_with(e));
         member.then(|| d.to_path_buf())
     })
+}
+
+fn uv_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
+    let uv = |d: &Path| {
+        let table = manifest(&d.join("pyproject.toml"))?;
+        table.get("tool")?.get("uv").cloned()
+    };
+    let managed = uv(package).and_then(|uv| uv.get("managed")?.as_bool());
+    if managed == Some(false) {
+        return None;
+    }
+    let at = dirs.iter().position(|d| *d == package)?;
+    let (d, ws) = (dirs[at..].iter()).find_map(|d| Some((*d, uv(d)?.get("workspace")?.clone())))?;
+    let rel = package.strip_prefix(d).ok()?.to_str()?;
+    let names =
+        |key: &str, mode: watched::Glob| listed(&ws, key).iter().any(|p| glob(p, mode, rel));
+    let member = rel.is_empty()
+        || d.join(".venv/bin/python").is_file()
+            && names("members", watched::Glob::WithinFolder)
+            && !names("exclude", watched::Glob::AcrossFolders);
+    member.then(|| d.to_path_buf())
 }
 
 fn pub_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {

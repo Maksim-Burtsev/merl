@@ -5,8 +5,8 @@ mod watched;
 
 use super::worker::{Doc, Docs, Shown};
 use super::{
-    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, known_language_id,
-    language_id, wire,
+    Asked, Failed, Launch, Place, QUIT_GRACE, Ready, Server, State, after_death, cargo_package,
+    known_language_id, language_id, wire,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -375,6 +375,190 @@ fn a_package_in_node_modules_is_never_a_root_of_its_own() {
         inside.join("packages/core"),
         "unless merl was opened inside node_modules"
     );
+}
+
+#[test]
+fn vendor_and_dot_build_are_never_a_root_in_any_language() {
+    let s = Scratch::new("vendor-root");
+    let top = s.root();
+    let touch = |f: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    for f in [
+        ".git/HEAD",
+        "Cargo.toml",
+        "vendor/either/Cargo.toml",
+        "app/Package.swift",
+        "app/.build/checkouts/Parser/Package.swift",
+        "app/.build/index-build/checkouts/Parser/Package.swift",
+        "Gemfile",
+        "vendor/bundle/ruby/3.4.0/gems/rack/Gemfile",
+        "vendor/acme/lib/.git",
+        "vendored/own/Cargo.toml",
+    ] {
+        touch(f);
+    }
+    for (file, own) in [
+        ("vendor/either/src/lib.rs", ""),
+        ("app/.build/checkouts/Parser/Sources/Parser/P.swift", "app"),
+        (
+            "app/.build/index-build/checkouts/Parser/Sources/Parser/P.swift",
+            "app",
+        ),
+        ("vendor/bundle/ruby/3.4.0/gems/rack/lib/rack.rb", ""),
+        ("vendor/acme/lib/src/A.php", ""),
+        ("vendored/own/src/lib.rs", "vendored/own"),
+    ] {
+        assert_eq!(root(&top.join(file), &top, []), top.join(own), "{file}");
+    }
+    let vendored = top.join("vendor/either/src/lib.rs");
+    assert_eq!(
+        cargo_package(&vendored, &top),
+        Some(top.clone()),
+        "cargo is asked about the project, not about the vendored crate"
+    );
+    let inside = top.join("vendor");
+    assert_eq!(
+        root(&vendored, &inside, []),
+        top.join("vendor/either"),
+        "unless merl was opened inside vendor/"
+    );
+    assert_eq!(
+        cargo_package(&vendored, &inside),
+        Some(top.join("vendor/either"))
+    );
+    let inside_build = top.join("app/.build");
+    assert_eq!(
+        root(
+            &top.join("app/.build/checkouts/Parser/Sources/Parser/P.swift"),
+            &inside_build,
+            []
+        ),
+        top.join("app/.build/checkouts/Parser"),
+        "unless merl was opened inside .build/"
+    );
+}
+
+#[test]
+fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
+    let s = Scratch::new("uv-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(
+        "pyproject.toml",
+        "[tool.uv.workspace]\n\
+         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"apps/**/web\", \"lib?\", \"cls[ab]\", \"caret[^a]\", \"lit[^]\", \"rev[z-a]\", \"svc-[!x]\", \"tag-[!x]y\", \"pkg**/sub\", \"a/*\"]\n\
+         exclude = [\"packages/old\", \"packages/{{cookiecutter.slug}}\", \"deep/no*\", \"cli/x\", \"a[!x]b\"]\n",
+    );
+    let project = |name: &str, more: &str| {
+        write(
+            &format!("{name}/pyproject.toml"),
+            &format!("[project]\nname = \"p\"\n{more}"),
+        );
+    };
+    let members = [
+        "packages/api",
+        "cli",
+        "deep/x",
+        "deep/x/y",
+        "apps/web",
+        "apps/one/two/web",
+        "liba",
+        "clsa",
+        "careta",
+        "caret^",
+        "lit^",
+        "svc-a",
+        "tag-ay",
+        "pkg1/sub",
+    ];
+    let apart = [
+        "packages/api/examples/demo",
+        "packages/group/inner",
+        "packages/old",
+        "packages/{{cookiecutter.slug}}",
+        "deep/not/y",
+        "libcc",
+        "clsc",
+        "caretb",
+        "reva",
+        "svc-x",
+        "tag-/y",
+        "pkgsub",
+        "a/b",
+        "tools/lone",
+    ];
+    for name in members.into_iter().chain(apart) {
+        project(name, "");
+    }
+    project("packages/managed", "[tool.uv]\nmanaged = true\n");
+    project("packages/apart", "[tool.uv]\nmanaged = false\n");
+    let root = |f: &str| root(&top.join(f).join("src/a.py"), &top, []);
+    assert_eq!(
+        root("packages/api"),
+        top.join("packages/api"),
+        "with no .venv at the top there is nothing to find there"
+    );
+    write(".venv/bin/python", "");
+    for member in members.into_iter().chain(["packages/managed"]) {
+        assert_eq!(root(member), top, "{member} is a member");
+    }
+    assert_eq!(root("scripts"), top, "a folder with no pyproject.toml");
+    for other in apart.into_iter().chain(["packages/apart"]) {
+        assert_eq!(root(other), top.join(other), "{other} is no member");
+    }
+    let member = top.join("packages/api");
+    assert_eq!(
+        super::root(&member.join("src/a.py"), "python", &member, [], None),
+        member,
+        "a workspace above the opened folder is no root"
+    );
+}
+
+#[test]
+fn a_nested_uv_workspace_is_a_boundary_of_its_own() {
+    let s = Scratch::new("uv-nested-workspace");
+    let top = s.root();
+    let write = |f: &str, text: &str| {
+        let f = top.join(f);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write(".venv/bin/python", "");
+    write(
+        "pyproject.toml",
+        "[tool.uv.workspace]\nmembers = [\"deep/**\"]\nexclude = [\"deep/own\"]\n",
+    );
+    write(
+        "deep/own/pyproject.toml",
+        "[project]\nname = \"own\"\n[tool.uv.workspace]\nmembers = [\"sub\"]\nexclude = [\"out\"]\n",
+    );
+    for sub in ["deep/own/sub", "deep/own/out", "deep/own/unlisted"] {
+        write(
+            &format!("{sub}/pyproject.toml"),
+            "[project]\nname = \"p\"\n",
+        );
+    }
+    let root = |f: &str| root(&top.join(f).join("src/a.py"), &top, []);
+    assert_eq!(root("deep/own"), top.join("deep/own"));
+    assert_eq!(
+        root("deep/own/sub"),
+        top.join("deep/own/sub"),
+        "unsynced nested workspace does not leak members to the outer workspace"
+    );
+    write("deep/own/.venv/bin/python", "");
+    assert_eq!(root("deep/own"), top.join("deep/own"));
+    assert_eq!(root("deep/own/sub"), top.join("deep/own"));
+    assert_eq!(root("deep/own/out"), top.join("deep/own/out"));
+    assert_eq!(root("deep/own/unlisted"), top.join("deep/own/unlisted"));
 }
 
 #[test]
@@ -1230,9 +1414,19 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, text).unwrap();
     };
-    let ws = "[workspace]\nmembers = [\"crates/*\", \"./tools/gen/\", \"fuzz\", \"deep/**\", \"pin/keep\"]\nexclude = [\"crates/old\", \"pin\"]\n";
+    let ws = "[workspace]\nmembers = [\"crates/*\", \"crates/**/app\", \"templates/{{crate_name}}/*\", \"braced/{b,c}\", \"./tools/gen/\", \"fuzz\", \"deep/**\", \"pin/keep\"]\nexclude = [\"crates/old\", \"pin\"]\n";
     write("Cargo.toml", ws);
     write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
+    write("crates/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    write(
+        "crates/group/inner/Cargo.toml",
+        "[package]\nname = \"inner\"\n",
+    );
+    write(
+        "templates/{{crate_name}}/sub/Cargo.toml",
+        "[package]\nname = \"sub\"\n",
+    );
+    write("braced/b/Cargo.toml", "[package]\nname = \"b\"\n");
     write("tools/gen/Cargo.toml", "[package]\nname = \"gen\"\n");
     write("crates/old/Cargo.toml", "[package]\nname = \"old\"\n");
     write("deep/x/y/Cargo.toml", "[package]\nname = \"y\"\n");
@@ -1241,6 +1435,13 @@ fn a_cargo_workspace_of_two_members_is_one_root() {
     write("other/Cargo.toml", "[package]\nname = \"other\"\n");
     let root = |f: &str, top: &Path| root(&top.join(f), top, []);
     assert_eq!(root("crates/a/src/lib.rs", &top), top);
+    assert_eq!(root("crates/app/src/lib.rs", &top), top);
+    assert_eq!(
+        root("crates/group/inner/src/lib.rs", &top),
+        top.join("crates/group/inner")
+    );
+    assert_eq!(root("templates/{{crate_name}}/sub/src/lib.rs", &top), top);
+    assert_eq!(root("braced/b/src/lib.rs", &top), top.join("braced/b"));
     assert_eq!(root("tools/gen/src/main.rs", &top), top);
     assert_eq!(root("crates/old/src/lib.rs", &top), top.join("crates/old"));
     assert_eq!(root("fuzz/src/lib.rs", &top), top.join("fuzz"));
