@@ -113,7 +113,7 @@ impl Watcher {
         };
         Some(Self {
             base,
-            glob: glob_regex(glob)?,
+            glob: glob_regex(glob, super::WITHIN_A_FOLDER)?,
             kind: watcher["kind"].as_u64().unwrap_or(EVERY_KIND),
         })
     }
@@ -127,7 +127,7 @@ impl Watcher {
     }
 }
 
-fn glob_regex(glob: &str) -> Option<Regex> {
+pub fn glob_regex(glob: &str, star: &str) -> Option<Regex> {
     let mut re = String::from("^");
     let mut chars = glob.chars().peekable();
     let mut braces = 0;
@@ -140,7 +140,7 @@ fn glob_regex(glob: &str) -> Option<Regex> {
                     ".*"
                 });
             }
-            '*' => re.push_str("[^/]*"),
+            '*' => re.push_str(star),
             '?' => re.push_str("[^/]"),
             '{' => {
                 braces += 1;

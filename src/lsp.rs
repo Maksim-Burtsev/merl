@@ -324,16 +324,7 @@ const WITHIN_A_FOLDER: &str = "[^/]*";
 const ACROSS_FOLDERS: &str = ".*";
 
 fn glob(pattern: &str, star: &str, rel: &str) -> bool {
-    let re = regex::escape(pattern)
-        .replace(r"\*\*/", "(?:.*/)?")
-        .replace(r"\*\*", ".*")
-        .replace(r"\*", star)
-        .replace(r"\?", "[^/]")
-        .replace(r"\[!", "[^")
-        .replace(r"\[", "[")
-        .replace(r"\]", "]")
-        .replace(r"\-", "-");
-    regex::Regex::new(&format!("^{re}$")).is_ok_and(|r| r.is_match(rel))
+    watched::glob_regex(pattern, star).is_some_and(|r| r.is_match(rel))
 }
 
 fn cargo_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {

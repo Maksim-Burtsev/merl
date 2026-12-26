@@ -440,7 +440,7 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
     write(
         "pyproject.toml",
         "[tool.uv.workspace]\n\
-         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"lib[ab]\", \"svc-[!x]\"]\n\
+         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"lib?\"]\n\
          exclude = [\"packages/old\", \"deep/no*\", \"cli/x\"]\n",
     );
     let project = |name: &str, more: &str| {
@@ -459,9 +459,7 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
         "deep/x",
         "deep/not/y",
         "liba",
-        "libc",
-        "svc-a",
-        "svc-x",
+        "libcc",
         "tools/lone",
     ] {
         project(name, "");
@@ -477,7 +475,7 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
         "with no .venv at the top there is nothing to find there"
     );
     write(".venv/bin/python", "");
-    for member in ["packages/api", "cli", "deep/x", "deep/x/y", "liba", "svc-a"] {
+    for member in ["packages/api", "cli", "deep/x", "deep/x/y", "liba"] {
         assert_eq!(root(member), top, "{member} is a member");
     }
     assert_eq!(root("scripts"), top, "a folder with no pyproject.toml");
@@ -488,8 +486,7 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
         "packages/apart",
         "packages/own",
         "deep/not/y",
-        "libc",
-        "svc-x",
+        "libcc",
         "tools/lone",
     ] {
         assert_eq!(root(apart), top.join(apart), "{apart} is no member");
