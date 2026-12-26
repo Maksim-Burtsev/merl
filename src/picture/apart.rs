@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -8,11 +9,16 @@ use super::{Drawn, draw_svg};
 
 const FLAG: &str = "--draw-svg-for-merl";
 const PNG_STARTS: &[u8] = b"\x89PNG";
-const LONGEST: Duration = Duration::from_secs(10);
+const LONGEST_SECS: u64 = 30;
 
 pub(super) fn draw(svg: &[u8], dir: &Path) -> Option<Drawn> {
-    let started = another_merl().and_then(|mut merl| {
-        merl.arg(dir)
+    draw_by(another_merl(), svg, dir, LONGEST_SECS)
+}
+
+fn draw_by(merl: io::Result<Command>, svg: &[u8], dir: &Path, secs: u64) -> Option<Drawn> {
+    let started = merl.and_then(|mut merl| {
+        merl.arg(secs.to_string())
+            .arg(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -62,14 +68,14 @@ fn read(out: &[u8]) -> Option<Drawn> {
 pub fn draw_if_started_for_it() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|a| a == FLAG)
-        && let Some(dir) = args.next()
+        && let (Some(secs), Some(dir)) = (args.next(), args.next())
     {
-        answer(dir.into());
+        answer(&secs, dir.into());
     }
 }
 
-fn answer(dir: PathBuf) -> ! {
-    let written = drawn_in_time(dir).and_then(|drawn| {
+fn answer(secs: &OsStr, dir: PathBuf) -> ! {
+    let written = drawn_within(secs, dir).and_then(|drawn| {
         let (w, h) = drawn.natural;
         let mut out = io::stdout().lock();
         writeln!(out, "{w} {h} {}", drawn.h).ok()?;
@@ -79,12 +85,15 @@ fn answer(dir: PathBuf) -> ! {
     std::process::exit(i32::from(written.is_none()))
 }
 
-fn drawn_in_time(dir: PathBuf) -> Option<Drawn> {
-    let mut svg = Vec::new();
-    io::stdin().read_to_end(&mut svg).ok()?;
+fn drawn_within(secs: &OsStr, dir: PathBuf) -> Option<Drawn> {
+    let longest = Duration::from_secs(secs.to_str()?.parse().ok()?);
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || tx.send(draw_svg(&svg, &dir)));
-    rx.recv_timeout(LONGEST).ok()?
+    std::thread::spawn(move || {
+        let mut svg = Vec::new();
+        let read = io::stdin().read_to_end(&mut svg);
+        tx.send(read.ok().and_then(|_| draw_svg(&svg, &dir)))
+    });
+    rx.recv_timeout(longest).ok()?
 }
 
 #[cfg(test)]

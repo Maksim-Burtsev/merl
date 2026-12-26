@@ -265,6 +265,28 @@ fn the_preview_draws_a_local_image_where_its_line_stands() {
     drop(std::fs::remove_dir_all(&root));
 }
 
+#[test]
+fn the_preview_names_an_svg_that_refers_to_itself_and_draws_the_one_beside_it() {
+    let root = dir("preview-looped");
+    let svg = |inside: &str| {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\">{inside}</svg>"
+        )
+    };
+    let looped = "<g fill=\"url(#t)\"><pattern id=\"t\" width=\"9\" height=\"9\" patternUnits=\"userSpaceOnUse\"><rect width=\"4\" height=\"4\"/></pattern><rect width=\"60\" height=\"60\"/></g>";
+    std::fs::write(root.join("tiles.svg"), svg(looped)).unwrap();
+    std::fs::write(root.join("logo.svg"), svg("<circle r=\"30\"/>")).unwrap();
+    let text = "![tiles](tiles.svg)\n\n![logo](logo.svg)\n";
+    std::fs::write(root.join("README.md"), text).unwrap();
+    let mut app = open(&root, "README.md", true);
+    press(&mut app, 'p');
+    let rows = rows(&paint(&mut app, 80, 24));
+    let named = |name: &str| rows.iter().any(|r| r.contains(&format!("\u{25a3} {name}")));
+    assert!(named("tiles") && !named("logo"), "{rows:#?}");
+    assert_eq!(app.diagrams.want.len(), 1);
+    drop(std::fs::remove_dir_all(&root));
+}
+
 fn key(app: &mut App, code: KeyCode) {
     app.key(KeyEvent::new(code, KeyModifiers::NONE));
 }
