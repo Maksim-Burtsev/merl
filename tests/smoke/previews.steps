@@ -1,7 +1,8 @@
 # previews: `p` beyond Markdown (#763). A CSV is a table, a quoted cell with its comma kept whole;
 # a JSONL file is its records pretty-printed, a rule between them; a file the parser cannot read
-# whole stays as source and says why; any other file has no preview. The files are written here,
-# not by setup.sh, so the other scenarios' file lists stay as they are.
+# whole stays as source and says why; any other file has no preview. In a
+# CSV's source a quoted cell has its column's colour (#1671). The files are written here, not by
+# setup.sh, so the other scenarios' file lists stay as they are.
 merl app/service.py
 wait app/service.py
 key p
