@@ -144,11 +144,11 @@ pub fn glob_regex(glob: &str, mode: Glob) -> Option<Regex> {
     while let Some(c) = chars.next() {
         let mut next_at_segment = c == '/';
         match c {
-            '*' if at_segment && chars.next_if_eq(&'*').is_some() => {
+            '*' if (mode == Glob::Watch || at_segment) && chars.next_if_eq(&'*').is_some() => {
                 if chars.next_if_eq(&'/').is_some() {
                     re.push_str("(?:.*/)?");
                     next_at_segment = true;
-                } else if chars.peek().is_none() {
+                } else if mode == Glob::Watch || chars.peek().is_none() {
                     re.push_str(".*");
                 } else {
                     re.push_str(star);
@@ -185,7 +185,7 @@ fn char_class(
     across_folders: bool,
 ) -> Option<String> {
     let mut scan = chars.clone();
-    let negated = scan.next_if(|&c| c == '!' || c == '^').is_some();
+    let negated = scan.next_if_eq(&'!').is_some();
     let mut body = String::new();
     let mut first = true;
     while let Some(c) = scan.next() {
@@ -193,7 +193,7 @@ fn char_class(
             *chars = scan;
             if body.is_empty() {
                 return Some(String::from(match (negated, across_folders) {
-                    (false, _) => "$^",
+                    (false, _) => "[a&&b]",
                     (true, true) => "(?s:.)",
                     (true, false) => "[^/]",
                 }));

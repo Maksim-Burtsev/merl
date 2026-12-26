@@ -454,7 +454,7 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
     write(
         "pyproject.toml",
         "[tool.uv.workspace]\n\
-         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"apps/**/web\", \"lib?\", \"cls[ab]\", \"svc-[!x]\", \"tag-[!x]y\", \"pkg**/sub\", \"a/*\"]\n\
+         members = [\"packages/*\", \"./cli/\", \"deep/**\", \"apps/**/web\", \"lib?\", \"cls[ab]\", \"caret[^a]\", \"lit[^]\", \"rev[z-a]\", \"svc-[!x]\", \"tag-[!x]y\", \"pkg**/sub\", \"a/*\"]\n\
          exclude = [\"packages/old\", \"packages/{{cookiecutter.slug}}\", \"deep/no*\", \"cli/x\", \"a[!x]b\"]\n",
     );
     let project = |name: &str, more: &str| {
@@ -463,31 +463,39 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
             &format!("[project]\nname = \"p\"\n{more}"),
         );
     };
-    for name in [
+    let members = [
         "packages/api",
+        "cli",
+        "deep/x",
+        "deep/x/y",
+        "apps/web",
+        "apps/one/two/web",
+        "liba",
+        "clsa",
+        "careta",
+        "caret^",
+        "lit^",
+        "svc-a",
+        "tag-ay",
+        "pkg1/sub",
+    ];
+    let apart = [
         "packages/api/examples/demo",
         "packages/group/inner",
         "packages/old",
         "packages/{{cookiecutter.slug}}",
-        "cli",
-        "deep/x/y",
-        "deep/x",
         "deep/not/y",
-        "apps/web",
-        "apps/one/two/web",
-        "liba",
         "libcc",
-        "clsa",
         "clsc",
-        "svc-a",
+        "caretb",
+        "reva",
         "svc-x",
-        "tag-ay",
         "tag-/y",
-        "pkg1/sub",
         "pkgsub",
         "a/b",
         "tools/lone",
-    ] {
+    ];
+    for name in members.into_iter().chain(apart) {
         project(name, "");
     }
     project("packages/managed", "[tool.uv]\nmanaged = true\n");
@@ -499,39 +507,12 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
         "with no .venv at the top there is nothing to find there"
     );
     write(".venv/bin/python", "");
-    for member in [
-        "packages/api",
-        "packages/managed",
-        "cli",
-        "deep/x",
-        "deep/x/y",
-        "apps/web",
-        "apps/one/two/web",
-        "liba",
-        "clsa",
-        "svc-a",
-        "tag-ay",
-        "pkg1/sub",
-    ] {
+    for member in members.into_iter().chain(["packages/managed"]) {
         assert_eq!(root(member), top, "{member} is a member");
     }
     assert_eq!(root("scripts"), top, "a folder with no pyproject.toml");
-    for apart in [
-        "packages/api/examples/demo",
-        "packages/group/inner",
-        "packages/old",
-        "packages/{{cookiecutter.slug}}",
-        "packages/apart",
-        "deep/not/y",
-        "libcc",
-        "clsc",
-        "svc-x",
-        "tag-/y",
-        "pkgsub",
-        "a/b",
-        "tools/lone",
-    ] {
-        assert_eq!(root(apart), top.join(apart), "{apart} is no member");
+    for other in apart.into_iter().chain(["packages/apart"]) {
+        assert_eq!(root(other), top.join(other), "{other} is no member");
     }
     let member = top.join("packages/api");
     assert_eq!(
