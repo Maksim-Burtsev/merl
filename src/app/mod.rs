@@ -492,6 +492,13 @@ struct Edit {
     note: Option<Box<notes::NoteEdit>>,
 }
 
+pub struct UnwrappedRow {
+    pub left_mark: bool,
+    pub bytes: std::ops::Range<usize>,
+    pub lead: usize,
+    pub right_mark: bool,
+}
+
 pub fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -842,6 +849,24 @@ impl App {
         wrap::wrap_shown(text, self.view_w)
     }
 
+    pub fn unwrapped_row(&self, raw: &str) -> UnwrappedRow {
+        let text = shown_str(raw);
+        let w = wrap::width(text) + usize::from(Buffer::clips(raw));
+        let before = self.left > 0 && w > 0;
+        let after = w > self.left + self.view_w;
+        let (bytes, lead) = wrap::cut(
+            text,
+            self.left + usize::from(before),
+            (self.left + self.view_w).saturating_sub(usize::from(after)),
+        );
+        UnwrappedRow {
+            left_mark: before,
+            bytes,
+            lead,
+            right_mark: after,
+        }
+    }
+
     pub fn ghost_rows(&self, l: usize) -> usize {
         self.diff.ghosts.get(&l).map_or(0, |ghosts| {
             ghosts
@@ -898,26 +923,41 @@ impl App {
         (self.at().key(), self.cursor_row())
     }
 
-    pub(super) fn line_at_row(&self, key: usize, mut row: usize) -> (TextLine, usize) {
+    pub(super) fn line_at_row(&self, key: usize, row: usize) -> (TextLine, usize) {
+        self.row_text(key, row).unwrap_or_else(|clamped| clamped)
+    }
+
+    pub(super) fn text_at_row(&self, key: usize, row: usize) -> Option<(TextLine, usize)> {
+        self.row_text(key, row).ok()
+    }
+
+    fn row_text(&self, key: usize, mut row: usize) -> Result<(TextLine, usize), (TextLine, usize)> {
         if key == 0 {
             let top = self.note_rows_top();
             if row < top {
-                return (TextLine::File(0), 0);
+                return Err((TextLine::File(0), 0));
             }
             row -= top;
         }
         let ghosts = self.diff.ghosts.get(&key).map_or(&[][..], Vec::as_slice);
         for (i, g) in ghosts.iter().enumerate() {
-            let n = self.text_rows(g).len();
-            let n = n + self.note_rows_after(TextLine::Deleted(key, i));
+            let own = self.text_rows(g).len();
+            if row < own {
+                return Ok((TextLine::Deleted(key, i), row));
+            }
+            let n = own + self.note_rows_after(TextLine::Deleted(key, i));
             if row < n || (i + 1 == ghosts.len() && key >= self.buf.lines.len()) {
-                let own = self.text_rows(g).len();
-                return (TextLine::Deleted(key, i), row.min(own - 1));
+                return Err((TextLine::Deleted(key, i), own - 1));
             }
             row -= n;
         }
         let l = key.min(self.buf.lines.len() - 1);
-        (TextLine::File(l), row.min(self.rows(l).len() - 1))
+        let own = self.rows(l).len();
+        if key < self.buf.lines.len() && row < own {
+            Ok((TextLine::File(l), row))
+        } else {
+            Err((TextLine::File(l), own - 1))
+        }
     }
 
     #[expect(

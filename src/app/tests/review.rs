@@ -3301,3 +3301,209 @@ fn c_leaves_a_wrapped_line_that_fits_the_screen_at_once() {
     assert_eq!(s.c(&mut a), (TextLine::File(50), 0));
     drop(std::fs::remove_dir_all(dir));
 }
+
+#[test]
+fn turning_wrap_on_after_an_unwrapped_draw_still_walks_the_unseen_rows() {
+    let changed = numbered("b", 0..20) + &data_line("data", 700) + &numbered("b", 21..60);
+    let dir = feature_repo(
+        "nowrapwalk",
+        &[
+            ("big.csv", numbered("b", 0..60)),
+            ("short.csv", numbered("s", 0..30)),
+        ],
+        &[
+            ("big.csv", changed),
+            (
+                "short.csv",
+                numbered("s", 0..10) + "a,b,c\n" + &numbered("s", 11..30),
+            ),
+        ],
+    );
+    let mut a = review_start(&dir, None);
+    a.jump_to(&dir.join("big.csv"), 1);
+    let mut s = Screens::new(&mut a, 80, 24);
+    s.c(&mut a);
+    assert!(a.nowrap());
+    s.key(&mut a, KeyCode::Char('w'), KeyModifiers::NONE);
+    assert!(!a.nowrap());
+    let mut stops = Vec::new();
+    while a.rel_current() == Some("big.csv".into()) && stops.len() < 12 {
+        stops.push(s.c(&mut a));
+    }
+    assert_ne!(a.rel_current(), Some("big.csv".into()));
+    assert!(
+        stops.len() > 2,
+        "c walked the wrapped rows before leaving: {stops:?}"
+    );
+    a.jump_to(&dir.join("big.csv"), 1);
+    assert_eq!(
+        s.rows_never_drawn(&a, TextLine::File(20)),
+        [""; 0],
+        "{stops:?}"
+    );
+
+    a.jump_to(&dir.join("short.csv"), 1);
+    a.remember_hunk();
+    s.draw(&mut a);
+    s.c(&mut a);
+    assert_eq!(a.rel_current(), Some("short.csv".into()));
+    assert!(a.nowrap());
+    s.key(&mut a, KeyCode::Char('w'), KeyModifiers::NONE);
+    s.resize(&mut a, 12, 6);
+    s.c(&mut a);
+    assert!(
+        a.viewed.contains_key(Path::new("short.csv")),
+        "a short unwrapped line already drawn whole is not walked again"
+    );
+    drop(std::fs::remove_dir_all(dir));
+}
+
+#[test]
+fn typing_or_focusing_a_review_note_leaves_off_screen_code_rows_unseen() {
+    let changed = numbered("b", 0..20) + &data_line("data", 700) + &numbered("b", 21..60);
+    let dir = feature_repo(
+        "noteseen",
+        &[("big", numbered("b", 0..60))],
+        &[("big", changed)],
+    );
+    let mut a = review_start(&dir, None);
+    a.jump_to(&dir.join("big"), 1);
+    let mut s = Screens::new(&mut a, 80, 12);
+    s.c(&mut a);
+    let last_row = a.text_rows(a.text(TextLine::File(20))).pop().unwrap();
+    press(&mut a, KeyCode::Char('a'), KeyModifiers::NONE);
+    a.paste(&"note ".repeat(180));
+    s.draw(&mut a);
+    let seen = &a.seen[Path::new("big")][&TextLine::File(20)];
+    assert!(
+        !seen
+            .iter()
+            .any(|d| d.start <= last_row.start && last_row.end <= d.end),
+        "typing a note does not mark off-screen tail bytes as drawn: {seen:?}"
+    );
+    drop(std::fs::remove_dir_all(dir));
+
+    let line12 = data_line("head", 196);
+    let dir2 = feature_repo(
+        "notefocus",
+        &[("keep", "k\n".into())],
+        &[("a_big", line12.clone())],
+    );
+    std::fs::create_dir_all(dir2.join(".git/merl/notes")).unwrap();
+    let reply = "reply ".repeat(180);
+    std::fs::write(
+        dir2.join(".git/merl/notes/feature"),
+        format!(
+            "# merl notes\n\na_big:1\n> {}\nwhy\nagent: {reply}\n",
+            line12.trim_end()
+        ),
+    )
+    .unwrap();
+    let mut a2 = review_start(&dir2, None);
+    a2.jump_to(&dir2.join("new"), 1);
+    a2.remember_hunk();
+    let mut s2 = Screens::new(&mut a2, 80, 24);
+    s2.key(&mut a2, KeyCode::Char('C'), KeyModifiers::NONE);
+    assert_eq!((a2.notes.focus, a2.top_line, a2.top_row), (Some(0), 0, 1));
+    assert_eq!(
+        s2.c(&mut a2),
+        (TextLine::File(0), 0),
+        "c visits unseen row 0 before leaving a focused note"
+    );
+    assert_eq!(a2.rel_current(), Some("a_big".into()));
+    assert!(!a2.viewed.contains_key(Path::new("a_big")));
+    s2.c(&mut a2);
+    assert_eq!(a2.notes.focus, Some(0));
+    s2.c(&mut a2);
+    assert_eq!(a2.rel_current(), Some("new".into()));
+    assert!(a2.viewed.contains_key(Path::new("a_big")));
+    drop(std::fs::remove_dir_all(dir2));
+}
+
+#[test]
+fn touching_drawn_ranges_clipped_lines_and_m_then_c_on_a_tall_line() {
+    let changed = numbered("b", 0..20) + &data_line("data", 700) + &numbered("b", 21..60);
+    let dir = feature_repo(
+        "touchseam",
+        &[("big", numbered("b", 0..60))],
+        &[("big", changed)],
+    );
+    let mut a = review_start(&dir, None);
+    a.show_tree = false;
+    a.jump_to(&dir.join("big"), 1);
+    a.seen.clear();
+    let mut s = Screens::new(&mut a, 80, 11);
+    let rows80 = a.text_rows(a.text(TextLine::File(20)));
+    let seam = rows80[15].start;
+    let covered = rows80[5].start..rows80[25].start;
+    a.seen.clear();
+    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 5, 20, rows80[5].start, Center::Off);
+    s.draw(&mut a);
+    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 15, 20, seam, Center::Off);
+    s.draw(&mut a);
+    (a.top_line, a.top_row, a.line, a.col, a.center) = (0, 0, 0, 0, Center::Off);
+    s.resize(&mut a, 110, 11);
+    let rows110 = a.text_rows(a.text(TextLine::File(20)));
+    let straddling = rows110
+        .iter()
+        .find(|r| {
+            covered.start <= r.start && r.start < seam && seam < r.end && r.end <= covered.end
+        })
+        .cloned()
+        .expect("a wider row straddles the seam of the two touching draws");
+    let mut stops = Vec::new();
+    s.c(&mut a);
+    while a.rel_current() == Some("big".into()) && stops.len() < 12 {
+        stops.push(s.c(&mut a));
+    }
+    assert!(
+        !stops.contains(&(TextLine::File(20), straddling.start)),
+        "c did not re-visit {straddling:?} across seam {seam}: {stops:?}"
+    );
+    drop(std::fs::remove_dir_all(dir));
+
+    let clipped = "x".repeat(20_005) + "\n";
+    let dir2 = feature_repo(
+        "clippedrow",
+        &[("big", numbered("b", 0..60))],
+        &[(
+            "big",
+            numbered("b", 0..20) + &clipped + &numbered("b", 20..50) + "z\n",
+        )],
+    );
+    let mut a2 = review_start(&dir2, None);
+    a2.jump_to(&dir2.join("big"), 1);
+    let mut s2 = Screens::new(&mut a2, 83, 21);
+    assert_eq!(a2.text_rows(&clipped).last(), Some(&(20_000..20_000)));
+    a2.seen.insert(
+        PathBuf::from("big"),
+        HashMap::from([(TextLine::File(20), std::iter::once(0..20_000).collect())]),
+    );
+    (a2.top_line, a2.top_row, a2.line, a2.col, a2.center) = (20, 230, 20, 18_400, Center::Off);
+    s2.draw(&mut a2);
+    assert_eq!(
+        s2.c(&mut a2),
+        (TextLine::File(20), 20_000),
+        "c stops to draw the trailing ellipsis row before leaving"
+    );
+    assert!(s2.drawn.iter().any(|row| row.contains('\u{2026}')));
+    assert_eq!(s2.c(&mut a2), (TextLine::File(51), 0));
+    drop(std::fs::remove_dir_all(dir2));
+
+    let dir3 = feature_repo(
+        "mthenc",
+        &[("big", numbered("b", 0..60))],
+        &[(
+            "big",
+            numbered("b", 0..20) + &data_line("data", 700) + &numbered("b", 21..50) + "z\n",
+        )],
+    );
+    let (mut a3, mut s3) = on_the_first_change_of_big(&dir3);
+    s3.key(&mut a3, KeyCode::Char('m'), KeyModifiers::NONE);
+    assert_eq!(
+        s3.c(&mut a3),
+        (TextLine::File(50), 0),
+        "m then c skips the remaining unseen rows of the tall line"
+    );
+    drop(std::fs::remove_dir_all(dir3));
+}

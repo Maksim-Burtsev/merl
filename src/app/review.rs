@@ -3,8 +3,8 @@ use std::ops::Range;
 use anyhow::Context as _;
 
 use super::{
-    App, Center, Focus, HashMap, HashSet, Instant, Mode, Path, PathBuf, TextLine, error_text, git,
-    plural, wrap,
+    App, Buffer, Center, Focus, HashMap, HashSet, Instant, Mode, Path, PathBuf, TextLine,
+    error_text, git, plural, shown_str, wrap,
 };
 use crate::reviews::{Session, Spot, Stop};
 
@@ -252,8 +252,8 @@ impl App {
         let mut at = (self.top_line, self.top_row);
         let mut rows = Vec::new();
         for _ in 0..self.view_h.saturating_sub(self.pinned(self.top_line).len()) {
-            if self.note_at_row(at.0, at.1).is_none() {
-                rows.push(self.line_at_row(at.0, at.1));
+            if let Some(drawn) = self.text_at_row(at.0, at.1) {
+                rows.push(drawn);
             }
             let next = self.forward_rows(at, 1);
             if next == at {
@@ -264,11 +264,34 @@ impl App {
         let mut seen = self.seen.remove(&rel).unwrap_or_default();
         for drawn in rows.chunk_by(|a, b| a.0 == b.0) {
             let ((t, first), (_, last)) = (drawn[0], drawn[drawn.len() - 1]);
-            let bytes = self.bytes_of_rows(t);
-            let new = bytes[first].start..bytes[last].end;
-            add_range(seen.entry(t).or_default(), new);
+            let new = if self.nowrap() {
+                self.unwrapped_drawn(t)
+            } else {
+                let bytes = self.bytes_of_rows(t);
+                bytes[first].start..bytes[last].end
+            };
+            if !new.is_empty() {
+                add_range(seen.entry(t).or_default(), new);
+            }
         }
         self.seen.insert(rel, seen);
+    }
+
+    fn unwrapped_drawn(&self, t: TextLine) -> Range<usize> {
+        let raw = self.text(t);
+        match t {
+            TextLine::File(_) => {
+                let u = self.unwrapped_row(raw);
+                u.bytes.start..(u.bytes.end + usize::from(!u.right_mark))
+            }
+            TextLine::Deleted(..) => {
+                let text = shown_str(raw);
+                let (bytes, _) = wrap::cut(text, self.left, self.left + self.view_w);
+                let w = wrap::width(text) + usize::from(Buffer::clips(raw));
+                let end = w <= self.left + self.view_w;
+                bytes.start..(bytes.end + usize::from(end))
+            }
+        }
     }
 
     fn bytes_of_rows(&self, t: TextLine) -> Vec<Range<usize>> {
@@ -285,17 +308,19 @@ impl App {
             return None;
         }
         let lines = self.tall_hunk_lines(self.at())?;
-        let cursor = (
-            self.at(),
-            wrap::col_to_row(&self.text_rows(self.line_str()), self.col),
-        );
+        let cursor = self.notes.focus.is_none().then(|| {
+            (
+                self.at(),
+                wrap::col_to_row(&self.text_rows(self.line_str()), self.col),
+            )
+        });
         let seen = self.seen.get(&rel);
         lines.into_iter().find_map(|t| {
             let drawn = seen.and_then(|s| s.get(&t)).map_or(&[][..], Vec::as_slice);
             let rows = self.bytes_of_rows(t).into_iter().enumerate();
             rows.filter(|(_, b)| !drawn.iter().any(|d| d.start <= b.start && b.end <= d.end))
                 .map(|(row, _)| (t, row))
-                .find(|&unseen| unseen != cursor)
+                .find(|&unseen| Some(unseen) != cursor)
         })
     }
 
