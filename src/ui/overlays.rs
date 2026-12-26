@@ -23,7 +23,13 @@ use super::status::draw_prompt;
     clippy::string_slice,
     reason = "row is a row of wrap_line over action, on cluster boundaries"
 )]
-pub(super) fn draw_help(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, base: Style) {
+pub(super) fn draw_help(
+    frame: &mut Frame,
+    app: &mut App,
+    theme: &Theme,
+    (area, beside): (Rect, Option<Rect>),
+    base: Style,
+) {
     let keys = crate::app::KEYS;
     let key_w = keys.iter().map(|(k, _, _)| k.len()).max().unwrap_or(0);
     let lead = 3 + key_w + 2;
@@ -32,9 +38,12 @@ pub(super) fn draw_help(frame: &mut Frame, app: &mut App, theme: &Theme, area: R
         .map(|(_, a, g)| (lead + wrap::width(a)).max(1 + g.len()))
         .max()
         .unwrap_or(0);
-    let w = u16::try_from(widest).unwrap_or(u16::MAX) + 1;
-    let [area] = Layout::horizontal([Constraint::Length((w + 4).min(area.width))])
-        .flex(Flex::Center)
+    let w = u16::try_from(widest).unwrap_or(u16::MAX) + 5;
+    let (area, flex) = beside
+        .filter(|b| w <= b.width)
+        .map_or((area, Flex::Center), |b| (b, Flex::Start));
+    let [area] = Layout::horizontal([Constraint::Length(w.min(area.width))])
+        .flex(flex)
         .areas(area);
     let room = (area.width as usize).saturating_sub(2 + lead + 1);
     let bold = base.add_modifier(Modifier::BOLD);
