@@ -986,7 +986,9 @@ fn a_fresh_worktree_of_a_dart_package_lacks_a_package_config_and_a_clone_says_no
     let dir = scratch("listing-dart");
     let main = dir.join("main");
     std::fs::create_dir_all(main.join("packages/ui/lib")).unwrap();
+    std::fs::create_dir_all(main.join("packages/other/lib")).unwrap();
     std::fs::write(main.join("packages/ui/lib/a.dart"), "\n").unwrap();
+    std::fs::write(main.join("packages/other/lib/b.dart"), "\n").unwrap();
     std::fs::write(main.join(".gitignore"), ".dart_tool\n").unwrap();
     git(&main, &["init", "-q"]);
     git(&main, &["add", "."]);
@@ -995,6 +997,8 @@ fn a_fresh_worktree_of_a_dart_package_lacks_a_package_config_and_a_clone_says_no
     git(&main, &["worktree", "add", "-q", "--detach", "../wt"]);
     git(&dir, &["clone", "-q", "main", "clone"]);
     let wt = dir.join("wt");
+    let ui = wt.join("packages/ui");
+    let other = wt.join("packages/other");
     program(&dir.join("bin/dart"));
     let m = machine(&dir, &["bin"]);
     let row = format!("Dart       dart  {}\n", dir.join("bin/dart").display());
@@ -1002,18 +1006,23 @@ fn a_fresh_worktree_of_a_dart_package_lacks_a_package_config_and_a_clone_says_no
     let config = ".dart_tool/package_config.json";
     std::fs::create_dir_all(dir.join(".dart_tool")).unwrap();
     std::fs::write(dir.join(config), "{}\n").unwrap();
-    for folder in [wt.clone(), wt.join("packages/ui")] {
-        assert_eq!(listing(&folder, false, &m), lacking, "{}", folder.display());
+    for folder in [&wt, &ui] {
+        assert_eq!(listing(folder, false, &m), lacking, "{}", folder.display());
     }
     assert_eq!(listing(&main, false, &m), row, "the main checkout");
     assert_eq!(listing(&dir.join("clone"), false, &m), row, "a fresh clone");
-    for package in [wt.clone(), wt.join("packages/ui")] {
-        std::fs::create_dir_all(package.join(".dart_tool")).unwrap();
-        std::fs::write(package.join(config), "{}\n").unwrap();
-        assert_eq!(listing(&wt, false, &m), row, "{}", package.display());
-        std::fs::remove_dir_all(package.join(".dart_tool")).unwrap();
-        assert_eq!(listing(&wt, false, &m), lacking);
+    std::fs::create_dir_all(wt.join(".dart_tool")).unwrap();
+    std::fs::write(wt.join(config), "{}\n").unwrap();
+    for folder in [&wt, &ui] {
+        assert_eq!(listing(folder, false, &m), row, "{}", folder.display());
     }
+    std::fs::remove_dir_all(wt.join(".dart_tool")).unwrap();
+    std::fs::create_dir_all(other.join(".dart_tool")).unwrap();
+    std::fs::write(other.join(config), "{}\n").unwrap();
+    assert_eq!(listing(&wt, false, &m), row, "another package has one");
+    assert_eq!(listing(&ui, false, &m), lacking, "this package lacks one");
+    std::fs::remove_dir_all(other.join(".dart_tool")).unwrap();
+    assert_eq!(listing(&wt, false, &m), lacking);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1059,10 +1068,15 @@ JavaScript the same as TypeScript
         assert!(says(&m), "{found}, removed");
     }
     std::fs::create_dir_all(dir.join("shared/typescript")).unwrap();
-    m.env
-        .push(("NODE_PATH".into(), dir.join("shared").into_os_string()));
+    let multi = std::env::join_paths([Path::new("/nowhere"), &dir.join("shared")]).unwrap();
+    m.env.push(("NODE_PATH".into(), multi));
     assert!(!says(&m), "on NODE_PATH");
     m.env.pop();
+    for ignored in ["", "/nowhere:", "tests/fixtures"] {
+        m.env.push(("NODE_PATH".into(), ignored.into()));
+        assert!(says(&m), "ignored NODE_PATH {ignored:?}");
+        m.env.pop();
+    }
     std::fs::remove_file(dir.join("bin/typescript-language-server")).unwrap();
     program(&dir.join("bin/typescript-language-server"));
     assert_eq!(

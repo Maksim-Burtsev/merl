@@ -760,8 +760,8 @@ fn a_server_that_dies_says_it_exited_and_the_next_d_starts_it_again() {
 
 #[test]
 fn a_typescript_server_that_finds_no_typescript_says_so_on_every_d() {
+    let files = [("app.ts", "const a = 1\nconst b = a\n")];
     let said_after = |tag: &str, refusal: &str| {
-        let files = [("app.ts", "const a = 1\nconst b = a\n")];
         let (_, mut a) = project_app(tag, &files);
         a.no_external();
         let error = json!({ "code": -32603, "message": refusal });
@@ -773,6 +773,16 @@ fn a_typescript_server_that_finds_no_typescript_says_so_on_every_d() {
             a.message.clone()
         });
         assert_eq!(pids(&log).len(), 2, "left down after its second death");
+        assert_eq!(
+            counted(&mut a),
+            [
+                "died/TypeScript/typescript-language-server/waited",
+                "died/TypeScript/typescript-language-server/waited",
+                "died/TypeScript/typescript-language-server/-",
+            ]
+        );
+        let marked = (a.message_name.as_ref()).and_then(|(m, at)| m.get(at.clone()));
+        assert_eq!(marked, Some(TYPESCRIPT_SERVER.1));
         said
     };
     let none = "Request initialize failed with message: Could not find a valid TypeScript installation. Please ensure that the \"typescript\" dependency is installed in the workspace or that a valid `tsserver.path` is specified. Exiting.";
@@ -784,6 +794,31 @@ fn a_typescript_server_that_finds_no_typescript_says_so_on_every_d() {
         said_after("served-refused", "Request initialize failed"),
         ["typescript-language-server exited"; 3]
     );
+    for (tag, remove_program) in [
+        ("served-cleared-exit", false),
+        ("served-cleared-spawn", true),
+    ] {
+        let (_, mut a) = project_app(tag, &files);
+        a.no_external();
+        let error = json!({ "code": -32603, "message": none });
+        let on = json!({ "initialize": [{ "error": error }] });
+        serve_as(&mut a, &on, TYPESCRIPT_SERVER);
+        d_on(&mut a, "app.ts", "const b = a");
+        answered(&mut a);
+        assert_eq!(a.message, "no TypeScript for typescript-language-server");
+        let bin = a.root.with_extension("bin").join(TYPESCRIPT_SERVER.1);
+        std::fs::remove_file(&bin).unwrap();
+        if !remove_program {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for _ in 0..2 {
+            d_on(&mut a, "app.ts", "const b = a");
+            answered(&mut a);
+            assert_eq!(a.message, "typescript-language-server exited", "{tag}");
+        }
+    }
 }
 
 #[test]

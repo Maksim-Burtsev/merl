@@ -467,8 +467,9 @@ pub fn exited(name: &str, refused: Option<&str>) -> String {
 
 fn typescript_beside(server: &Path, machine: &Machine) -> bool {
     let node_path = machine.var("NODE_PATH").map(std::env::split_paths);
+    let in_node_path = (node_path.into_iter().flatten()).filter(|d| d.is_absolute());
     (server.ancestors().map(|d| d.join("node_modules")))
-        .chain(node_path.into_iter().flatten())
+        .chain(in_node_path)
         .any(|d| d.join("typescript").exists())
 }
 
