@@ -1454,6 +1454,8 @@ fn d_on_a_file_outside_the_folder_brings_back_the_server_three_others_stopped() 
         &[
             ("pkg/pyproject.toml", ""),
             ("pkg/m.py", "x = 1\n"),
+            ("other/pyproject.toml", ""),
+            ("other/n.py", "x = 1\n"),
             ("main.go", "package main\n"),
             ("m.lua", "x = 1\n"),
             ("m.php", "<?php\n"),
@@ -1481,22 +1483,25 @@ fn d_on_a_file_outside_the_folder_brings_back_the_server_three_others_stopped() 
         }
         until(|| !alive(pids(&log)[started - 1]));
     };
-    drop(ask(&mut servers, &dir.join("pkg/m.py")));
-    until(|| pids(&log).len() == 1);
-    three_others(&mut servers, 1);
+    for (n, file) in ["pkg/m.py", "other/n.py"].iter().enumerate() {
+        assert!(ask(&mut servers, &dir.join(file)).is_ok());
+        until(|| roots(&log).len() == n + 1);
+    }
+    three_others(&mut servers, 2);
     show(&mut servers, &outside);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(pids(&log).len(), 4, "a file outside shown started it again");
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(pids(&log).len(), 5, "a file outside shown started it again");
     assert!(ask(&mut servers, &outside).is_ok());
-    until(|| roots(&log).len() == 5);
-    let at_pkg = roots(&log)
-        .iter()
-        .filter(|r| **r == uri(&dir.join("pkg")))
-        .count();
-    assert_eq!(at_pkg, 2);
-    three_others(&mut servers, 5);
+    until(|| roots(&log).len() == 6);
+    let all = got(&log);
+    let last = all.iter().rfind(|m| m["method"] == "initialize").unwrap();
+    assert_eq!(last["params"]["rootUri"], uri(&dir.join("other")));
+    three_others(&mut servers, 6);
     show(&mut servers, &dir.join("pkg/m.py"));
-    until(|| pids(&log).len() == 9);
+    until(|| pids(&log).len() == 10);
+    three_others(&mut servers, 10);
+    std::fs::remove_dir_all(dir.join("pkg")).unwrap();
+    assert!(ask(&mut servers, &outside).is_err(), "its folder is gone");
     drop(a);
 }
 
@@ -2129,61 +2134,71 @@ fn clangd_is_told_where_the_compile_commands_are_and_the_status_says_nothing_mor
 fn the_next_d_restarts_clangd_once_the_compile_commands_it_started_with_are_not_these() {
     let (dir, a) = project_app(
         "served-c-restart",
-        &[("src/main.c", "x\n"), ("m.py", "x\n")],
+        &[("src/main.c", "x\n"), ("m.py", "x\n"), ("m.lua", "x\n")],
     );
     let bin = dir.with_extension("bin");
-    let (mut machine, log) = stand_in::as_server(&bin, &json!({}), ("c", "clangd"));
-    let command = machine.config["c"].clone();
-    machine.config.insert("python".to_owned(), command);
+    let main = dir.join("src/main.c");
+    let on = definition(&at_(&uri(&main), 0, 0));
+    let (mut machine, log) = stand_in::as_server(&bin, &on, ("c", "clangd"));
+    for key in ["python", "lua"] {
+        let command = machine.config["c"].clone();
+        machine.config.insert(key.to_owned(), command);
+    }
     let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
-    let outside = dir.with_extension("sdk").join("stdio.h");
     let ask = |servers: &mut Servers, file: &Path| {
         let Ok(asking) = servers.ask(file, "x\n".into(), (0, 0), "x".into(), false) else {
             panic!("no server for {}", file.display());
         };
-        drop(asking.asked.answer.recv_timeout(Duration::from_secs(30)));
+        let answer = asking.asked.answer.recv_timeout(Duration::from_secs(30));
+        assert!(matches!(answer, Ok(Ok(places)) if places.len() == 1));
         (pids(&log).len(), asking.lacking.is_some())
     };
     let told = || {
         let all = got(&log);
         let last = all.iter().rfind(|m| m["method"] == "initialize").unwrap();
-        last["params"]["initializationOptions"].clone()
+        last["params"]["initializationOptions"]["compilationDatabasePath"].clone()
     };
     let write = |folder: &str| {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
         std::fs::write(dir.join(folder).join("compile_commands.json"), "[]").unwrap();
     };
-    let main = dir.join("src/main.c");
-    assert_eq!(ask(&mut servers, &main), (1, true));
-    let mut started = 1;
-    for (folder, by_itself) in [
-        ("out", false),
-        ("cmake-build-debug", false),
-        ("build", true),
-        ("", true),
-    ] {
-        write(folder);
-        servers.show(&main, "x\n".into(), Instant::now());
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(pids(&log).len(), started, "{folder}: only shown");
-        let before = pids(&log)[started - 1];
-        assert_eq!(ask(&mut servers, &main), (started + 1, false), "{folder}");
-        until(|| !alive(before));
-        let path = json!({ "compilationDatabasePath": dir.join(folder) });
-        assert_eq!(told(), if by_itself { Value::Null } else { path });
-        write(folder);
-        assert_eq!(ask(&mut servers, &main).0, started + 1, "written again");
+    let forget = |folder: &str| {
         std::fs::remove_file(dir.join(folder).join("compile_commands.json")).unwrap();
-        assert_eq!(ask(&mut servers, &main), (started + 2, true), "deleted");
-        assert_eq!(told(), Value::Null);
-        started += 2;
-    }
+    };
+    ask(&mut servers, &dir.join("m.py"));
+    ask(&mut servers, &dir.join("m.lua"));
+    assert_eq!(ask(&mut servers, &main), (3, true));
+    write("cmake-build-debug");
+    servers.show(&main, "x\n".into(), Instant::now());
+    drop(servers.ask(&main, "x\n".into(), (0, 0), "x".into(), true));
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(pids(&log).len(), 3, "a file shown, or a press's second ask");
+    assert_eq!(ask(&mut servers, &main), (4, false));
+    until(|| !alive(pids(&log)[2]));
+    assert_eq!(told(), json!(dir.join("cmake-build-debug")));
+    write("cmake-build-debug");
+    assert_eq!(ask(&mut servers, &main).0, 4, "written again");
     write("out");
-    assert_eq!(ask(&mut servers, &outside), (started + 1, false));
-    let python = dir.join("m.py");
-    assert_eq!(ask(&mut servers, &python).0, started + 2);
-    std::fs::remove_dir_all(dir.join("out")).unwrap();
-    assert_eq!(ask(&mut servers, &python).0, started + 2, "not C's");
+    assert_eq!(ask(&mut servers, &main), (5, false), "moved");
+    assert_eq!(told(), json!(dir.join("out")));
+    write("build");
+    assert_eq!(ask(&mut servers, &main), (6, false), "clangd's own place");
+    assert_eq!(told(), Value::Null);
+    write("");
+    assert_eq!(ask(&mut servers, &main), (7, false), "the root");
+    for folder in ["", "build", "out", "cmake-build-debug"] {
+        forget(folder);
+    }
+    assert_eq!(ask(&mut servers, &main), (8, true), "deleted");
+    write("out");
+    let outside = dir.with_extension("sdk").join("stdio.h");
+    assert_eq!(ask(&mut servers, &outside), (9, false));
+    assert_eq!(ask(&mut servers, &dir.join("m.py")).0, 9, "not C's");
+    assert!(pids(&log)[..2].iter().all(|&pid| alive(pid)));
+    forget("out");
+    std::fs::remove_file(bin.join("clangd")).unwrap();
+    assert_eq!(ask(&mut servers, &main).0, 9, "no program to restart");
+    assert!(alive(pids(&log)[8]));
     drop(a);
 }
 
