@@ -75,6 +75,7 @@ pub struct Server {
     state: Arc<Mutex<State>>,
     running: Option<(Sender<Event>, JoinHandle<Ended>)>,
     parked: Docs,
+    refused: Option<String>,
     died: Option<Instant>,
     next_id: u64,
 }
@@ -93,6 +94,7 @@ impl Server {
             state: Arc::new(Mutex::new(State::Loading)),
             running: None,
             parked: Docs::default(),
+            refused: None,
             died: None,
             next_id: FIRST_REQUEST,
         };
@@ -103,6 +105,11 @@ impl Server {
     pub fn state(&mut self) -> State {
         self.reap();
         worker::get(&self.state)
+    }
+
+    pub fn refused(&mut self) -> Option<&str> {
+        self.reap();
+        self.refused.as_deref()
     }
 
     pub fn open(&mut self, path: &Path, text: String) {
@@ -197,6 +204,7 @@ impl Server {
     }
 
     fn run(&mut self) {
+        self.refused = None;
         let docs = std::mem::take(&mut self.parked);
         match worker::spawn(&self.launch, &self.paths, docs, &self.state, &self.log) {
             Ok(running) => self.running = Some(running),
@@ -221,6 +229,7 @@ impl Server {
         let at = match worker.join() {
             Ok(ended) => {
                 self.parked = ended.docs;
+                self.refused = ended.refused;
                 ended.at
             }
             Err(_) => Instant::now(),
