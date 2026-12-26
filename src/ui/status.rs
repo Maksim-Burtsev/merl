@@ -146,8 +146,13 @@ fn fit_message(app: &App, spans: &mut [Span], width: usize) {
 }
 
 pub(super) fn fit_named(text: &str, name_at: &std::ops::Range<usize>, room: usize) -> String {
-    let (head, rest) = text.split_at(name_at.start);
-    let (name, tail) = rest.split_at(name_at.len());
+    let (Some(head), Some(name), Some(tail)) = (
+        text.get(..name_at.start),
+        text.get(name_at.clone()),
+        text.get(name_at.end..),
+    ) else {
+        return text.to_owned();
+    };
     let name = fit_name(
         name,
         room.saturating_sub(wrap::width(head) + wrap::width(tail)),

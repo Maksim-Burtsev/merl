@@ -507,12 +507,23 @@ def selftest():
         assert [span(7), span(1)] == [[("é.rs", 0, 4, (0, 10))], [("é.rs", 0, 4, (0, 4))]], \
             "a place's end in bytes, never before its start, for merl's rule on the cursor's line"
         with open(os.path.join(top, "b.sh"), "w", encoding="utf-8") as f:
-            f.write("make() { make; }\nfunction foo-bar {\n  foo-bar\n}\nx=${x:-2}\n")
+            f.write("make() { make; }\nfunction foo-bar {\n  foo-bar\n}\nx=${x:-2}\ny=$(y 1)\nfunction foo-2fa {\n"
+                    "  foo-2fa\n}\n  function inner {\n    inner\n  }\n")
         named = lambda cursor, *place: pressed.at_shell_names([("b.sh", *place)], top, ("b.sh", *cursor))[0][1:]
-        assert [named((0, 9), 0, 0, (0, 16)), named((2, 6), 1, 0, (3, 1)), named((4, 5), 4, 0, (4, 9)),
-                named((2, 2), 1, 0, (1, 0))] == [
-            (0, 0, (0, 4)), (1, 9, (1, 16)), (4, 0, (4, 9)), (1, 0, (1, 0))], \
+        assert [named((0, 9), 0, 0, (0, 16)), named((0, 10), 0, 0, (0, 16)), named((2, 6), 1, 0, (3, 1)),
+                named((4, 5), 4, 0, (4, 9)), named((5, 4), 5, 0, (5, 8)), named((2, 6), 0, 0, (0, 16)),
+                named((7, 7), 6, 0, (8, 1)), named((10, 4), 9, 2, (11, 3)), named((2, 2), 1, 0, (1, 0))] == [
+            (0, 0, (0, 4)), (0, 0, (0, 4)), (1, 9, (1, 16)), (4, 0, (4, 9)), (5, 0, (5, 8)), (0, 0, (0, 16)),
+            (6, 9, (6, 16)), (9, 11, (9, 16)), (1, 0, (1, 0))], \
             "merl lands on a shell function's name inside the whole function answered, never inside a variable's (#1834)"
+        shell = os.path.join(top, "b.sh")
+        shell_ref = {"file": "b.sh", "line": 7, "col": 7, "encoding": "utf-16", "result": {
+            "uri": "file://" + quote(shell), "range": {"start": {"line": 6, "character": 0},
+                                                       "end": {"line": 8, "character": 1}}}}
+        shell_merl = {"file": "b.sh", "line": 7, "col": 7, "placed": True, "outcome": "jump",
+                      "places": [[shell, 6, 9]]}
+        assert judged([shell_merl], top, [shell_ref], top)[0][1] == "same", \
+            "judged narrows a shellscript referee range to the function's name (#1834)"
     pressed.selftest()
     interface = "/tmp/sourcekit-lsp/GeneratedInterfaces/{}/Swift.String.swiftinterface"
     assert short(interface.format(4852), "/p") == short(interface.format(1907), "/p"), \

@@ -491,6 +491,87 @@ y=$(y 1)
 }
 
 #[test]
+fn an_indented_or_unrelated_shell_function_lands_by_the_same_rule() {
+    let code = "make() { make; }\nother\n  function inner {\n    inner\n  }\n";
+    let (one_line, indented) = (((0, 0), (0, 16)), ((2, 2), (4, 3)));
+    for (i, (what, at, (from, to), lands, said)) in [
+        (
+            "an answer on another function",
+            (1, 0),
+            one_line,
+            (0, 0),
+            "other: via",
+        ),
+        (
+            "an indented function",
+            (3, 4),
+            indented,
+            (2, 11),
+            "inner: via",
+        ),
+        (
+            "the name of an indented function",
+            (2, 15),
+            indented,
+            (2, 15),
+            "inner: no definition",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tag = format!("served-shell-indented-{i}");
+        let (dir, mut a) = project_app(&tag, &[("b.sh", code)]);
+        a.no_external();
+        let b = uri(&dir.join("b.sh"));
+        let on = definition(&from_to(&b, from, to));
+        serve_as(&mut a, &on, ("bash", "bash-language-server"));
+        d_at(&mut a, "b.sh", at.0, at.1);
+        assert_eq!((a.line, a.col), lands, "{what}");
+        assert!(a.message.starts_with(said), "{what}: {}", a.message);
+    }
+}
+
+#[test]
+fn a_non_shell_function_answered_whole_keeps_its_start() {
+    let code = "function make() {\n  return make()\n}\n";
+    let (dir, mut a) = project_app("served-ts-whole", &[("a.ts", code)]);
+    a.no_external();
+    let ts = uri(&dir.join("a.ts"));
+    let on = definition(&from_to(&ts, (0, 0), (2, 1)));
+    serve_as(&mut a, &on, ("typescript", "typescript-language-server"));
+    d_at(&mut a, "a.ts", 1, 9);
+    assert_eq!((a.line, a.col), (0, 0));
+}
+
+#[test]
+fn the_list_s_title_marks_its_server_even_when_the_status_line_adds_a_note() {
+    let files = [
+        ("use.c", "int main(void) { return twice(1); }\n"),
+        (
+            "util.h",
+            "int twice(int);\nint twice(int x) { return x * 2; }\n",
+        ),
+    ];
+    let (dir, mut a) = project_app("served-title-lacking", &files);
+    a.no_external();
+    let util = uri(&dir.join("util.h"));
+    let on = definition(&json!([at_(&util, 0, 4), at_(&util, 1, 4)]));
+    serve_as(&mut a, &on, ("c", "commands"));
+    d_on(&mut a, "use.c", "return twice");
+    answered(&mut a);
+    assert_eq!(
+        a.message,
+        "twice: via commands, 2 declarations, no compile commands"
+    );
+    let picker = a.picker.as_ref().unwrap();
+    assert_eq!(
+        picker.title.get(picker.server_at.clone().unwrap()),
+        Some("commands")
+    );
+}
+
+#[test]
 fn a_press_while_the_server_loads_is_held_and_lands_when_it_answers() {
     let (dir, mut a, _) = served("loading", &json!({}));
     let b = uri(&dir.join("b.py"));
