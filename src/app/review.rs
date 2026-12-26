@@ -246,7 +246,10 @@ impl App {
     }
 
     pub fn note_seen(&mut self) {
-        let Some(rel) = self.rel_current().filter(|_| self.review.is_some()) else {
+        let Some(rel) = self
+            .rel_current()
+            .filter(|_| self.review.is_some() && self.view_w > 0)
+        else {
             return;
         };
         let mut at = (self.top_line, self.top_row);
@@ -264,34 +267,47 @@ impl App {
         let mut seen = self.seen.remove(&rel).unwrap_or_default();
         for drawn in rows.chunk_by(|a, b| a.0 == b.0) {
             let ((t, first), (_, last)) = (drawn[0], drawn[drawn.len() - 1]);
-            let new = if self.nowrap() {
-                self.unwrapped_drawn(t)
-            } else {
-                let bytes = self.bytes_of_rows(t);
-                bytes[first].start..bytes[last].end
-            };
-            if !new.is_empty() {
-                add_range(seen.entry(t).or_default(), new);
+            if self.nowrap() {
+                if let Some(new) = self.unwrapped_drawn(t) {
+                    let entry = seen.entry(t).or_default();
+                    if !new.is_empty() {
+                        add_range(entry, new);
+                    }
+                }
+                continue;
             }
+            let bytes = self.bytes_of_rows(t);
+            add_range(
+                seen.entry(t).or_default(),
+                bytes[first].start..bytes[last].end,
+            );
         }
         self.seen.insert(rel, seen);
     }
 
-    fn unwrapped_drawn(&self, t: TextLine) -> Range<usize> {
+    fn unwrapped_drawn(&self, t: TextLine) -> Option<Range<usize>> {
         let raw = self.text(t);
-        match t {
+        let text = shown_str(raw);
+        let clips = Buffer::clips(raw);
+        let end = wrap::width(text);
+        if end == 0 && !clips {
+            return Some(0..(text.len() + 1));
+        }
+        let w = end + usize::from(clips);
+        let (bytes, start, right_clipped) = match t {
             TextLine::File(_) => {
                 let u = self.unwrapped_row(raw);
-                u.bytes.start..(u.bytes.end + usize::from(!u.right_mark))
+                (u.bytes, self.left + usize::from(u.left_mark), u.right_mark)
             }
             TextLine::Deleted(..) => {
-                let text = shown_str(raw);
-                let (bytes, _) = wrap::cut(text, self.left, self.left + self.view_w);
-                let w = wrap::width(text) + usize::from(Buffer::clips(raw));
-                let end = w <= self.left + self.view_w;
-                bytes.start..(bytes.end + usize::from(end))
+                let (b, _) = wrap::cut(text, self.left, self.left + self.view_w);
+                (b, self.left, w > self.left + self.view_w)
             }
-        }
+        };
+        (start < w).then(|| {
+            let tail = !right_clipped && (clips || !bytes.is_empty());
+            bytes.start..(bytes.end + usize::from(tail))
+        })
     }
 
     fn bytes_of_rows(&self, t: TextLine) -> Vec<Range<usize>> {
@@ -304,7 +320,13 @@ impl App {
 
     pub(super) fn unseen_in_hunk(&self) -> Option<(TextLine, usize)> {
         let rel = self.rel_current()?;
-        if self.viewed.contains_key(&rel) || self.folded_here().is_some() {
+        let top_note = (self.notes.focus).is_some_and(|i| {
+            self.notes
+                .here
+                .iter()
+                .any(|h| h.idx == i && h.top.is_some())
+        });
+        if self.viewed.contains_key(&rel) || self.folded_here().is_some() || top_note {
             return None;
         }
         let lines = self.tall_hunk_lines(self.at())?;
@@ -316,7 +338,11 @@ impl App {
         });
         let seen = self.seen.get(&rel);
         lines.into_iter().find_map(|t| {
-            let drawn = seen.and_then(|s| s.get(&t)).map_or(&[][..], Vec::as_slice);
+            let entry = seen.and_then(|s| s.get(&t));
+            if self.nowrap() {
+                return (entry.is_none() && Some((t, 0)) != cursor).then_some((t, 0));
+            }
+            let drawn = entry.map_or(&[][..], Vec::as_slice);
             let rows = self.bytes_of_rows(t).into_iter().enumerate();
             rows.filter(|(_, b)| !drawn.iter().any(|d| d.start <= b.start && b.end <= d.end))
                 .map(|(row, _)| (t, row))

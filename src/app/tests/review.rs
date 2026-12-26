@@ -3315,7 +3315,9 @@ fn turning_wrap_on_after_an_unwrapped_draw_still_walks_the_unseen_rows() {
             ("big.csv", changed),
             (
                 "short.csv",
-                numbered("s", 0..10) + "a,b,c\n" + &numbered("s", 11..30),
+                numbered("s", 0..10)
+                    + "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x\n"
+                    + &numbered("s", 11..30),
             ),
         ],
     );
@@ -3342,14 +3344,18 @@ fn turning_wrap_on_after_an_unwrapped_draw_still_walks_the_unseen_rows() {
         "{stops:?}"
     );
 
+    let mut s = Screens::new(&mut a, 100, 24);
     a.jump_to(&dir.join("short.csv"), 1);
     a.remember_hunk();
     s.draw(&mut a);
     s.c(&mut a);
     assert_eq!(a.rel_current(), Some("short.csv".into()));
     assert!(a.nowrap());
-    s.key(&mut a, KeyCode::Char('w'), KeyModifiers::NONE);
-    s.resize(&mut a, 12, 6);
+    press(&mut a, KeyCode::Char('w'), KeyModifiers::NONE);
+    assert!(!a.nowrap());
+    (a.top_line, a.top_row, a.center) = (10, 0, Center::Off);
+    s.resize(&mut a, 14, 4);
+    assert!(a.text_rows(a.text(TextLine::File(10))).len() >= 4);
     s.c(&mut a);
     assert!(
         a.viewed.contains_key(Path::new("short.csv")),
@@ -3431,34 +3437,28 @@ fn touching_drawn_ranges_clipped_lines_and_m_then_c_on_a_tall_line() {
     let mut a = review_start(&dir, None);
     a.show_tree = false;
     a.jump_to(&dir.join("big"), 1);
-    a.seen.clear();
+    a.remember_hunk();
     let mut s = Screens::new(&mut a, 80, 11);
     let rows80 = a.text_rows(a.text(TextLine::File(20)));
-    let seam = rows80[15].start;
-    let covered = rows80[5].start..rows80[25].start;
+    let seam = rows80[10].start;
+    let covered = 0..rows80[20].start;
     a.seen.clear();
-    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 5, 20, rows80[5].start, Center::Off);
+    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 0, 20, 0, Center::Off);
     s.draw(&mut a);
-    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 15, 20, seam, Center::Off);
+    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 10, 20, seam, Center::Off);
     s.draw(&mut a);
-    (a.top_line, a.top_row, a.line, a.col, a.center) = (0, 0, 0, 0, Center::Off);
-    s.resize(&mut a, 110, 11);
+    (a.top_line, a.top_row, a.line, a.col, a.center) = (20, 0, 20, 0, Center::Off);
+    s.resize(&mut a, 110, 4);
     let rows110 = a.text_rows(a.text(TextLine::File(20)));
     let straddling = rows110
         .iter()
-        .find(|r| {
-            covered.start <= r.start && r.start < seam && seam < r.end && r.end <= covered.end
-        })
+        .find(|r| r.start < seam && seam < r.end && r.end <= covered.end)
         .cloned()
         .expect("a wider row straddles the seam of the two touching draws");
-    let mut stops = Vec::new();
-    s.c(&mut a);
-    while a.rel_current() == Some("big".into()) && stops.len() < 12 {
-        stops.push(s.c(&mut a));
-    }
+    let first_stop = s.c(&mut a);
     assert!(
-        !stops.contains(&(TextLine::File(20), straddling.start)),
-        "c did not re-visit {straddling:?} across seam {seam}: {stops:?}"
+        first_stop.0 == TextLine::File(20) && first_stop.1 >= straddling.end,
+        "c skipped {straddling:?} across coalesced seam {seam}, stopping at {first_stop:?}"
     );
     drop(std::fs::remove_dir_all(dir));
 
@@ -3506,4 +3506,90 @@ fn touching_drawn_ranges_clipped_lines_and_m_then_c_on_a_tall_line() {
         "m then c skips the remaining unseen rows of the tall line"
     );
     drop(std::fs::remove_dir_all(dir3));
+}
+
+#[test]
+fn unwrapped_tall_hunk_walks_forward_without_ping_pong_and_checks_left_scroll() {
+    let wide = "a,".repeat(60) + "z\n";
+    let dir = feature_repo(
+        "nowrapcsv35",
+        &[("keep", "k\n".into())],
+        &[("big.csv", wide.repeat(35))],
+    );
+    let mut a = review_start(&dir, None);
+    a.jump_to(&dir.join("big.csv"), 1);
+    a.remember_hunk();
+    let mut s = Screens::new(&mut a, 80, 24);
+    assert!(a.nowrap());
+    let first = s.c(&mut a);
+    assert!(
+        first.0 > TextLine::File(20),
+        "c jumps directly to the first unseen line below the screen: {first:?}"
+    );
+    s.c(&mut a);
+    assert_ne!(a.rel_current(), Some("big.csv".into()));
+    assert!(a.viewed.contains_key(Path::new("big.csv")));
+    drop(std::fs::remove_dir_all(dir));
+
+    let clipped = "x".repeat(20_005) + "\n";
+    let dir2 = feature_repo(
+        "nowrapleft",
+        &[("clip.csv", clipped.clone())],
+        &[("clip.csv", "hi\n".to_owned() + &clipped + &wide.repeat(30))],
+    );
+    let mut a2 = review_start(&dir2, None);
+    a2.jump_to(&dir2.join("clip.csv"), 1);
+    a2.remember_hunk();
+    a2.seen.clear();
+    a2.view_w = 50;
+    a2.view_h = 10;
+    (a2.top_line, a2.top_row, a2.left) = (0, 0, 20_001);
+    a2.note_seen();
+    let seen = &a2.seen[Path::new("clip.csv")];
+    assert!(
+        !seen.contains_key(&TextLine::Deleted(0, 0))
+            && !seen.contains_key(&TextLine::File(0))
+            && !seen.contains_key(&TextLine::File(1)),
+        "lines scrolled completely off the left edge are not marked seen: {seen:?}"
+    );
+    drop(std::fs::remove_dir_all(dir2));
+}
+
+#[test]
+fn top_of_file_waiting_agent_notes_all_stop_before_hunk_walk() {
+    let tall = data_line("head", 220);
+    let dir = feature_repo("topnotes", &[("z.rs", "old\n".into())], &[("z.rs", tall)]);
+    std::fs::create_dir_all(dir.join(".git/merl/notes")).unwrap();
+    let reply = "reply ".repeat(220);
+    std::fs::write(
+        dir.join(".git/merl/notes/feature"),
+        format!(
+            "# merl notes\n\nz.rs:1\n> vanished_1\nq1\nagent: {reply}\n\nz.rs:2\n> vanished_2\nq2\nagent: second\n"
+        ),
+    )
+    .unwrap();
+    let mut a = review_start(&dir, None);
+    let mut s = Screens::new(&mut a, 80, 24);
+    assert_eq!(a.rel_current(), Some("new".into()));
+    s.c(&mut a);
+    assert_eq!(
+        (a.rel_current().as_deref(), a.notes.focus),
+        (Some(Path::new("z.rs")), Some(0))
+    );
+    s.c(&mut a);
+    assert_eq!(
+        (a.rel_current().as_deref(), a.notes.focus),
+        (Some(Path::new("z.rs")), Some(1))
+    );
+    s.c(&mut a);
+    assert_eq!(
+        (a.rel_current().as_deref(), a.notes.focus),
+        (Some(Path::new("z.rs")), None)
+    );
+    assert!(!a.viewed.contains_key(Path::new("z.rs")));
+    while a.rel_current() == Some("z.rs".into()) && a.message.is_empty() {
+        s.c(&mut a);
+    }
+    assert_eq!(s.rows_never_drawn(&a, TextLine::File(0)), [""; 0]);
+    drop(std::fs::remove_dir_all(dir));
 }
