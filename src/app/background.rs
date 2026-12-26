@@ -545,9 +545,10 @@ impl App {
         if let Some((kind, title, items)) = told.picked {
             self.show_picker(kind, items);
             if let Some(p) = &mut self.picker {
-                p.server_at = (self.message_name.as_ref())
+                let server = (self.message_name.as_ref())
                     .filter(|(message, _)| *message == told.message)
-                    .map(|(_, at)| at.clone());
+                    .and_then(|(message, at)| message.get(at.clone()));
+                p.server_at = (server.and_then(|name| naming(&title, name))).map(|(_, at)| at);
                 p.title = title;
             }
         }
