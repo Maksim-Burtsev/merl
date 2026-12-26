@@ -369,7 +369,9 @@ fn uv_workspace(package: &Path, dirs: &[&Path]) -> Option<PathBuf> {
         let rel = package.strip_prefix(d).ok()?.to_str()?;
         let names = |key: &str, star: &str| listed(ws, key).iter().any(|p| glob(p, star, rel));
         let member = rel.is_empty()
-            || names("members", WITHIN_A_FOLDER) && !names("exclude", ACROSS_FOLDERS);
+            || d.join(".venv/bin/python").is_file()
+                && names("members", WITHIN_A_FOLDER)
+                && !names("exclude", ACROSS_FOLDERS);
         member.then(|| d.to_path_buf())
     })
 }

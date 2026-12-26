@@ -469,7 +469,14 @@ fn a_member_of_a_uv_workspace_roots_at_the_workspace() {
     project("packages/apart", "[tool.uv]\nmanaged = false\n");
     project("packages/own", "[tool.uv.workspace]\nmembers = [\"sub\"]\n");
     project("packages/own/sub", "");
+    write("packages/own/.venv/bin/python", "");
     let root = |f: &str| root(&top.join(f).join("src/a.py"), &top, []);
+    assert_eq!(
+        root("packages/api"),
+        top.join("packages/api"),
+        "with no .venv at the top there is nothing to find there"
+    );
+    write(".venv/bin/python", "");
     for member in ["packages/api", "cli", "deep/x", "deep/x/y", "liba", "svc-a"] {
         assert_eq!(root(member), top, "{member} is a member");
     }
