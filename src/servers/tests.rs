@@ -998,3 +998,109 @@ fn compile_commands_are_looked_for_where_builds_put_them() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn from_the_working_folder(path: &Path) -> PathBuf {
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let mut relative: PathBuf = std::iter::repeat_n("..", up).collect();
+    relative.push(path.strip_prefix("/").unwrap());
+    relative
+}
+
+#[test]
+fn an_empty_or_relative_path_entry_is_skipped() {
+    let dir = scratch("relative-path");
+    let project = dir.join("project");
+    program(&dir.join("near/rust-analyzer"));
+    program(&dir.join("near/cargo"));
+    let near = from_the_working_folder(&dir.join("near"));
+    assert!(executable(&near.join("rust-analyzer")), "{near:?}");
+    let mut m = machine(&dir, &[]);
+    let entries = [
+        PathBuf::new(),
+        near,
+        ".".into(),
+        dir.join("bin"),
+        PathBuf::new(),
+    ];
+    m.env[0].1 = std::env::join_paths(entries).unwrap();
+    let Found::Missing { looked, .. } = find(RUST, &project, &m) else {
+        panic!("found through a relative entry");
+    };
+    assert_eq!(
+        looked,
+        [
+            dir.join("bin"),
+            dir.join("home/.local/share/nvim/mason/bin"),
+            zed(&dir),
+            dir.join("toolchain"),
+        ]
+    );
+    assert_eq!(cargo(&m), None, "cargo is looked for in the same places");
+    let m = machine(&dir, &["near"]);
+    assert_eq!(
+        server(find(RUST, &project, &m)).program,
+        dir.join("near/rust-analyzer")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_relative_command_is_the_file_from_merl_s_working_folder_by_its_full_path() {
+    let dir = scratch("relative-command");
+    program(&dir.join("abs/ra"));
+    let command = from_the_working_folder(&dir.join("abs/ra"));
+    let mut m = machine(&dir, &[]);
+    m.config.insert(
+        "rust".into(),
+        ServerSetting::Command(command.display().to_string()),
+    );
+    let s = server(find(RUST, &dir.join("project"), &m));
+    assert_eq!(s.program, std::env::current_dir().unwrap().join(command));
+    assert_eq!(s.real, dir.join("abs/ra"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_bare_repository_s_worktree_lacks_node_modules_and_borrows_no_venv() {
+    let dir = scratch("bare");
+    let main = dir.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("a.ts"), "\n").unwrap();
+    std::fs::write(main.join("a.py"), "\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "."]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    );
+    git(&dir, &["clone", "-q", "--bare", "main", "x.git"]);
+    let add = ["worktree", "add", "-q", "--detach", "wt"];
+    git(&dir, &[&["--git-dir=x.git"][..], &add].concat());
+    program(&dir.join(".venv/bin/python"));
+    program(&dir.join("bin/pylsp"));
+    let mut m = machine(&dir, &["bin"]);
+    m.config
+        .insert("typescript".into(), ServerSetting::On(false));
+    let (python, wt) = (dir.join("bin/pylsp"), dir.join("wt"));
+    let python = format!("Python     pylsp  {}\n", python.display());
+    assert_eq!(
+        listing(&wt, false, &m),
+        format!(
+            "{python}TypeScript off in config.toml\n           no node_modules in this worktree\n"
+        )
+    );
+    std::fs::create_dir_all(wt.join("node_modules")).unwrap();
+    assert_eq!(
+        listing(&wt, false, &m),
+        format!("{python}TypeScript off in config.toml\n")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
