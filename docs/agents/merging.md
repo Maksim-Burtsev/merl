@@ -12,8 +12,8 @@
   `check (macos-latest)`, and `Site / build` once added to ruleset #23263909 — until then, also
   check `Site / build` is not failing before leaving a PR on auto-merge), and nobody waits on
   CI. On a red check after auto-merge is armed: run `gh pr merge --disable-auto` first, fix,
-  run `tools/ci-local`, push, and resume `AGENTS.md` step 8 (design re-read if `< 2/2`, then
-  `/punchcard:verify`, within the 6-run cap); re-arm `--auto --match-head-commit <new-sha>`
+  run `tools/ci-local`, push, and resume `AGENTS.md` step 8 (`/punchcard:verify`, within the
+  6-run cap); re-arm `--auto --match-head-commit <new-sha>`
   only on `Next: merge.` (if no verify round or run is left, leave auto-merge off and label
   `needs-owner`).
 - A change the user has to learn (a new or changed key, screen, animation or default, and also
