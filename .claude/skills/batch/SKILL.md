@@ -35,7 +35,7 @@ Ask nothing the repo already answers: invisible work merges when it is green
 | Kind | Shape |
 |---|---|
 | **Night run**: many tasks, owner away | every invisible task goes into one epic branch, and the epic gets one bounded Punchcard loop as a whole; a full Punchcard per branch once spent ~30 % of a weekly limit in a night |
-| **Day stream**: 5–10 small tasks, about an hour | each task is its own PR into master, checked by the interleaved design + Punchcard + verify loop, merged when green |
+| **Day stream**: 5–10 small tasks, about an hour | each task is its own PR into master, checked by the design + Punchcard + verify loop, merged when green |
 | **Release preparation** | tasks gather in an epic, as in a night run |
 
 The kind is a default, not a law. What the owner says in the session wins over it and over any
@@ -154,33 +154,33 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   not the builder's to change (`implementer.md`), and on 2026-11-02 four rows its own rule then
   hit were half of Python's and Swift's gains. Take those files out of the branch and give the
   rows the implementer reported to an agent that did not build the rule, as a commit of its own.
-- **Design first, interleaved ahead of regression checks.** Every implementer whose task
+- **Design first, once, ahead of the regression checks.** Every implementer whose task
   changed code runs Punchcard's read-only design review (`punchcard-design` 2.2.0, one
   `merl-finder` writing only the requested `--output` file with absolute paths and task text
   attached) before its last push (`implementer.md`). `Next: stop — hand to a human.` (`🔴`)
   stops under `needs-owner`; `Next: reshape …` (`🟠`) gets one bounded reshape pass (at most
-  one commit per `🟠` card, one concern per commit) ahead of the next regression check (never
-  after the last check). Record each reshape's telemetry line from implementer reports in the
-  batch ledger (`reshape: <pr/issue> | <card> | <files> | verify=<pass/fail/na> |
-  outcome=<kept/reverted>`). The skill tracks `0/2..2/2` in its marker; the hard ceiling is
+  one commit per `🟠` card, one concern per commit) ahead of the next regression check. A fix is
+  never read again by it (`AGENTS.md` step 8 says why). Record each reshape's telemetry line from
+  implementer reports in the batch ledger (`reshape: <pr/issue> | <card> | <files> |
+  verify=<pass/fail/na> | outcome=<kept/reverted>`). The hard ceiling is
   **at most 6 Punchcard runs per task or epic**, persisted one line per run
   (`<tool> <round> <sha>`) to a file (`<scratch>/punchcard-runs` or
   `<run-dir>/<epic-slug>-punchcard-runs`) and never reset on a rebase or fallback (a 7th stops
   and labels `needs-owner`).
 - **Own-PR issues.** The agent opens its PR, with before/after screencasts when it is visible
-  (then under `needs-owner`), and runs the interleaved loop (`D 0/2 → P 0/2 → D 1/2 → V 1/2 →
-  D 2/2 → V 2/2`, capped at 6 runs persisted in `<scratch>/punchcard-runs`) itself
+  (then under `needs-owner`), and runs the bounded loop (`D 0/2 → P 0/2 → V 1/2 → V 2/2`,
+  capped at 6 runs persisted in `<scratch>/punchcard-runs`) itself
   (`implementer.md`). Fixes are never auto-merged unverified: any fix commit runs `ci-local`,
-  pushes, and goes through a delta design re-read and `/punchcard:verify` before
+  pushes, and goes through `/punchcard:verify` before
   `gh pr merge --squash --auto --match-head-commit <sha>` (only when `/punchcard` ended with
   nothing to fix on the branch or verify ended with `Next: merge.`, taking `<sha>` from line 1
   of `review.md`; `🔴`, `Next: stop — hand to a human.` or hitting the 6-run cap leaves the PR
   under `needs-owner` with no auto-merge). On every wake, `gh pr list --author @me --json
   number,autoMergeRequest,statusCheckRollup` shows a red check (including `Site / build`): run
   `gh pr merge --disable-auto` first, then a fixer agent fixes, runs `tools/heavy
-  tools/ci-local`, pushes, and resumes step 3 (design re-read if `< 2/2`, then verify, within
-  the 6-run cap), re-arming `--auto --match-head-commit <new-sha>` only on `Next: merge.` (if
-  no verify round or run is left, leave auto-merge off and label `needs-owner`). The finders
+  tools/ci-local`, pushes, and resumes step 3 (verify, within the 6-run cap), re-arming
+  `--auto --match-head-commit <new-sha>` only on `Next: merge.` (if no verify round or run is
+  left, leave auto-merge off and label `needs-owner`). The finders
   run as `merl-finder` in the foreground inside the implementer (`run_in_background: false`),
   so the review comes back to it and not to you.
 - **The epic PR.** First merge `origin/master` into the epic, then the full `tools/heavy
@@ -191,7 +191,7 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
   `squash-msg.txt` in the run's folder from the ledger's merged `epic` rows, each
   implementer's report and `COMMON.md`'s footer and trailers; read every section, merge the ones of one
   issue and check `Closes` against what the reports say is left. Run the same bounded
-  interleaved loop at the epic level using per-epic filenames (`<run-dir>/<epic-slug>-design.md`,
+  loop at the epic level using per-epic filenames (`<run-dir>/<epic-slug>-design.md`,
   `<run-dir>/<epic-slug>-review.md`, `<run-dir>/<epic-slug>-punchcard-runs`, so a second epic
   never collides with the first), at most 6 Punchcard runs total and never reset:
   1. Start one `merl-finder` reading
@@ -211,17 +211,10 @@ owner's CLAUDE.md, memory and connectors: an implementer starts at ~18k tokens a
      agents (in parallel on branches off the epic when there are many, with
      `<epic-slug>-design.md` in hand) fix them, merge into the epic, run `tools/heavy
      tools/ci-local` and push.
-  3. Before each verify round (`1/2`, then `2/2` if verify returns
-     `Next: fix #N, then verify (1 of 2 left).`): if commits landed since the last design read
-     and `< 2/2` re-reads are spent, run `merl-finder` on `--output
-     <run-dir>/<epic-slug>-design.md` (with the answered review cards attached). On
-     `Next: stop — hand to a human.`, label `needs-owner` with no auto-merge; on
-     `Next: reshape …`, a fixer `merl-implementer` makes one bounded reshape pass (at most one
-     commit per `🟠` card, one concern per commit, keeping every fix's invariant), runs
-     `tools/heavy tools/ci-local`, pushes, and logs its `reshape:` telemetry line.
-  4. One fresh `merl-implementer` runs `/punchcard:verify --review
-     <run-dir>/<epic-slug>-review.md`. If verify falls back to a full review (`0/2`, no `Next:`
-     line), count it in `<epic-slug>-punchcard-runs` and apply step 2's three outcomes.
+  3. For each verify round (`1/2`, then `2/2` if verify returns
+     `Next: fix #N, then verify (1 of 2 left).`), one fresh `merl-implementer` runs
+     `/punchcard:verify --review <run-dir>/<epic-slug>-review.md`. If verify falls back to a
+     full review (`0/2`, no `Next:` line), count it in `<epic-slug>-punchcard-runs` and apply step 2's three outcomes.
      Otherwise: `Next: merge.` → `gh pr merge --squash --auto --match-head-commit <sha>` (from
      line 1 of `<epic-slug>-review.md`) and background `gh pr checks --watch` (on any red
      check, including `Site / build`: run `gh pr merge --disable-auto` first, have a fixer
