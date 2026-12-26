@@ -1141,7 +1141,7 @@ fn shown_once_rooted(servers: &mut Servers, file: &Path) {
     }
 }
 
-fn roots(log: &Path) -> Vec<String> {
+pub(super) fn roots(log: &Path) -> Vec<String> {
     let mut roots: Vec<String> = (got(log).iter())
         .filter(|m| m["method"] == "initialize")
         .map(|m| m["params"]["rootUri"].as_str().unwrap().to_owned())
@@ -1435,14 +1435,14 @@ fn d_on_a_file_outside_the_folder_brings_back_the_server_that_idled_out() {
         servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
     };
     drop(ask(&mut servers, &dir.join("pkg/m.py")));
-    until(|| pids(&log).len() == 1);
+    until(|| roots(&log).len() == 1);
     servers.tick(Instant::now() + Duration::from_secs(601), None);
     until(|| !alive(pids(&log)[0]));
     servers.show(&outside, "x = 1\n".into(), Instant::now());
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(pids(&log).len(), 1, "a file shown started it again");
     assert!(ask(&mut servers, &outside).is_ok());
-    until(|| pids(&log).len() == 2);
+    until(|| roots(&log).len() == 2);
     assert_eq!(roots(&log), [uri(&dir.join("pkg")), uri(&dir.join("pkg"))]);
     drop(a);
 }
