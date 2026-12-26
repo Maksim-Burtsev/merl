@@ -19,6 +19,7 @@ pub struct Servers {
     running: Vec<Running>,
     stopping: Vec<lsp::Server>,
     idle: Vec<(&'static str, PathBuf)>,
+    last_stopped: HashMap<&'static str, PathBuf>,
     missing: Vec<(&'static str, PathBuf)>,
     cargo: HashMap<PathBuf, Cargo>,
     pub(super) synced: Option<(PathBuf, u64)>,
@@ -69,6 +70,7 @@ impl Servers {
             running: Vec::new(),
             stopping: Vec::new(),
             idle: Vec::new(),
+            last_stopped: HashMap::new(),
             missing: Vec::new(),
             cargo: HashMap::new(),
             synced: None,
@@ -196,9 +198,8 @@ impl Servers {
             if let Some(latest) = ours.max_by_key(|&i| self.running[i].asked) {
                 return Ok(Some(latest));
             }
-            let idled = self.idle.iter().rev().find(|(l, _)| *l == language.key);
-            match idled {
-                Some((_, root)) if asked => root.clone(),
+            match self.last_stopped.get(language.key) {
+                Some(root) if asked => root.clone(),
                 _ => return Ok(None),
             }
         };
@@ -297,6 +298,7 @@ impl Servers {
     fn retire(&mut self, i: usize) {
         let r = self.running.remove(i);
         r.server.stop();
+        self.last_stopped.insert(r.language, r.root);
         self.stopping.push(r.server);
     }
 

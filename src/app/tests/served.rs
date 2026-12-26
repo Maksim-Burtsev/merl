@@ -1448,6 +1448,59 @@ fn d_on_a_file_outside_the_folder_brings_back_the_server_that_idled_out() {
 }
 
 #[test]
+fn d_on_a_file_outside_the_folder_brings_back_the_server_three_others_stopped() {
+    let (dir, a) = project_app(
+        "served-outside-capped",
+        &[
+            ("pkg/pyproject.toml", ""),
+            ("pkg/m.py", "x = 1\n"),
+            ("main.go", "package main\n"),
+            ("m.lua", "x = 1\n"),
+            ("m.php", "<?php\n"),
+        ],
+    );
+    let outside = dir.with_extension("site-packages").join("lib.py");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside, "x = 1\n").unwrap();
+    let (mut machine, log) = stand_in::as_pyright(&dir.with_extension("bin"), &json!({}));
+    for key in ["go", "lua", "php"] {
+        let command = machine.config["python"].clone();
+        machine.config.insert(key.to_owned(), command);
+    }
+    let mut servers = Servers::new(dir.clone(), machine, dir.join("servers.log"));
+    let show = |servers: &mut Servers, file: &Path| {
+        servers.show(file, "x = 1\n".into(), Instant::now());
+    };
+    let ask = |servers: &mut Servers, file: &Path| {
+        servers.ask(file, "x = 1\n".into(), (0, 0), "x".into(), false)
+    };
+    let three_others = |servers: &mut Servers, started: usize| {
+        for (n, file) in ["main.go", "m.lua", "m.php"].iter().enumerate() {
+            assert!(ask(servers, &dir.join(file)).is_ok());
+            until(|| pids(&log).len() == started + n + 1);
+        }
+        until(|| !alive(pids(&log)[started - 1]));
+    };
+    drop(ask(&mut servers, &dir.join("pkg/m.py")));
+    until(|| pids(&log).len() == 1);
+    three_others(&mut servers, 1);
+    show(&mut servers, &outside);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(pids(&log).len(), 4, "a file outside shown started it again");
+    assert!(ask(&mut servers, &outside).is_ok());
+    until(|| roots(&log).len() == 5);
+    let at_pkg = roots(&log)
+        .iter()
+        .filter(|r| **r == uri(&dir.join("pkg")))
+        .count();
+    assert_eq!(at_pkg, 2);
+    three_others(&mut servers, 5);
+    show(&mut servers, &dir.join("pkg/m.py"));
+    until(|| pids(&log).len() == 9);
+    drop(a);
+}
+
+#[test]
 fn a_missing_server_is_looked_for_again_on_d_not_on_every_file_shown() {
     let (dir, a, _) = served("missing-later", &json!({}));
     let bin = dir.with_extension("later");
