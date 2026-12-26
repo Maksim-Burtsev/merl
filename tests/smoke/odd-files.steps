@@ -97,3 +97,9 @@ wait # Team rules for everyone
 key Escape
 wait AGENTS.md  1:26  [code]
 check python3 -c "import os; d = open('../team-rules/AGENTS.md').read(); assert os.path.islink('AGENTS.md') and d.startswith('# Team rules for everyone\n'), d"
+# Debian's name for the system-wide bash startup file is coloured as Bash (#1824): a colour starts
+# between `mkdir` and `-p`, which plain text draws in one.
+run printf 'export EDITOR=merl\nmkd() {\n  mkdir -p "$1" && cd "$1"\n}\n' > ../home/bash.bashrc
+merl ../home/bash.bashrc
+wait mkdir -p "$1" && cd "$1"
+check ! $SMOKE_TMUX capture-pane -ep -t 0 | grep -q 'mkdir -p'
