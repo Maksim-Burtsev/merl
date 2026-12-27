@@ -1,0 +1,10 @@
+# notes.sh PROJECT taken first. A whole thread, for the light theme and for 80x24
+wait hunk 1
+key Escape
+sleep 0.4
+key /
+type positional
+key Enter
+sleep 0.6
+key Down
+sleep 2.5
