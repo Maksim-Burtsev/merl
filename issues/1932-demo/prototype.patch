@@ -55,7 +55,7 @@ index bba90b3b5..4ae5fd81a 100644
              viewed: HashMap::new(),
              seen: HashMap::new(),
 diff --git a/src/app/notes.rs b/src/app/notes.rs
-index 3f591f7fc..1aba2a518 100644
+index 3f591f7fc..0b1e2aa19 100644
 --- a/src/app/notes.rs
 +++ b/src/app/notes.rs
 @@ -13,6 +13,7 @@ const PEN: char = '\u{270e}';
@@ -193,7 +193,7 @@ index 3f591f7fc..1aba2a518 100644
          self.notes_reload();
          let pos = from
              .as_ref()
-@@ -1224,6 +1264,36 @@ impl App {
+@@ -1224,6 +1264,38 @@ impl App {
          (start, end, c - start)
      }
  
@@ -208,7 +208,9 @@ index 3f591f7fc..1aba2a518 100644
 +            old: Some(old),
 +            new: None,
 +        };
-+        self.apply_note(&change, false);
++        self.keep_tick(|app| {
++            app.apply_note(&change, false);
++        });
 +        self.notes.focus = None;
 +        if let Some(at) = at {
 +            self.set_at(at);
@@ -230,7 +232,7 @@ index 3f591f7fc..1aba2a518 100644
      fn note_from(&self) -> Mode {
          self.notes.editing.as_ref().map_or(Mode::Normal, |e| e.from)
      }
-@@ -1327,6 +1397,13 @@ impl App {
+@@ -1327,6 +1399,13 @@ impl App {
              }
              KeyCode::Char('c' | 'x') if ctrl => {
                  let cut = key.code == KeyCode::Char('x');
@@ -244,7 +246,7 @@ index 3f591f7fc..1aba2a518 100644
                  if let Some(r) = self.prompt.selection() {
                      self.clipboard = Some(self.prompt[r].to_string());
                      if cut {
-@@ -1365,7 +1442,7 @@ impl App {
+@@ -1365,7 +1444,7 @@ impl App {
          }
      }
  
@@ -253,7 +255,7 @@ index 3f591f7fc..1aba2a518 100644
          let Some((path, branch)) = self.notes_store() else {
              return;
          };
-@@ -1380,7 +1457,7 @@ impl App {
+@@ -1380,7 +1459,7 @@ impl App {
              return;
          }
          let sha = git::git(&self.root, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
@@ -262,7 +264,7 @@ index 3f591f7fc..1aba2a518 100644
              Some(b) => format!("{branch} \u{2190} {b} \u{b7} {sha}"),
              None => format!("{branch} \u{b7} {sha}"),
          };
-@@ -1399,6 +1476,12 @@ impl App {
+@@ -1399,6 +1478,12 @@ impl App {
          self.notes.seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
      }
  
@@ -276,7 +278,7 @@ index 3f591f7fc..1aba2a518 100644
          if !self.notes.on {
              return None;
 diff --git a/src/app/review.rs b/src/app/review.rs
-index 9695ae6be..eb665fb62 100644
+index 9695ae6be..56a80d24f 100644
 --- a/src/app/review.rs
 +++ b/src/app/review.rs
 @@ -334,7 +334,7 @@ impl App {
@@ -288,7 +290,22 @@ index 9695ae6be..eb665fb62 100644
              })
              .map(|h| {
                  let rank = if h.top.is_some() { 0 } else { 2 };
-@@ -598,11 +598,11 @@ impl App {
+@@ -549,6 +549,14 @@ impl App {
+         }
+     }
+ 
++    pub(super) fn keep_tick(&mut self, change: impl FnOnce(&mut Self)) {
++        let ticked = self.rel_current().filter(|rel| self.ticked(rel));
++        change(self);
++        if let Some(rel) = ticked {
++            self.mark_viewed(Some(rel));
++        }
++    }
++
+     fn ticked(&self, rel: &Path) -> bool {
+         self.viewed.get(rel) == Some(&self.disk_hash(rel))
+     }
+@@ -598,11 +606,11 @@ impl App {
      fn answers_of(&self, rel: &Path) -> String {
          (self.notes.list.iter())
              .filter(|n| n.path == rel)
@@ -304,10 +321,10 @@ index 9695ae6be..eb665fb62 100644
              let listed = self.review.as_ref().is_some_and(|r| r.file(p).is_some());
 diff --git a/src/app/talk.rs b/src/app/talk.rs
 new file mode 100644
-index 000000000..0a0fbe6a9
+index 000000000..e615a7e7e
 --- /dev/null
 +++ b/src/app/talk.rs
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,288 @@
 +use std::collections::{HashMap, HashSet};
 +use std::path::PathBuf;
 +use std::time::{Duration, Instant};
@@ -383,8 +400,11 @@ index 000000000..0a0fbe6a9
 +        let waits = self.talk_waits();
 +        dirty |= waits != self.talk.waits;
 +        self.talk.waits = waits;
-+        let old_news = !opened && self.review.is_some();
++        let old_news = !opened && (self.review.is_some() || self.notes_base().is_some());
 +        for n in &self.notes.list {
++            if self.talk_out_of_sight(n) {
++                continue;
++            }
 +            let k = talk::id(&self.notes.branch, n);
 +            if n.agent_last()
 +                && !talk::is_todo(n)
@@ -395,6 +415,10 @@ index 000000000..0a0fbe6a9
 +            }
 +        }
 +        dirty
++    }
++
++    fn talk_out_of_sight(&self, n: &Note) -> bool {
++        self.review.is_none() && !self.root.join(&n.path).exists()
 +    }
 +
 +    fn talk_row(&self) -> usize {
@@ -557,8 +581,13 @@ index 000000000..0a0fbe6a9
 +        let before = self.notes.list.len();
 +        let reviewing = self.review.is_some() || self.notes_base().is_some();
 +        let read = &self.talk.read;
++        let out_of_sight: Vec<bool> = (self.notes.list.iter())
++            .map(|n| self.talk_out_of_sight(n))
++            .collect();
++        let mut out_of_sight = out_of_sight.into_iter();
 +        self.notes.list.retain(|n| {
-+            reviewing || !n.agent_last() || talk::is_todo(n) || !read.contains(&talk::id(&branch, n))
++            let seen = out_of_sight.next() == Some(true) || read.contains(&talk::id(&branch, n));
++            reviewing || !n.agent_last() || talk::to_do(n).is_some() || !seen
 +        });
 +        let gone = before - self.notes.list.len();
 +        if gone > 0 {
@@ -569,7 +598,7 @@ index 000000000..0a0fbe6a9
 +            store.close();
 +        }
 +        let todo = (self.notes.list.iter())
-+            .filter(|n| talk::is_todo(n))
++            .filter(|n| talk::to_do(n).is_some())
 +            .count();
 +        let part = |n: usize, one: &str, many: &str| {
 +            (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }))
@@ -722,10 +751,10 @@ index be15dc30e..82bff0e21 100644
  }
 diff --git a/src/talk.rs b/src/talk.rs
 new file mode 100644
-index 000000000..70ad9ac0f
+index 000000000..987d2c1c6
 --- /dev/null
 +++ b/src/talk.rs
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,435 @@
 +use std::collections::HashMap;
 +use std::fmt::Write as _;
 +use std::hash::{DefaultHasher, Hash, Hasher};
@@ -742,6 +771,7 @@ index 000000000..70ad9ac0f
 +const MOST_LINES: usize = 6;
 +pub const ANSWERING: u64 = 600;
 +const BETWEEN: u64 = 90;
++const CLOSED_ON_AN_AGENT_AT_WORK: u64 = ANSWERING;
 +const AROUND: usize = 8;
 +const MOST_CODE: usize = 40;
 +const QUIET: Duration = Duration::from_secs(1);
@@ -761,6 +791,12 @@ index 000000000..70ad9ac0f
 +
 +pub fn is_todo(n: &Note) -> bool {
 +    n.agent_last() && n.replies.last().is_some_and(|r| r.1.starts_with(TODO))
++}
++
++pub fn to_do(n: &Note) -> Option<&str> {
++    (n.replies.iter().rev())
++        .filter(|r| r.0)
++        .find_map(|r| r.1.strip_prefix(TODO))
 +}
 +
 +#[derive(Clone)]
@@ -830,7 +866,7 @@ index 000000000..70ad9ac0f
 +    }
 +
 +    fn closed(&self) -> bool {
-+        let fresh = number(&self.live("closed")).is_some_and(|at| at + 120 > now());
++        let fresh = number(&self.live("closed")).is_some_and(|at| at + CLOSED_ON_AN_AGENT_AT_WORK > now());
 +        if fresh {
 +            drop(std::fs::remove_file(self.live("closed")));
 +        }
@@ -968,6 +1004,14 @@ index 000000000..70ad9ac0f
 +    for (agent, t) in &n.replies {
 +        _ = writeln!(s, "{}: {t}", who(*agent));
 +    }
++    if to_do(n).is_some() {
++        _ = writeln!(
++            s,
++            "(You took on a change here. It stays to do after your answer; if the user calls it off, run {} --done {} instead.)",
++            me(),
++            id(branch, n)
++        );
++    }
 +    s
 +}
 +
@@ -1065,11 +1109,11 @@ index 000000000..70ad9ac0f
 +fn to_dos(store: &Store, of: &str) -> String {
 +    let mut s = String::new();
 +    for (branch, _, notes) in store.all().into_iter().filter(|b| b.0 == of) {
-+        for t in notes.iter().filter(|t| is_todo(t)) {
++        for t in notes.iter().filter(|t| to_do(t).is_some()) {
 +            if s.is_empty() {
-+                s += "To do:\n";
++                _ = writeln!(s, "To do on {branch}:");
 +            }
-+            let what = t.replies.last().map_or("", |r| &r.1[TODO.len()..]);
++            let what = to_do(t).unwrap_or_default();
 +            _ = writeln!(
 +                s,
 +                "  {}  {}:{}  {what}",
@@ -1086,9 +1130,15 @@ index 000000000..70ad9ac0f
 +    let store = Store::of(root).context("this needs a git repository")?;
 +    let dirs = git::dirs(root).context("this needs a git repository")?;
 +    let (_, branch) = crate::app::notes::store(&dirs).context("notes need a branch")?;
-+    let s = to_dos(&store, &branch);
++    let heads = git::git(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads"])?;
++    let others = heads.lines().filter(|b| *b != branch);
++    let lists = std::iter::once(branch.as_str()).chain(others);
++    let s = (lists.map(|b| to_dos(&store, b)))
++        .filter(|s| !s.is_empty())
++        .collect::<Vec<_>>()
++        .join("\n");
 +    Ok(if s.is_empty() {
-+        format!("Nothing is left to do on {branch}.\n")
++        "Nothing is left to do.\n".to_owned()
 +    } else {
 +        s + "\nAfter each one is done, run merl --done ID\n"
 +    })
