@@ -1,0 +1,14 @@
+# merl notes · master · b5addb6
+# The user's review notes, for you. Answer under a note with `agent:`, or delete its block when it is done.
+
+httpx/_client.py:585
+>         if "timeout" not in request.extensions:
+who reads this key later?
+agent: Nothing in httpx reads it: its transports pass extensions on to httpcore (httpx/_transports/default.py:247, async at :391).
+
+httpx/_client.py:588
+>                 if isinstance(self.timeout, UseClientDefault)
+can self.timeout ever be UseClientDefault here?
+agent: No. Both the constructor (httpx/_client.py:212) and the setter (httpx/_client.py:259) wrap it in Timeout, so the check is always false.
+user: then drop the branch
+agent: todo: Drop the dead isinstance check in _set_timeout (httpx/_client.py:586-591) and use self.timeout.as_dict() directly.
