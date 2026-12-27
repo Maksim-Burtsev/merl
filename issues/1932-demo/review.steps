@@ -1,0 +1,21 @@
+# A question in a review: ask, walk on, the answer arrives while you are in the next file
+wait hunk 1/
+key Escape
+sleep 0.4
+key /
+type positional
+key Enter
+sleep 0.4
+key a
+type why exactly 17?
+key Escape
+sleep 1.4
+key c
+sleep 0.6
+key c
+wait 1 answer
+sleep 1.4
+key [
+sleep 0.6
+key [
+sleep 2.4
