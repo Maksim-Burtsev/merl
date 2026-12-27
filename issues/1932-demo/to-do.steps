@@ -1,0 +1,16 @@
+# notes.sh PROJECT asked first. A request in an answered thread becomes a to do; q leaves the code alone
+wait why exactly 17
+key Escape
+sleep 0.8
+key c
+sleep 0.8
+key Enter
+type then drop PLR and this block
+key Escape
+wait to do
+sleep 2.4
+key q
+sleep 1.4
+type git status --short
+key Enter
+sleep 1.6
