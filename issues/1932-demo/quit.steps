@@ -1,0 +1,9 @@
+# setup.sh DIR read, then left-on-master.txt goes to .git/merl/notes/master. What q leaves: the read answer goes, the to do stays
+wait who reads
+key Escape
+sleep 2.6
+key q
+sleep 2.4
+type merl httpx/_client.py:584
+key Enter
+sleep 3.0
