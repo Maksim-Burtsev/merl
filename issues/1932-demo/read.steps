@@ -1,0 +1,16 @@
+# setup.sh DIR read. Reading master, no review: ask, read on, the answer comes while you are two screens down
+wait 584:
+key Escape
+sleep 0.4
+key Down Down Down Down
+key a
+type can self.timeout ever be UseClientDefault here?
+key Escape
+sleep 1.4
+key C-d
+sleep 0.5
+key C-d
+wait 1 answer
+sleep 1.4
+key C-u C-u
+sleep 2.4
