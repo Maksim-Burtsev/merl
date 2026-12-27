@@ -1,0 +1,12 @@
+# setup.sh DIR read, then left-on-master.txt goes to .git/merl/notes/master. Enter, Ctrl+X closes a thread, Ctrl+Z brings it back
+wait who reads
+key Escape
+sleep 0.8
+key Down Down
+sleep 0.8
+key Enter
+sleep 0.8
+key C-x
+sleep 1.6
+key C-z
+sleep 1.6
