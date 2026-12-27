@@ -1,0 +1,12 @@
+# notes.sh PROJECT places first. d on an answer opens the places it names; Enter goes there, [ comes back
+wait No. Both
+key Escape
+sleep 0.8
+key Down
+sleep 1.0
+key d
+sleep 2.0
+key Enter
+sleep 2.0
+key [
+sleep 1.4
