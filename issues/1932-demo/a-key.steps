@@ -1,0 +1,20 @@
+# The prototype's A: from another place to the answer, and [ back
+wait hunk 1/
+key Escape
+sleep 0.4
+key /
+type positional
+key Enter
+key a
+type why exactly 17?
+key Escape
+sleep 1.0
+key c
+sleep 0.8
+key c
+wait 1 answer
+sleep 1.4
+key A
+sleep 2.6
+key [
+sleep 1.6
