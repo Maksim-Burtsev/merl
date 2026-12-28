@@ -40,12 +40,14 @@ hojicha	casedami/neomodern.nvim@d41469578922a23d75a0d9e8deef1e34837230a6	hojicha
 iceberg	cocopon/iceberg.vim@23835d5ed696436f716cbfdb56a93a7850fe3b18	iceberg	set background=dark	-
 jellybeans	WTFox/jellybeans.nvim@e732023eed419be0efb0bf47569cc12e7cdda6a1	jellybeans	lua require('jellybeans').setup({on_highlights = function(hl, c) hl.Error = {bg = c.error} end})	-
 koda-dark	oskarnurm/koda.nvim@25a5c98ca2f6bb0b69f5e2654a78f0d7c7e0721d	koda-dark	-	-
+komau	ntk148v/komau.vim@8a6f7e3a180397174000461ee5c3aeec94cc71c5	komau	set background=dark	-
 lackluster	slugbyte/lackluster.nvim@70dd682e564784893b984deb51dd5ddd263c8cc7	lackluster	-	-
 lucerna	skip	merl's own palette after atlas.vim (#775), no Neovim original	-	-
 mellifluous	ramojus/mellifluous.nvim@ec0575bdb63594c5e7fba6eb9607b009aa1fb74e	mellifluous	set background=dark	-
 mellow	mellow-theme/mellow.nvim@6273b7f0ddf6ac2b75021b3bc0bd8b3305cfeef1	mellow	-	-
 miasma	xero/miasma.nvim@627f2e1cac91de0d1d4dd7472b506a30f41b2b7d	miasma	-	-
 minischeme	nvim-mini/mini.nvim@9ee72c26ac1440ee6c95ce708c1d739684be316a	minischeme	set background=dark	-
+monet	fynnfluegge/monet.nvim@8fba02c535a408d5e5255251665325a69fa12a8e	monet	-	-
 moonfly	bluz71/vim-moonfly-colors@2c883835f5b7b380a0a9e80695c420f7efebdfe4	moonfly	-	-
 nightfly	bluz71/vim-nightfly-colors@2c31d07ce05efa92bcb7f893f9c74a846226c898	nightfly	-	-
 papercolor	pappasam/papercolor-theme-slim@fe0d36c4626dfc4b804ebfb3bf7cc66b2ada9617	PaperColorSlim	-	-

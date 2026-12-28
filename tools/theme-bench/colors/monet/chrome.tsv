@@ -1,0 +1,9 @@
+# group	fg	bg as Neovim draws them: unset from Normal, reverse swapped
+Normal	#cdd1f4	#202636
+CursorLine	#cdd1f4	#393e52
+Visual	#cdd1f4	#61677f
+Search	#fcf279	#383e50
+CurSearch	#1a1f2b	#ed8695
+LineNr	#6f758c	#202636
+CursorLineNr	#5cfff7	#202636
+StatusLine	#cdd1f4	#1a1f2b

@@ -1,0 +1,57 @@
+wait > komau
+┌orders──────────────────────┐ 1 from dataclasses import dataclass, field
+│▸ .github                   │ 2 from datetime import datetime, timezone
+│▸ .venv                     │ 3 from decimal import Decimal
+│▾ app                       │ 4 from enum import Enum
+│    __init__.py             │ 5
+│    api.py                  │ 6
+│    config.py               │ 7 class OrderStatus(Enum):
+│    models.py               │ 8     PENDING = "pending"
+│    repos.py                │ 9     PAID = "paid"
+│    service.py              │10     SHIPPED = "shipped"
+│    uow.py                  │11     CANCELLED = "cancelled"
+│▸ data                      │12 ┌Themes (1/99)────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│▸ deploy                    │13 │> komau                                                                                                                                  │
+│▸ docs                      │14 │komau                                                                                                                                    │
+│▸ scripts                   │15 │                                                                                                                                         │
+│▸ tests                     │16 │                                                                                                                                         │
+│▸ web                       │17 │                                                                                                                                         │
+│▸ worker                    │18 │                                                                                                                                         │
+│  .env                      │19 │                                                                                                                                         │
+│  .gitignore                │20 │                                                                                                                                         │
+│  docker-compose.yml        │21 │                                                                                                                                         │
+│  Dockerfile                │22 │                                                                                                                                         │
+│  Makefile                  │23 │                                                                                                                                         │
+│  pyproject.toml            │24 │                                                                                                                                         │
+│  README.md                 │   │                                                                                                                                         │
+│A refund.patch              │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   │                                                                                                                                         │
+│                            │   └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+│                            │
+└────────────────────────────┘
+app/models.py  1:1  [code]                                                                                                                                                         14:32
+cursor (x,y,shown) 41,12,0
