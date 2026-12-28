@@ -1,0 +1,422 @@
+diff --git a/src/app/edit.rs b/src/app/edit.rs
+index a3f0aac08..b67fccac3 100644
+--- a/src/app/edit.rs
++++ b/src/app/edit.rs
+@@ -303,6 +303,7 @@ impl App {
+         }
+         self.buf.lines.splice(from.0..=to.0, new.iter().cloned());
+         self.shift_collapsed(from.0, old.len(), new.len());
++        self.shift_press(from.0, old.len(), new.len());
+         self.go((from.0 + last, col));
+         let edit = Edit {
+             line: from.0,
+@@ -370,6 +371,7 @@ impl App {
+             .lines
+             .splice(edit.line..edit.line + from.len(), to.iter().cloned());
+         self.shift_collapsed(edit.line, from.len(), to.len());
++        self.shift_press(edit.line, from.len(), to.len());
+         self.go(at);
+         if let Some((was, is)) = edit.format {
+             self.buf.set_format(if back { was } else { is });
+diff --git a/src/app/keys.rs b/src/app/keys.rs
+index 3df0e83d1..01b2443dc 100644
+--- a/src/app/keys.rs
++++ b/src/app/keys.rs
+@@ -455,7 +455,7 @@ fn leaves_the_text(key: KeyEvent) -> bool {
+     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+     match key.code {
+         KeyCode::Char('e' | 'n') => ctrl,
+-        KeyCode::Char('c' | 'C' | 'm' | 't' | 'T' | 'o' | 's' | 'D' | '[' | ']') => !ctrl,
++        KeyCode::Char('c' | 'C' | 'm' | 'p' | 't' | 'T' | 'o' | 's' | 'D' | '[' | ']') => !ctrl,
+         KeyCode::Esc | KeyCode::Tab => true,
+         _ => false,
+     }
+diff --git a/src/app/mod.rs b/src/app/mod.rs
+index bba90b3b5..f3f7574d6 100644
+--- a/src/app/mod.rs
++++ b/src/app/mod.rs
+@@ -80,6 +80,7 @@ mod symbols;
+ mod tree;
+ mod typed;
+ mod usages;
++mod whole;
+ 
+ #[cfg(not(target_family = "wasm"))]
+ pub use background::SEARCHING_AFTER;
+@@ -469,6 +470,7 @@ pub struct App {
+     viewed_branch: Option<String>,
+     last_hunk: Option<(PathBuf, usize)>,
+     walked_here: bool,
++    plain: Option<whole::Plain>,
+     pub session: Option<crate::reviews::Session>,
+     sessions_closed_by_switch_with_viewed: Vec<(crate::reviews::Session, Vec<PathBuf>)>,
+     pub theme: String,
+@@ -645,6 +647,7 @@ impl App {
+             viewed_branch: None,
+             last_hunk: None,
+             walked_here: false,
++            plain: None,
+             session: None,
+             sessions_closed_by_switch_with_viewed: Vec::new(),
+             theme: crate::theme::DEFAULT.to_owned(),
+diff --git a/src/app/notes.rs b/src/app/notes.rs
+index 3f591f7fc..9e39c6132 100644
+--- a/src/app/notes.rs
++++ b/src/app/notes.rs
+@@ -584,6 +584,10 @@ impl App {
+     }
+ 
+     pub fn notes_resolve(&mut self) {
++        if self.diff_off() {
++            self.notes.here.clear();
++            return;
++        }
+         self.print_places();
+         let rel = self.rel_current();
+         let len = self.buf.lines.len();
+@@ -1139,6 +1143,10 @@ impl App {
+         });
+         self.undo_break = true;
+         self.redo.clear();
++        if self.diff_off() {
++            self.message = "note added".into();
++            return None;
++        }
+         change
+             .new
+             .and_then(|n| self.notes.list.iter().position(|m| *m == n))
+diff --git a/src/app/open.rs b/src/app/open.rs
+index 305e974cf..06992a572 100644
+--- a/src/app/open.rs
++++ b/src/app/open.rs
+@@ -232,6 +232,7 @@ impl App {
+                     .collect(),
+                 ..Default::default()
+             },
++            _ if self.diff_off() => git::Diff::default(),
+             _ => r.diff(&self.root, &path, file),
+         };
+         self.base = match rel {
+@@ -320,6 +321,8 @@ impl App {
+             self.drop_search();
+         }
+         self.carry_collapsed(&old.lines);
++        let now = self.buf.lines.clone();
++        self.carry_press(|l| carried(&old.lines, &now, l));
+         if self.review.is_some() {
+             if let Some(rel) = self.rel_current() {
+                 self.seen.remove(&rel);
+@@ -461,6 +464,7 @@ impl App {
+     pub(super) fn jump_to_deleted(&mut self, path: &Path, n: usize, col: usize) {
+         let before = (self.at(), self.col);
+         self.preview_jumped();
++        self.show_diff();
+         if self.open(path, 0) {
+             self.focus = Focus::Code;
+             let nearest = (self.diff.ghost_from.iter())
+diff --git a/src/app/preview.rs b/src/app/preview.rs
+index be3716d2f..ce81f7ddf 100644
+--- a/src/app/preview.rs
++++ b/src/app/preview.rs
+@@ -67,6 +67,10 @@ impl App {
+             return;
+         }
+         if !markdown::is_markdown(&path) && data(&path).is_none() {
++            if self.has_diff_to_hide() {
++                self.toggle_diff();
++                return;
++            }
+             self.message = no_preview(&path);
+             return;
+         }
+diff --git a/src/app/review.rs b/src/app/review.rs
+index 9695ae6be..af655fc98 100644
+--- a/src/app/review.rs
++++ b/src/app/review.rs
+@@ -178,6 +178,7 @@ impl App {
+         let Some(r) = self.review.clone() else {
+             return;
+         };
++        self.back_to_review();
+         if dir > 0
+             && self.hunk_left(&r).is_none()
+             && let Some(t) = self.unseen_in_hunk()
+@@ -250,7 +251,8 @@ impl App {
+     }
+ 
+     pub fn note_seen(&mut self) {
+-        let Some(rel) = self.rel_current().filter(|_| self.review.is_some()) else {
++        let in_review = self.review.is_some() && !self.diff_off();
++        let Some(rel) = self.rel_current().filter(|_| in_review) else {
+             return;
+         };
+         let mut at = (self.top_line, self.top_row);
+@@ -429,14 +431,14 @@ impl App {
+     pub fn folded_here(&self) -> Option<&git::ReviewFile> {
+         let rel = self.rel_current()?;
+         let f = self.review.as_ref()?.file(&rel)?;
+-        folded(f, &self.unfolded).then_some(f)
++        (folded(f, &self.unfolded) && !self.diff_off()).then_some(f)
+     }
+ 
+     pub fn empty_note(&self) -> Option<String> {
+         let rel = self.rel_current()?;
+         let f = self.review.as_ref()?.file(&rel)?;
+         let blank = matches!(self.buf.lines.as_slice(), [l] if l.is_empty());
+-        if f.has_hunks() || f.binary || !blank {
++        if f.has_hunks() || f.binary || !blank || self.diff_off() {
+             return None;
+         }
+         Some(match (f.status, &f.old) {
+@@ -452,7 +454,8 @@ impl App {
+         let f = self.review.as_ref()?.file(&rel)?;
+         let blank = matches!(self.buf.lines.as_slice(), [l] if l.is_empty());
+         let pure = f.status == 'R' && !f.has_hunks() && !f.binary && !self.buf.binary();
+-        let in_use = self.mode == Mode::Edit || self.dirty || self.previewing();
++        let in_use =
++            self.mode == Mode::Edit || self.dirty || self.previewing() || self.diff_off();
+         (self.walked_here && pure && !blank && !in_use)
+             .then_some((f.old.as_deref()?, f.path.as_path()))
+     }
+@@ -460,7 +463,7 @@ impl App {
+     pub fn renamed_with_changes(&self) -> Option<(&Path, &Path)> {
+         let rel = self.rel_current()?;
+         let f = self.review.as_ref()?.file(&rel)?;
+-        (f.status == 'R' && f.has_hunks()).then_some((f.old.as_deref()?, f.path.as_path()))
++        (f.status == 'R' && f.has_hunks() && !self.diff_off()).then_some((f.old.as_deref()?, f.path.as_path()))
+     }
+ 
+     pub fn picture_sides(&self) -> Option<Vec<Side>> {
+@@ -723,6 +726,7 @@ impl App {
+     }
+ 
+     fn jump_to_hunk(&mut self, path: &Path, h: TextLine) {
++        self.review_from_here();
+         self.jump_to(path, h.key() + 1);
+         if self.buf.path.as_deref() == Some(path) {
+             self.stand_on(h);
+@@ -739,6 +743,9 @@ impl App {
+     pub fn review_status(&self) -> Option<String> {
+         let r = self.review.as_ref()?;
+         r.file(&self.rel_current()?)?;
++        if self.diff_off() {
++            return None;
++        }
+         let ticked = (self.stops(r))
+             .filter(|f| self.viewed.contains_key(&f.path))
+             .count();
+@@ -777,6 +784,7 @@ impl App {
+         }
+         if switched {
+             self.last_hunk = None;
++            self.plain = None;
+             self.seen.clear();
+             self.ticked_this_round.clear();
+         }
+diff --git a/src/app/tree.rs b/src/app/tree.rs
+index 9ca81e21e..9a1687c65 100644
+--- a/src/app/tree.rs
++++ b/src/app/tree.rs
+@@ -46,6 +46,9 @@ impl App {
+                         .in_project(&path)
+                         .map_or(path, |rel| self.root.join(rel));
+                     let f = self.review.as_ref().and_then(|r| r.file(&n.path)).cloned();
++                    if f.is_some() {
++                        self.review_from_here();
++                    }
+                     match &f {
+                         Some(f) if self.buf.path.as_deref() != Some(&*path) => {
+                             self.open_review_file(f, false);
+diff --git a/src/app/whole.rs b/src/app/whole.rs
+new file mode 100644
+index 000000000..7d79dffdf
+--- /dev/null
++++ b/src/app/whole.rs
+@@ -0,0 +1,187 @@
++use super::{App, PathBuf, TextLine};
++
++struct Press {
++    file: PathBuf,
++    at: (TextLine, usize),
++    row: usize,
++    note: Option<usize>,
++    landed: (TextLine, usize),
++}
++
++pub struct Plain {
++    hidden: bool,
++    file: PathBuf,
++    walk: TextLine,
++    note: Option<usize>,
++    hunk: usize,
++    press: Press,
++}
++
++impl App {
++    pub fn diff_off(&self) -> bool {
++        self.review.is_some() && self.plain.as_ref().is_some_and(|p| p.hidden)
++    }
++
++    fn status_in_review(&self) -> Option<char> {
++        let rel = self.rel_current()?;
++        Some(self.review.as_ref()?.file(&rel)?.status)
++    }
++
++    pub(super) fn has_diff_to_hide(&self) -> bool {
++        self.status_in_review().is_some() && !self.buf.binary()
++    }
++
++    fn band(&self) -> usize {
++        usize::from(self.renamed_with_changes().is_some())
++    }
++
++    fn cursor_screen_row(&self) -> usize {
++        let (top, cur) = ((self.top_line, self.top_row), self.cursor_at());
++        if cur < top {
++            return self.band();
++        }
++        let row = self.rows_between(top, cur);
++        row.min(self.view_h.saturating_sub(1)) + self.band()
++    }
++
++    fn keep_cursor_on_row(&mut self, row: usize) {
++        let cur = self.cursor_at();
++        let up = row.saturating_sub(self.band());
++        (self.top_line, self.top_row) = self.back_rows(cur, up);
++        self.sync_want_x();
++    }
++
++    fn diff_and_notes(&mut self) {
++        self.refresh_diff();
++        self.notes_sync();
++    }
++
++    fn hunks_up_to(&self, t: TextLine) -> usize {
++        let at = self.hunk_place(t);
++        self.diff.hunks.iter().filter(|&&h| h <= at).count()
++    }
++
++    fn stand_at(&mut self, (t, col): (TextLine, usize), note: Option<usize>) {
++        self.set_at(self.clamp_line(t));
++        self.col = col;
++        self.clamp_cursor();
++        self.notes.focus = note.filter(|&i| i < self.notes.list.len());
++    }
++
++    pub(super) fn toggle_diff(&mut self) {
++        let Some(file) = self.buf.path.clone() else {
++            return;
++        };
++        if self.status_in_review() == Some('D') {
++            self.message = "file deleted".into();
++            return;
++        }
++        let (row, now) = (self.cursor_screen_row(), (self.at(), self.col));
++        self.anchor = None;
++        if self.diff_off() {
++            self.show_diff_here(&file, now, row);
++            return;
++        }
++        let note = self.notes.focus.take();
++        let hunk = self.hunks_up_to(now.0).saturating_sub(1);
++        let press = Press {
++            file: file.clone(),
++            at: now,
++            row,
++            note,
++            landed: now,
++        };
++        match &mut self.plain {
++            Some(p) => (p.hidden, p.press) = (true, press),
++            none => {
++                *none = Some(Plain {
++                    hidden: true,
++                    file,
++                    walk: now.0,
++                    note,
++                    hunk,
++                    press,
++                });
++            }
++        }
++        self.diff_and_notes();
++        let landed = (self.at(), self.col);
++        if let Some(p) = &mut self.plain {
++            p.press.landed = landed;
++        }
++        self.keep_cursor_on_row(row);
++    }
++
++    fn show_diff_here(&mut self, file: &std::path::Path, now: (TextLine, usize), row: usize) {
++        let Some(mut p) = self.plain.take() else {
++            return;
++        };
++        p.hidden = false;
++        self.diff_and_notes();
++        if p.press.file == file && p.press.landed == now {
++            self.stand_at(p.press.at, p.press.note);
++            self.keep_cursor_on_row(p.press.row);
++        } else {
++            self.keep_cursor_on_row(row);
++        }
++        let changes_passed_unseen =
++            p.file != file || self.hunks_up_to(p.walk) != self.hunks_up_to(self.at());
++        self.plain = changes_passed_unseen.then_some(p);
++    }
++
++    pub(super) fn back_to_review(&mut self) {
++        let Some(p) = self.plain.take() else {
++            return;
++        };
++        if p.hidden {
++            self.diff_and_notes();
++        }
++        if self.buf.path.as_ref() == Some(&p.file) {
++            self.stand_at((p.walk, 0), p.note);
++            return;
++        }
++        let Ok(rel) = p.file.strip_prefix(&self.root) else {
++            return;
++        };
++        if self.last_hunk.as_ref().is_none_or(|(f, _)| f == rel) {
++            self.last_hunk = Some((rel.to_path_buf(), p.hunk));
++        }
++    }
++
++    pub(super) fn review_from_here(&mut self) {
++        if self.plain.take().is_some_and(|p| p.hidden) {
++            self.diff_and_notes();
++        }
++    }
++
++    pub(super) fn show_diff(&mut self) {
++        if let Some(p) = self.plain.as_mut().filter(|p| p.hidden) {
++            p.hidden = false;
++            self.diff_and_notes();
++        }
++    }
++
++    pub(super) fn carry_press(&mut self, to: impl Fn(usize) -> usize) {
++        let (here, Some(p)) = (self.buf.path.as_ref(), &mut self.plain) else {
++            return;
++        };
++        let carry = |t: &mut TextLine| match t {
++            TextLine::File(l) | TextLine::Deleted(l, _) => *l = to(*l),
++        };
++        if here == Some(&p.file) {
++            carry(&mut p.walk);
++        }
++        if here == Some(&p.press.file) {
++            carry(&mut p.press.at.0);
++            carry(&mut p.press.landed.0);
++        }
++    }
++
++    pub(super) fn shift_press(&mut self, at: usize, old: usize, new: usize) {
++        self.carry_press(|l| match l {
++            l if l < at => l,
++            l if l >= at + old => l + new - old,
++            _ => at,
++        });
++    }
++}
