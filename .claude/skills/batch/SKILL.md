@@ -17,9 +17,14 @@ Ask nothing the repo already answers: invisible work merges when it is green
 - About how many hours of work to pick?
 - The budget: a share of the weekly limit, and a hard stop on the account's week (the owner's
   form, 2026-12-11: "15 % of the week, stop at 80"). The share is the run's own spend, counted
-  by tokens, not the week's rise: other chats run beside the batch. Measure it as the week's
-  rise since the start times the run's part of the API-price cost of every Claude Code message
-  on this Mac since then (the run is the dispatcher's session with all its subagents). The
+  by tokens, not the week's rise: other chats run beside the batch.
+  `.claude/skills/batch/bin/spend RUN_DIR --init` at the start, then `spend RUN_DIR [MODEL...]
+  --budget 15 --hard 80`, measures it as the week's rise since the start times the run's part of
+  the API-price cost of every Claude Code message on this Mac since then (the run is the
+  dispatcher's session with all its subagents), and ends its line in `BUDGET`, `HARDSTOP` or
+  `CAP Fable` at a limit; `UNPRICED` names a model its price table lacks. After `RESET` (the
+  week restarted) run `--init` again, and so does a session that resumes the run: it adds that
+  session and moves the start only when the week restarted. The
   account's usage endpoint, undocumented, gives the week:
   `curl -s https://api.anthropic.com/api/oauth/usage -H "Authorization: Bearer $(security
   find-generic-password -s 'Claude Code-credentials' -w | jq -r .claudeAiOauth.accessToken)" -H
@@ -99,7 +104,8 @@ sequence.
   `| Name | Task | Kind | Branch | Agent | State | Tokens | Min |`, the issues in `Task` as
   `#N` (`#874 #875`) and `Kind` `epic` for a task of the epic: `epic-body` reads that header
   and exits naming it when the ledger has another. A report is the last text an agent ended its
-  turn with (`end_turn`); `epic-body` finds a row's by `Name` (the task file `task-NAME.md`),
+  turn with (`end_turn`) that has both a bold Before and a bold After, else the last;
+  `epic-body` finds a row's by `Name` (the task file `task-NAME.md`),
   then the branch's last segment, then the last agent id in `Agent` (`a57225e6 -> a998829b`
   for a restart). A merged `epic` row whose issue keeps work starts its State with
   `part:` (`part #874:` when only some of the row's issues do): `epic-body` writes those as
