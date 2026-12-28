@@ -64,15 +64,32 @@ def repo(name):
     return d
 
 
+def branch(name, before, after):
+    """A branch of a case's own files: `before` on main, `after` on feat."""
+    d = f"{WORK}/{name}/shop"
+    os.makedirs(d)
+    sh(d, "git", "init", "-q", "-b", "main")
+    for k, v in (("user.name", "x"), ("user.email", "x@example.com"), ("core.hooksPath", "/dev/null")):
+        sh(d, "git", "config", k, v)
+    for files in (before, after):
+        for f, text in files.items():
+            with open(f"{d}/{f}", "w") as out:
+                out.write(text)
+        sh(d, "git", "add", "-A"), sh(d, "git", "commit", "-qm", "x")
+        if files is before:
+            sh(d, "git", "switch", "-qc", "feat")
+    return d
+
+
 class Merl:
-    def __init__(self, name, size=(100, 30), project=None, args=("--review", "-b", "main")):
+    def __init__(self, name, size=(100, 30), project=None, args=("--review", "-b", "main"), config=""):
         self.dir = project or repo(name)
         self.size = size
         self.sock = f"case-{name}-{os.getpid()}"
         self.home = tempfile.mkdtemp(prefix="home-", dir=WORK)
         os.makedirs(self.home + "/.config/merl")
         with open(self.home + "/.config/merl/config.toml", "w") as f:
-            f.write(SETTING)
+            f.write(SETTING + config)
         self.t("new-session", "-d", "-x", str(size[0]), "-y", str(size[1]), "-c", self.dir,
                f"env HOME={self.home} PATH={WORK}/bin:$PATH {MERL} {' '.join(args)}")
         end = time.monotonic() + 10
@@ -115,6 +132,20 @@ class Merl:
 
     def row(self, text):
         return next((i for i, l in enumerate(self.screen()) if text in l), None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def bars(self):
+        """A change bar is drawn somewhere in the code."""
+        return "\u258e" in self.t("capture-pane", "-p", "-t", "0")
+
+    def line(self):
+        """The text of the row the cursor is on."""
+        return self.screen()[self.cursor()[1]]
 
     def close(self):
         self.t("kill-server")
@@ -308,7 +339,7 @@ def notes_leave_with_the_diff(m):
 @case
 def undo_a_note_while_plain(m):
     m.keys("t", "c", "p", "a", "=typo", "Escape", "C-z"); left = open(m.dir + "/.git/merl/notes/feat").read() if os.path.exists(m.dir + "/.git/merl/notes/feat") else ""
-    return [same("Ctrl+Z takes the note back", "typo" in left, False), ("bar", m.bar())]
+    return [same("Ctrl+Z takes the note back and says so", ("typo" in left, "note removed" in m.bar()), (False, True))]
 
 
 @case
@@ -335,19 +366,6 @@ def agent_writes_while_plain(m):
     s = open(p).read(); open(p, "w").write("agent = 1\nwrote = 2\nthis = 3\n" + s); time.sleep(1.5)
     clean = off(m); m.keys("c")
     return [same("the agent wrote on top, still plain", clean, True), same("c: the next change after the press", (m.has("line_20 = 20"), m.cursor()[1] == m.row("line_20 = 20")), (True, True)), ("bar", m.bar())]
-
-
-@case
-def branch_switch(m):
-    m.keys("t", "p"); sh(m.dir, "git", "switch", "-qc", "feat2"); time.sleep(1.5)
-    return [("after another branch is checked out", m.bar()), same("the diff is back", off(m), False)]
-
-
-@case
-def find_and_search(m):
-    m.keys("t", "p", "/", "=line_21", "Enter"); find = m.bar()
-    m.keys("Escape", "s", "=line_21"); time.sleep(0.8); m.keys("Enter")
-    return [("/ for a removed line while plain", find), same("s onto a removed line brings the diff", (m.has("line_21 = 21"), off(m)), (True, False))]
 
 
 @case
@@ -432,6 +450,196 @@ def rendered_while_plain(m):
     m.keys("t", "c", "p", "C-e", "=readme.md", "Enter"); a = off(m)
     m.keys("p"); b = "[preview]" in m.bar(); m.keys("p"); c = ("[code]" in m.bar(), off(m))
     m.keys("c"); return [same("Markdown while the diff is hidden: plain source, rendered, plain source", (a, b, c), (True, True, (True, True))), same("c: the change where p was pressed", (shown(m), hunk(m)), ("a_changed.py", 2))]
+
+
+def five():
+    """120 lines, and the same with changes at 2, 10, 40, 70 and 100."""
+    body = [f"line_{i} = {i}" for i in range(1, 121)]
+    new = body[:]
+    for n, l in enumerate((2, 10, 40, 70, 100), 1):
+        new[l - 1] = f"line_{l} = 'n{n}'"
+    return "\n".join(body) + "\n", "\n".join(new) + "\n"
+
+
+OLD, NEW = five()
+THREE = ({"a.py": OLD, "b.py": OLD, "z.py": "z = 1\n"}, {"a.py": NEW, "b.py": NEW, "z.py": "z = 2\n"})
+
+
+def own(name, files, **k):
+    return Merl(name, project=branch(name, *files), **k)
+
+
+@case
+def enter_on_the_open_file(m):
+    with own("enter-open", THREE) as w:
+        w.keys("c", "p", "C-End", "Tab", "Enter"); shown_again = w.bars()
+        w.keys("c"); return [same("p at 2, read to the end, Enter in the list on the open file: the diff", shown_again, True), same("c: nothing skipped", (shown(w), hunk(w)), ("a.py", 3))]
+
+
+@case
+def enter_on_a_file_opened_by_name(m):
+    with own("enter-named", THREE) as w:
+        w.keys("p", "C-e", "=b.py", "Enter", "C-End", "Tab", "Enter"); there = (shown(w), w.bars())
+        w.keys("c"); return [same("Enter in the list on b.py, opened by name: its diff", there, ("b.py", True)), same("c: back to the change left, as today", (shown(w), hunk(w)), ("a.py", 1))]
+
+
+def tall():
+    base = [f"line_{i} = {i}" for i in range(1, 61)]
+    new = base[:10] + [f"added_{i} = {i}" for i in range(1, 81)] + base[10:]
+    new[-3] = "line_58 = 'second'"
+    text = lambda l: "\n".join(l) + "\n"
+    return {"a.py": text(base), "z.py": "z = 1\n"}, {"a.py": text(new), "z.py": "z = 2\n"}
+
+
+@case
+def past_a_tall_change(m):
+    walks = []
+    for name in ("tall-c", "tall-p"):
+        with own(name, tall()) as w:
+            w.keys("t")
+            if name == "tall-p":
+                w.keys("p", *["C-d"] * 8, "p")
+            walks.append([w.keys("c").bar().split("  ")[:2] for _ in range(7)])
+    return [same("p on a change taller than the screen, read past it, p: c walks it as without p", walks[1], walks[0])]
+
+
+@case
+def past_an_answer(m):
+    out = []
+    for back in ((), ("p",)):
+        with own(f"answer{len(back)}", THREE) as w:
+            w.keys("t", *["Down"] * 24, "a", "=why", "Escape", "C-Home"); f = w.dir + "/.git/merl/notes/feat"
+            s = open(f).read().rstrip("\n"); open(f, "w").write(s + "\nagent: because of the cache\n"); time.sleep(1.5)
+            w.keys("c", "c", "p", "C-d", "C-d", *back, "c"); out.append(same("an answer after the change p was pressed on" + (", p again" if back else "") + ": c stops at it", w.has("because of the cache"), True))
+    return out
+
+
+@case
+def branch_switch(m):
+    with own("switch", THREE) as w:
+        w.keys("t", "p", "C-End"); sh(w.dir, "git", "switch", "-qc", "feat2"); time.sleep(1.8); w.settle(); back = (w.bars(), hunk(w))
+        w.keys("c"); return [same("another branch checked out: the diff is drawn again", back, (True, 5)), same("c: nothing skipped", (shown(w), hunk(w)), ("a.py", 2))]
+
+
+@case
+def its_file_leaves_the_review(m):
+    out = []
+    for name, how in (("put back as on main", ("git", "checkout", "-q", "main", "--", "a.py")), ("renamed", ("git", "mv", "a.py", "new_a.py"))):
+        with own("left-" + how[1], THREE) as w:
+            w.keys("t", "p", "C-e", "=b.py", "Enter", "C-End"); sh(w.dir, *how); time.sleep(1.8); w.settle()
+            w.keys("c"); out.append(same(f"p in a.py, b.py read, a.py {name}, c: the first change of b.py", (shown(w), hunk(w)), ("b.py", 1)))
+    return out
+
+
+def two_places():
+    body = [f"line_{i} = {i}" for i in range(1, 161)]
+    new = body[:]
+    for n, l in enumerate((60, 70, 80, 120), 1):
+        new[l - 1] = f"line_{l} = 'n{n}'"
+    text = lambda l: "\n".join(l) + "\n"
+    agent = [l for i, l in enumerate(new, 1) if not 5 <= i <= 34]
+    agent[-1] = "line_160 = 'the agent was here'"
+    return ({"a.py": text(body), "z.py": "z = 1\n"}, {"a.py": text(new), "z.py": "z = 2\n"}), text(agent)
+
+
+@case
+def agent_writes_in_two_places(m):
+    out = []
+    for name, away, want in (("open", ("C-d",), "line_70 = 'n2'"), ("closed", ("C-e", "=z.py", "Enter"), "line_60 = 'n1'")):
+        files, agent = two_places()
+        with own("two-" + name, files) as w:
+            w.keys("t", "p", *away); open(w.dir + "/a.py", "w").write(agent); time.sleep(1.8); w.settle()
+            w.keys("c"); out.append(same(f"p at line 60, its file {name}, the agent writes in two places, c", want in w.line(), True))
+    return out
+
+
+@case
+def the_walk_is_elsewhere(m):
+    with own("elsewhere", THREE) as w:
+        w.keys("t", "c", "C-e", "=b.py", "Enter", *["Down"] * 12, "p", "C-d", "c"); return [same("c to 2 in a.py, b.py by name, p there, c: back to the change left, as today", (shown(w), hunk(w)), ("a.py", 2))]
+
+
+def methods():
+    def text(old):
+        out = ["import os", "", ""]
+        for i in range(1, 5):
+            out += [f"def work_{i}(x):", f"    a = x + {i}", *([f"    log('start {i}')", f"    b = a * {i}"] if old else [f"    b = a * {i + 100}"]), f"    c = b - {i}", "    return c", "", ""]
+        return "\n".join(out) + "\n"
+    return {"a.py": text(True), "z.py": "z = 1\n"}, {"a.py": text(False), "z.py": "z = 2\n"}
+
+
+@case
+def note_on_several_lines(m):
+    with own("lines", methods()) as w:
+        w.keys("t", "p", "Up", "Up", "Home", *["S-Down"] * 4, "a", "=why drop the log", "Escape", "p", "C-Home")
+        return [same("a note on a method that lost lines comes back under its last line", (w.row("why drop the log") == w.row("c = b - 1") + 1 if w.has("why drop the log") else None, w.has(", changed")), (True, False))]
+
+
+@case
+def note_not_saved(m):
+    d = m.dir + "/.git/merl/notes"
+    os.makedirs(d, exist_ok=True); os.chmod(d, 0o500)
+    try:
+        m.keys("t", "c", "p", "a", "=lost", "Escape"); return [same("a note that can't be written says so", ("notes not saved" in m.bar(), "note added" in m.bar()), (True, False))]
+    finally:
+        os.chmod(d, 0o700)
+
+
+def removed():
+    old = "def gone_helper(x):\n    return x\n\n\ndef kept(x):\n    return gone_helper(x) + 1\n\n\ndef last(x):\n    return kept(x)\n"
+    new = "def kept(x):\n    return x + 1\n\n\ndef last(x):\n    return kept(x)\n"
+    b = "from a import {0}\n\n\ndef use():\n    return {1}\n"
+    return {"a.py": old, "b.py": b.format("gone_helper", "gone_helper(2)")}, {"a.py": new, "b.py": b.format("kept", "kept(2) + gone_helper(1)")}
+
+
+@case
+def finds_what_ordinary_merl_finds(m):
+    d, out = branch("finds", *removed()), []
+    for key, more in (("u", []), ("s", ["=gone_helper"]), ("D", ["=kept"]), ("d", [])):
+        seen = []
+        for way, args in (("p", ("b.py", "--review", "-b", "main")), ("ordinary", ("b.py",))):
+            with Merl(f"finds-{key}-{way}", project=d, args=args) as w:
+                w.keys("t", *(["p"] if way == "p" else []), "/", "=gone_helper", "Enter", "Escape", key, *more); time.sleep(0.8); w.settle()
+                seen.append(([l.rstrip() for l in w.screen()[:-3]], w.bars()))
+        out.append(same(f"{key}: the same as in merl without a review", seen[0], seen[1]))
+    return out
+
+
+def classes():
+    def text(old):
+        out = ["import os", ""]
+        for c in range(1, 4):
+            out += [f"class Thing{c}:", f"    name = 'thing {c}'", ""]
+            for i in range(1, 7):
+                out += [f"    def method_{c}_{i}(self, x):", f"        a = x + {i}"]
+                if i % 2 == 0:
+                    out += [f"        old_{k} = a * {k}" for k in range(6)] if old else [f"        new_{c}_{i} = a"]
+                out += [f"        b = a - {i}", f"        d = b * {i}", "        return b", ""]
+        return "\n".join(out) + "\n"
+    return {"a.py": text(True), "z.py": "z = 1\n"}, {"a.py": text(False), "z.py": "z = 2\n"}
+
+
+@case
+def row_under_a_pinned_header(m):
+    moved = []
+    with own("classes", classes()) as w:
+        w.keys("t")
+        for _ in range(9):
+            at, row = int(w.bar().split()[1].split(":")[0]), w.cursor()[1]
+            w.keys("p"); plain = w.cursor()[1]
+            w.keys("p"); back = w.cursor()[1]
+            if at > row and (plain, back) != (row, row):
+                moved.append((at, row, plain, back))
+            w.keys("c")
+    return [same("p and p keep the row at every change of a file with classes (line, row, after p, after p p)", moved, [])]
+
+
+@case
+def typed_then_the_agent_wrote(m):
+    with own("typed", THREE, config="autosave_delay_ms = 60000\n") as w:
+        w.keys("t", "p", "Enter", "=mine "); open(w.dir + "/a.py", "w").write("agent = 1\n" + NEW); time.sleep(1.5); w.settle()
+        w.keys("Escape", "p"); rows = {k: next((l for l in w.screen() if k in l), "") for k in ("line_1 = 1", "mine")}
+        return [same("unsaved text and a write from outside, p, p: the bars are of the text on the screen", ("\u258e" in rows["line_1 = 1"], "\u258e" in rows["mine"]), (False, True))]
 
 
 def stops(m, *before):
