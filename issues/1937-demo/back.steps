@@ -1,0 +1,10 @@
+# 160x50, 80x24 and tokyonight-day, the prototype, src/documents/bulk_edit.py --review. p and p again, on one line
+wait hunk 1/
+key Escape
+sleep 0.3
+key c c c c c
+sleep 1.4
+key p
+sleep 2.2
+key p
+sleep 2.4
