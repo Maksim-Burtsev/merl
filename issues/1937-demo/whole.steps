@@ -1,0 +1,16 @@
+# 160x50, the prototype, src/documents/bulk_edit.py --review. p shows the file, you read it, c goes on with the review
+wait hunk 1/
+key Escape
+sleep 0.3
+key c c c c c
+sleep 1.8
+key p
+sleep 2.0
+key C-u
+sleep 1.4
+key C-d
+sleep 0.9
+key C-d
+sleep 1.4
+key c
+sleep 2.4
