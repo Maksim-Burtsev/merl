@@ -1,0 +1,15 @@
+# 160x50, the prototype, src/documents/bulk_edit.py --review. A note while the diff is hidden: typed under the line, gone after Esc, there in the review
+wait hunk 1/
+key Escape
+sleep 0.3
+key c c c c c
+sleep 1.0
+key p
+sleep 1.4
+key a
+type one query per document, can this be a bulk update?
+sleep 0.7
+key Escape
+sleep 2.2
+key c
+sleep 2.6
