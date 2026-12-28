@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{App, Focus, Mode, PickerKind};
-use crate::buffer::{Buffer, Spans};
+use crate::buffer::{Buffer, PARSE_STEP, Spans};
 use crate::git::{Mark, Review};
 use crate::picker::{PickItem, Picker, Row};
 use crate::search::MAX_HITS;
@@ -334,6 +334,7 @@ pub(super) fn draw_picker(
     };
     let mut lines: Vec<Line> = Vec::new();
     let mut headers = Vec::new();
+    parse_files_of(&rows, &mut picker.bufs, &app.root, review);
     for (i, (row, place)) in rows.iter().zip(&places).enumerate() {
         let base = if files && app.ignored.contains(&row.item.path) {
             base.fg(theme.ghost_fg)
@@ -712,6 +713,19 @@ fn review_mark(
     marks.get(&item.line.checked_sub(1)?).copied()
 }
 
+fn parse_files_of(
+    rows: &[Row],
+    bufs: &mut HashMap<PathBuf, Buffer>,
+    root: &Path,
+    review: Option<&Review>,
+) {
+    for row in rows {
+        if let Some((buf, ..)) = code_line(bufs, root, review, &row.item) {
+            buf.parse_more(Some(PARSE_STEP));
+        }
+    }
+}
+
 fn code_hl<'a>(
     bufs: &'a mut HashMap<PathBuf, Buffer>,
     root: &Path,
@@ -719,6 +733,17 @@ fn code_hl<'a>(
     item: &PickItem,
     theme: &Theme,
 ) -> Option<(&'a Spans, usize)> {
+    let (buf, idx, off) = code_line(bufs, root, review, item)?;
+    buf.paint_to(idx, theme);
+    Some((buf.hl.get(idx)?, off))
+}
+
+fn code_line<'a>(
+    bufs: &'a mut HashMap<PathBuf, Buffer>,
+    root: &Path,
+    review: Option<&Review>,
+    item: &PickItem,
+) -> Option<(&'a mut Buffer, usize, usize)> {
     let quoted = item
         .label
         .get(item.code_at?..)?
@@ -746,6 +771,5 @@ fn code_hl<'a>(
     if line.get(off..off + quoted.len()) != Some(quoted) {
         return None;
     }
-    buf.highlight_to(idx, theme);
-    Some((buf.hl.get(idx)?, off))
+    Some((buf, idx, off))
 }
