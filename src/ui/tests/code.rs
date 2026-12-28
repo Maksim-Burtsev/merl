@@ -1420,6 +1420,44 @@ fn an_unwrapped_pinned_header_is_cut_where_the_code_is() {
     );
 }
 
+#[test]
+fn a_pinned_header_the_branch_added_keeps_its_change_bar_on_the_band() {
+    let mut text = String::from("impl Orders {\n    fn refund() {\n");
+    for i in 0..30 {
+        _ = writeln!(text, "        let a{i} = {i};");
+    }
+    text += "    }\n}\n";
+    let (mut app, mut terminal) = cut_app(&text, 30, 19, 25);
+    app.diff.marks = (1..32).map(|l| (l, Mark::Added)).collect();
+    app.review = Some(crate::git::Review {
+        branch: "feature".into(),
+        base: "main".into(),
+        merge_base: String::new(),
+        files: Vec::new(),
+        deleted: std::sync::Arc::default(),
+        added: std::sync::Arc::default(),
+        note: None,
+    });
+    let theme = no_cursor(crate::theme::DEFAULT);
+    let (screen, _) = press(&mut app, &mut terminal, KeyCode::Null);
+    assert_eq!(
+        screen[..2],
+        ["1 impl Orders {", "2\u{258e}    fn refund() {"]
+    );
+    assert!(screen[2].contains('\u{258e}'), "{screen:#?}");
+    let buf = terminal.backend().buffer();
+    assert_eq!(buf[(2, 1)].fg, Color::Green);
+    for y in [0, 1] {
+        assert!(
+            (0..30).all(|x| buf[(x, y)].bg == theme.line_hl),
+            "the band is one colour, not the added line's green"
+        );
+    }
+    app.review = None;
+    let (screen, _) = press(&mut app, &mut terminal, KeyCode::Null);
+    assert_eq!(screen[1], "2     fn refund() {", "only in a review");
+}
+
 fn cut_app(text: &str, w: u16, h: u16, line: usize) -> (App, Terminal<TestBackend>) {
     let (mut app, mut terminal) = pinned_app(text, w, h);
     app.line = line;

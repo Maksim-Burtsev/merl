@@ -53,5 +53,5 @@ wait ✓   M service.py
 │                            │
 │                            │
 └ 8 files · +59 −39 ─────────┘
-app/service.py  44:18  [code]  hunk 4/4  viewed 3/7  viewed                                                                                                                        14:32
+app/service.py  44:18  [code]  hunk 4/4  viewed 3/7                                                                                                                                14:32
 cursor (x,y,shown) 50,27,0

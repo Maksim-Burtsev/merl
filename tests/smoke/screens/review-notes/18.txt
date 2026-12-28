@@ -52,6 +52,6 @@ wait app/refunds.py  18:1  [code]
 │                            │
 │                            │
 │                            │
-└────────────────────────────┘
+└ 8 files · +59 −39 ─────────┘
 app/refunds.py  18:1  [code]  hunk 1/1  viewed 1/7                                                                                                                                 14:32
 cursor (x,y,shown) 32,22,0

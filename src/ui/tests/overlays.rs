@@ -720,6 +720,32 @@ fn review_panel_colours_off_draws_the_plain_panel() {
 }
 
 #[test]
+fn review_panel_totals_are_the_same_with_any_number_of_notes() {
+    let mut app = review_app(&[("new.rs", 'A', 41, 0), ("store.rs", 'M', 18, 39)]);
+    let theme = crate::theme::load(crate::theme::DEFAULT).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(185, 55)).unwrap();
+    let totals = "\u{2514} 2 files \u{b7} +59 \u{2212}39 \u{2500}\u{2500}";
+    for n in [0, 1, 2, 12] {
+        app.notes.list = (0..n)
+            .map(|first| crate::app::notes::Note {
+                path: "store.rs".into(),
+                first,
+                last: first,
+                quote: vec![String::new()],
+                text: "why".into(),
+                by_agent: false,
+                replies: Vec::new(),
+            })
+            .collect();
+        terminal.draw(|f| super::draw(f, &mut app, &theme)).unwrap();
+        let r = rows(&terminal);
+        assert!(r[r.len() - 2].starts_with(totals), "{n} notes: {r:#?}");
+        let marked = r.iter().any(|row| row.contains("\u{270e} M store.rs"));
+        assert_eq!(marked, n > 0, "{n} notes: {r:#?}");
+    }
+}
+
+#[test]
 fn review_panel_drops_the_totals_that_do_not_fit() {
     let mut app = review_app(&[("store.rs", 'M', 123_456, 654_321)]);
     let theme = crate::theme::load(crate::theme::DEFAULT).unwrap();

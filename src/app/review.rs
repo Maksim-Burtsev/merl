@@ -527,10 +527,8 @@ impl App {
             return;
         };
         if self.viewed.remove(&rel).is_some() {
-            self.message = "not viewed".into();
             self.save_viewed();
         } else {
-            self.message = "viewed".into();
             self.mark_viewed(Some(rel));
         }
     }

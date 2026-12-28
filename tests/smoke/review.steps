@@ -48,11 +48,11 @@ key Enter d
 wait refund_amount: via import app/refunds.py
 key [
 wait app/service.py  44:18  [code]  hunk 4/4
-caption m puts the tick on the open file and takes it off (#162)
+caption m puts the tick on the open file and takes it off (#162), and the counter alone says so (#1690)
 key m
 wait ✓   M service.py
 key m
-wait not viewed
+wait viewed 2/7
 caption on through the chart; the redrawn PNG is skipped (#77), the deleted script opens read-only
 key c
 wait values.yaml  25:1  [code]  hunk 1/1
@@ -163,7 +163,7 @@ wait refund_by_hand.py  1:1  [code]  read-only  hunk 0/0
 key Tab Up*10 Enter
 wait app/refunds.py  1:1  [code]  hunk 1/1
 key m
-wait not viewed
+wait viewed 3/7
 key c
 wait app/refunds.py  12:1
 key c

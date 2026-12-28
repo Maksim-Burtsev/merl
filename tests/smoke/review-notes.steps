@@ -79,8 +79,9 @@ run printf '# merl notes\n\napp/service.py:40\n>         return order\nkeep this
 merl --review=agent/refund app/service.py:40
 wait keep this one
 run d=.git/merl/branches/agent/refund/orders; [ -d $d ] || d=.; f=$d/app/service.py; { printf 'import logging\nimport os\n'; sed '40s/return order/return self.get(order_id)/' $f; } > $f.new && mv $f.new $f
-# the tree's counts after the edit come from a thread, after the note's (changed) (#1036)
-wait 8 files · +62 −40 · 1 note
+# the tree's counts after the edit come from a thread, after the note's (changed) (#1036); the
+# border under them holds no count of the notes (#1848)
+wait 8 files · +62 −40
 # A note finds its own line after a reopen by the version of the file it was written on (#1594).
 # A note on mark_paid's `return order`, line 33, seven lines below get's alike one, on the agent's
 # uncommitted edits; with merl closed, the agent adds seven lines above get and commits, so get's

@@ -23,7 +23,7 @@ merl snapshot: review-notes
 │                            │           note.id != note_id]
 │                            │45         if len(keep) == len(self.notes):
 │                            │46             return False
-└ 3 files · +5 −8 · 2 notes ─┘47         self.notes = keep
+└ 3 files · +5 −8 ───────────┘47         self.notes = keep
 store.py  40:1  [code]  hunk 2/2  viewed 0/3
 
 ==== 80x24 tokyonight-moon styles
@@ -49,7 +49,7 @@ ahhhhhhhhhhhhhhhhhhhhhhhhhhhhajjjhhhhhhhhhhhhhnhlhhhhhkkkhhhhhhnnhmmmmnuuuuuhkkh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhajjjhhhhhhhhhhhhnuuhnnhhhhhhhhlhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhajjjhhhhhhhhkkhtttlhhhhlhnnhtttlmmmmnuuuuulnhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhajjjhhhhhhhhhhhhvvvvvvhKKKKKhhhhhhhhhhhhhhhhhhhhhhh
-aiiiiiiiiiiiiiiiiiiiiiiiiiiiaajjjhhhhhhhhmmmmnuuuuuhnhhhhhhhhhhhhhhhhhhhhhhhhhhh
+aiiiiiiiiiiiiiiiiiaaaaaaaaaaaajjjhhhhhhhhmmmmnuuuuuhnhhhhhhhhhhhhhhhhhhhhhhhhhhh
 LLLLLLLLMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
 a fg #82aaff bg #222436
 b fg #82aaff bg #222436 BOLD
@@ -114,7 +114,7 @@ aggggggggggggggggggggggggggggaiiigggggggggggggkgggggggjjjggggggjjgkkkkgggggggjjg
 aggggggggggggggggggggggggggggaiiiggggggggggggggggkkggggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggaiiiggggggggjjgaaagggggggkkgaaagkkkkggggggggggggggg
 aggggggggggggggggggggggggggggaiiiggggggggggggjjjjjjgkkkkkggggggggggggggggggggggg
-ahhhhhhhhhhhhhhhhhhhhhhhhhhhaaiiiggggggggkkkkgggggggkggggggggggggggggggggggggggg
+ahhhhhhhhhhhhhhhhhaaaaaaaaaaaaiiiggggggggkkkkgggggggkggggggggggggggggggggggggggg
 yyyyyyyyzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
 a fg #6639ba bg #ffffff
 b fg #6639ba bg #ffffff BOLD
@@ -175,7 +175,7 @@ z fg #f6f8fa bg #5094e4
 │                            │50
 │                            │51     def find(self, needle: str) -> list[Note]:
 │                            │52         """Every note whose text contains `needle`, case-insensitively."""
-└ 3 files · +5 −8 · 2 notes ─┘53         lowered = needle.lower()
+└ 3 files · +5 −8 ───────────┘53         lowered = needle.lower()
 store.py  40:1  [code]  hunk 2/2  viewed 0/3
 
 ==== 120x33 tokyonight-moon styles
@@ -210,7 +210,7 @@ ahhhhhhhhhhhhhhhhhhhhhhhhhhhhaqqqhhhhhhhhAAAAAAhwwwwhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhaqqqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhaqqqhhhhyyyhaaaaurrrrshvvvvvvshzzzuhsshzzzzuBBBBushhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhaqqqhhhhhhhhvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvhhhhhhhhhhhhh
-aiiiiiiiiiiiiiiiiiiiiiiiiiiiaaqqqhhhhhhhhhhhhhhhhshhhhhhhsaaaaauuhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+aiiiiiiiiiiiiiiiiiaaaaaaaaaaaaqqqhhhhhhhhhhhhhhhhshhhhhhhsaaaaauuhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 PPPPPPPPQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ
 a fg #82aaff bg #222436
 b fg #82aaff bg #222436 BOLD
@@ -288,7 +288,7 @@ aggggggggggggggggggggggggggggannnggggggggqqqqqqgoooogggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggannnggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggannnggggqqqgaaaagooooggggggggggoooggoogoooogrrrrggggggggggggggggggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggannnggggggggppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppggggggggggggg
-ahhhhhhhhhhhhhhhhhhhhhhhhhhhaannnggggggggggggggggoggggggggaaaaaggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+ahhhhhhhhhhhhhhhhhaaaaaaaaaaaannnggggggggggggggggoggggggggaaaaaggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 zzzzzzzzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 a fg #6639ba bg #ffffff
 b fg #6639ba bg #ffffff BOLD
@@ -372,7 +372,7 @@ A fg #f6f8fa bg #5094e4
 │                            │
 │                            │
 │                            │
-└ 3 files · +5 −8 · 2 notes ─┘
+└ 3 files · +5 −8 ───────────┘
 store.py  40:1  [code]  hunk 2/2  viewed 0/3
 
 ==== 185x55 tokyonight-moon styles
@@ -429,7 +429,7 @@ ahhhhhhhhhhhhhhhhhhhhhhhhhhhhahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 ahhhhhhhhhhhhhhhhhhhhhhhhhhhhahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-aiiiiiiiiiiiiiiiiiiiiiiiiiiiaahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+aiiiiiiiiiiiiiiiiiaaaaaaaaaaaahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 MMMMMMMMNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN
 a fg #82aaff bg #222436
 b fg #82aaff bg #222436 BOLD
@@ -526,7 +526,7 @@ aggggggggggggggggggggggggggggagggggggggggggggggggggggggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggaggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggaggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 aggggggggggggggggggggggggggggaggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-ahhhhhhhhhhhhhhhhhhhhhhhhhhhaaggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+ahhhhhhhhhhhhhhhhhaaaaaaaaaaaaggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 yyyyyyyyzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
 a fg #6639ba bg #ffffff
 b fg #6639ba bg #ffffff BOLD
