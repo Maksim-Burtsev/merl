@@ -425,14 +425,6 @@ pub fn language_id<'a>(path: &'a Path, text: &str) -> &'a str {
     known_language_id(path, text).unwrap_or_else(|| extension(path))
 }
 
-const BASH_FILES: &[&str] = &[
-    ".bashrc",
-    ".bash_profile",
-    ".bash_logout",
-    ".bash_aliases",
-    ".profile",
-];
-
 pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
     let name = (path.file_name().and_then(|n| n.to_str())).unwrap_or_default();
     let python = |first: &str| {
@@ -455,7 +447,7 @@ pub fn known_language_id(path: &Path, text: &str) -> Option<&'static str> {
         "c" => "c",
         "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "sh" | "bash" => "shellscript",
-        _ if BASH_FILES.contains(&name) => "shellscript",
+        _ if crate::buffer::BASH_FILES.contains(&name) => "shellscript",
         "m" if crate::search::objc_m(text) => "objective-c",
         "mm" => "objective-cpp",
         _ if crate::treesitter::php(path) => "php",
