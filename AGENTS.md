@@ -142,8 +142,8 @@ with its issue closed, or waits under `needs-owner` (see `docs/agents/merging.md
    without them rustup downloads a toolchain into that `HOME`, and `d` loses the sysroot and the
    crate registry the user's merl reads.
 5. Before a push, `tools/ci-local`: every job of `.github/workflows/ci.yml`, which calls it step
-   by step (`tools/ci-local clippy tests` runs only those), and the Deny workflow's `cargo deny`
-   (`deny`), stopping non-zero at the first that fails. A change a user can see adds its
+   by step (`tools/ci-local clippy tests` runs only those), and the Deny workflow's `deny` and
+   `licences`, stopping non-zero at the first that fails. A change a user can see adds its
    changelog entry as a file of its own, `changes/N.md`, `N` the issue (two issues, two files),
    never into `CHANGELOG.md`, whose `## [Unreleased]` stays empty until a release gathers the
    files: so parallel PRs never conflict on it. The file is the heading and the entry as the
