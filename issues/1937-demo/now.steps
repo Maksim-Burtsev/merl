@@ -1,0 +1,8 @@
+# 160x50, merl 0.12.1, src/documents/bulk_edit.py --review. Today p does nothing on code
+wait hunk 1/
+key Escape
+sleep 0.3
+key c c c c c
+sleep 1.8
+key p
+sleep 2.6
