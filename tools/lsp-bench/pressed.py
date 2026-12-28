@@ -660,11 +660,11 @@ def config(job, lang, home):
     return env
 
 
-def serves(merl, env, job):
+def servers_said(merl, env, job):
     done = subprocess.run([merl, "--servers"], cwd=job["top"], env=env, capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(f"`merl --servers` exited {done.returncode}: {done.stderr.strip()}")
-    return job["cmd"][0] in done.stdout.split()
+    return done.stdout
 
 
 @contextlib.contextmanager
@@ -696,7 +696,7 @@ def session(job, lang, merl, home, meter, *args):
 
 
 def play(job, lang, merl, home, meter, minutes):
-    if not serves(merl, config(job, lang, home), job):
+    if job["cmd"][0] not in servers_said(merl, config(job, lang, home), job).split():
         return None
     with session(job, lang, merl, home, meter) as (pane, begun, meters, left):
         rows, presses = pressing(pane, job["top"], job["cursors"], begun, begun + minutes * 60)

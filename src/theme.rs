@@ -1127,7 +1127,7 @@ mod tests {
         assert!(!old_setting_let_be.language_servers);
         std::fs::write(
             &path,
-            "language_servers = true\n[servers]\npython = \"pylsp -v\"\nrust = false\n",
+            "language_servers = true\n[servers]\npython = \"pylsp -v\"\nrust = false\ngo = true\n",
         )
         .unwrap();
         let servers = config_from(Some(&path)).unwrap();
@@ -1137,6 +1137,7 @@ mod tests {
             ServerSetting::Command("pylsp -v".into())
         );
         assert_eq!(servers.servers["rust"], ServerSetting::On(false));
+        assert_eq!(servers.servers["go"], ServerSetting::On(true));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
