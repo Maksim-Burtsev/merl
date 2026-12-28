@@ -90,7 +90,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
         panel.draw_box(frame, theme, base, lesson);
     }
     draw_status(frame, app, theme, status);
-    draw_overlays(frame, app, theme, (area, main), base);
+    draw_overlays(frame, app, theme, (area, main, code), base);
     force_emoji_widths(frame);
     if let Some(cell) = app
         .cursor_cell
@@ -140,14 +140,14 @@ fn draw_overlays(
     frame: &mut Frame,
     app: &mut App,
     theme: &Theme,
-    (area, main): (Rect, Rect),
+    (area, main, code): (Rect, Rect, Rect),
     base: Style,
 ) {
     let over = if app.tutor.is_some() { main } else { area };
+    let gutter = u16::try_from(code::digits(app.buf.lines.len()) + 1).unwrap_or(0);
     if app.picker.is_some() {
         let home = main.width.saturating_sub(TREE_W);
         let (list, share) = if app.show_tree && home >= 80 {
-            let gutter = u16::try_from(code::digits(app.buf.lines.len()) + 1).unwrap_or(0);
             (
                 Rect {
                     x: main.x + TREE_W + gutter,
@@ -162,7 +162,12 @@ fn draw_overlays(
         draw_picker(frame, app, theme, list, share, base);
     }
     if app.mode == Mode::Help {
-        draw_help(frame, app, theme, over, base);
+        let beside = app.show_tree.then(|| Rect {
+            x: code.x + gutter,
+            width: code.width.saturating_sub(gutter),
+            ..over
+        });
+        draw_help(frame, app, theme, (over, beside), base);
     }
 }
 

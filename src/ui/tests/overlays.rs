@@ -1366,6 +1366,39 @@ fn a_visit_to_the_code_leaves_the_tree_cursor_where_it_was() {
 }
 
 #[test]
+fn help_stands_against_the_line_numbers_when_it_fits_right_of_the_tree() {
+    let theme = crate::theme::load(crate::theme::DEFAULT).unwrap();
+    let mut app = deep_app();
+    app.mode = crate::app::Mode::Help;
+    let sides = |app: &mut App, w: u16| {
+        let mut terminal = Terminal::new(TestBackend::new(w, 30)).unwrap();
+        terminal.draw(|f| super::draw(f, app, &theme)).unwrap();
+        let (left, y) = cell_at(&terminal, "\u{250c}merl");
+        let buf = terminal.backend().buffer();
+        let right = (left..w).find(|&x| buf[(x, y)].symbol() == "\u{2510}");
+        (left, right.unwrap() + 1)
+    };
+    let numbers = 3;
+    let (left, right) = sides(&mut app, 200);
+    assert_eq!(left, 30 + numbers);
+    let fits = right;
+    let centred = |w: u16| (w - (right - left)).div_ceil(2);
+    assert_eq!(sides(&mut app, fits), (left, fits));
+    assert_eq!(sides(&mut app, fits - 1).0, centred(fits - 1));
+
+    app.focus = crate::app::Focus::Tree;
+    app.tree.reveal(std::path::Path::new(
+        "a/b/c/d/e/f/g/h/TotpAuthenticationManager.java",
+    ));
+    assert_eq!(sides(&mut app, 200).0, 50 + numbers, "a widened tree");
+    assert_eq!(sides(&mut app, fits).0, centred(fits));
+
+    app.focus = crate::app::Focus::Code;
+    app.show_tree = false;
+    assert_eq!(sides(&mut app, 200).0, centred(200), "no tree");
+}
+
+#[test]
 fn a_terminal_too_narrow_to_widen_keeps_the_tree_at_30_columns() {
     let mut app = deep_app();
     app.tree.reveal(std::path::Path::new(
