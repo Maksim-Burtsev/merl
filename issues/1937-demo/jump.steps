@@ -1,0 +1,18 @@
+# 160x50, the prototype, src/documents/bulk_edit.py --review. another changed file by name: the diff stays hidden there too, [ comes back, c goes on
+wait hunk 1/
+key Escape
+sleep 0.3
+key c c c c c
+sleep 1.0
+key p
+sleep 1.2
+key o
+sleep 0.5
+type cachi
+sleep 0.6
+key Enter
+sleep 2.0
+key [
+sleep 1.6
+key c
+sleep 2.4
