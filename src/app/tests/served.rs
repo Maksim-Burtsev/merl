@@ -333,6 +333,33 @@ fn d_anywhere_in_the_definition_s_name_asks_for_implementations_but_for_itself()
 }
 
 #[test]
+fn d_right_after_a_word_asks_at_its_last_letter_and_on_the_word_where_the_cursor_is() {
+    let (dir, mut a, log) = served("word-end", &json!({}));
+    std::fs::write(dir.join("a.py"), "'\u{e9}', make()\nmake\n").unwrap();
+    for (line, col, asked) in [
+        (0, 6, 5),
+        (0, 8, 7),
+        (0, 9, 8),
+        (0, 10, 8),
+        (1, 0, 0),
+        (1, 4, 3),
+    ] {
+        d_at(&mut a, "a.py", line, col);
+        let sent = got(&log);
+        let last = sent
+            .iter()
+            .rfind(|m| m["method"] == "textDocument/definition");
+        let position = &last.unwrap()["params"]["position"];
+        let sent = (&position["line"], &position["character"]);
+        assert_eq!(
+            sent,
+            (&json!(line), &json!(asked)),
+            "the cursor at {line}:{col}"
+        );
+    }
+}
+
+#[test]
 fn a_definition_on_the_cursor_s_line_at_another_word_is_a_jump_along_the_line() {
     let code = "ys = [y for y in range(3)]\ndouble = lambda x:x\n";
     for (line, col, name, lands, said) in [
@@ -1624,7 +1651,7 @@ fn esc_or_a_move_drops_a_press_waiting_for_the_server_to_read_the_project() {
             &mut a,
             &json!({
                 "initialized": [{ "send": [progress("begin")] }],
-                "textDocument/didClose": [{ "send": [progress("report")] }],
+                "textDocument/didOpen": [{}, { "send": [progress("report")] }],
                 "textDocument/definition": [{ "result": null }],
             }),
         );
@@ -1647,7 +1674,7 @@ fn esc_or_a_move_drops_a_press_waiting_for_the_server_to_read_the_project() {
         assert!(!a.message.starts_with("searching"), "{tag}: {}", a.message);
         a.jump_to(&dir.join("b.py"), 1);
         a.tick();
-        until(|| methods(&log).contains(&"textDocument/didClose".to_owned()));
+        until(|| about(&log, &dir.join("b.py")) == ["textDocument/didOpen"]);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(asks(), 1, "{tag}: the dropped press is not asked again");
         assert_eq!(counted(&mut a), ["dropped/Python/pyright/waited"], "{tag}");
@@ -1694,24 +1721,28 @@ fn shown_once(a: &mut App, log: &Path, file: &Path) {
 }
 
 #[test]
-fn a_file_no_longer_shown_is_closed_in_its_server_before_d_asks_from_another() {
+fn a_file_no_longer_shown_and_rewritten_is_sent_again_before_d_asks_from_another() {
     let (dir, mut a, _) = served("left", &json!({}));
     let b = dir.join("b.py");
     let log = serve(&mut a, &definition(&at_(&uri(&b), 6, 4)));
     shown_once(&mut a, &log, &b);
-    a.jump_to(&dir.join("a.py"), 1);
-    a.tick();
+    shown_once(&mut a, &log, &dir.join("a.py"));
     std::fs::write(&b, format!("\n\n{B}")).unwrap();
     d_on(&mut a, "a.py", "value = make");
     answered(&mut a);
     assert_eq!(
         about(&log, &b),
-        ["textDocument/didOpen", "textDocument/didClose"],
-        "the server reads b.py from disk once merl no longer shows it"
+        ["textDocument/didOpen", "textDocument/didChange"],
+        "the server is told what b.py says on disk once merl no longer shows it"
     );
-    let sent = methods(&log);
-    let at = |m: &str| sent.iter().position(|s| s == m);
-    assert!(at("textDocument/didClose") < at("textDocument/definition"));
+    let all = got(&log);
+    let at = |m: &str| all.iter().position(|s| s["method"] == m).unwrap();
+    let changed = at("textDocument/didChange");
+    assert_eq!(
+        all[changed]["params"]["contentChanges"][0]["text"],
+        format!("\n\n{B}")
+    );
+    assert!(changed < at("textDocument/definition"));
 }
 
 #[test]
@@ -1731,39 +1762,45 @@ fn a_file_saved_on_screen_is_changed_in_its_server_not_closed() {
 }
 
 #[test]
-fn a_file_left_for_a_binary_one_is_closed_and_opened_again_on_return() {
-    let (dir, mut a, log) = served("binary", &json!({}));
+fn a_file_left_for_a_binary_one_stays_open_in_its_server_and_follows_the_disk() {
+    let (dir, mut a, _) = served("binary", &json!({}));
     let b = dir.join("b.py");
+    let log = serve(&mut a, &definition(&at_(&uri(&b), 4, 4)));
     std::fs::write(dir.join("pic.bin"), b"\0\x01\x02").unwrap();
     shown_once(&mut a, &log, &b);
     a.jump_to(&dir.join("pic.bin"), 1);
     a.tick();
-    a.jump_to(&b, 1);
-    a.tick();
-    until(|| about(&log, &b).len() > 2);
+    std::fs::write(&b, format!("\n\n{B}")).unwrap();
+    d_at(&mut a, "a.py", 2, 8);
     assert_eq!(
         about(&log, &b),
-        [
-            "textDocument/didOpen",
-            "textDocument/didClose",
-            "textDocument/didOpen"
-        ]
+        ["textDocument/didOpen", "textDocument/didChange"]
     );
 }
 
 #[test]
-fn a_file_left_for_another_project_is_closed_in_its_own_server() {
-    let (dir, mut a, log) = projects("left-other", &json!({}));
+fn a_file_left_for_another_project_stays_open_in_its_own_server() {
+    let manifest = uri(&Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"));
+    let (dir, mut a, log) = projects("left-other", &definition(&at_(&manifest, 0, 0)));
     let (p1, p2) = (dir.join("p1/m.py"), dir.join("p1/p2/m.py"));
     shown_once(&mut a, &log, &p1);
     shown_once(&mut a, &log, &p2);
-    a.jump_to(&p1, 1);
-    a.tick();
-    until(|| about(&log, &p2).len() > 1);
-    assert_eq!(
-        about(&log, &p2),
-        ["textDocument/didOpen", "textDocument/didClose"]
-    );
+    for file in ["p1/m.py", "p1/p2/m.py"] {
+        a.jump_to(&dir.join(file), 1);
+        a.tick();
+        d_at(&mut a, file, 0, 0);
+        a.tick();
+    }
+    for file in [&p1, &p2] {
+        assert_eq!(
+            about(&log, file),
+            ["textDocument/didOpen", "textDocument/definition"]
+        );
+    }
+    std::fs::write(&p1, "\nx = 1\n").unwrap();
+    let written = notify::Event::new(notify::EventKind::Any).add_path(p1.clone());
+    a.background.servers.as_mut().unwrap().on_disk(&written);
+    until(|| about(&log, &p1).ends_with(&["textDocument/didChange".to_owned()]));
     assert_eq!(pids(&log).len(), 2, "one server per project");
 }
 
@@ -2261,6 +2298,51 @@ fn a_go_file_goes_to_gopls_at_its_module_and_a_jump_into_the_standard_library_op
     let open = all.iter().find(|m| m["method"] == "textDocument/didOpen");
     assert_eq!(open.unwrap()["params"]["textDocument"]["languageId"], "go");
     assert_eq!(counted(&mut a), ["jump/Go/gopls/waited"]);
+}
+
+#[test]
+fn a_go_file_its_build_line_leaves_out_says_so_and_any_other_failure_names_gopls() {
+    let tagged = "// Copyright\n\n//go:build pprof\n// +build pprof\n\npackage app\n\nvar a = b\n";
+    let plain = "package app\n\n//go:build pprof\nvar a = b\n";
+    let (dir, mut a) = project_app(
+        "served-go-build",
+        &[
+            ("go.mod", "module example.com/app\n"),
+            ("tagged.go", tagged),
+            ("plain.go", plain),
+            ("built_linux.go", &tagged.replace("pprof", "!pprof")),
+            ("newer.go", &tagged.replace("pprof", "go1.99")),
+        ],
+    );
+    a.no_external();
+    let no_package = format!(
+        "no package metadata for file {}",
+        uri(&dir.join("tagged.go"))
+    );
+    for (file, message, said) in [
+        (
+            "tagged.go",
+            no_package.as_str(),
+            "b: not in the build (//go:build pprof)",
+        ),
+        ("plain.go", &no_package, "b: gopls failed"),
+        ("built_linux.go", &no_package, "b: gopls failed"),
+        (
+            "newer.go",
+            &no_package,
+            "b: not in the build (//go:build go1.99)",
+        ),
+        ("tagged.go", "boom", "b: gopls failed"),
+    ] {
+        let error = json!({ "code": 0, "message": message });
+        let on = json!({ "textDocument/definition": [{ "error": error }] });
+        serve_as(&mut a, &on, ("go", "gopls"));
+        d_on(&mut a, file, "= b");
+        a.col = 8;
+        press(&mut a, KeyCode::Char('d'), KeyModifiers::NONE);
+        answered(&mut a);
+        assert_eq!(a.message, said, "{file}: {message}");
+    }
 }
 
 #[test]

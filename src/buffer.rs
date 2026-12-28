@@ -67,6 +67,11 @@ pub struct Format {
     pub readonly: Option<&'static str>,
 }
 
+pub fn text_of(bytes: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
+    let binary = bytes.iter().take(NUL_SNIFF_BYTES).any(|&b| b == 0);
+    (!binary).then(|| String::from_utf8_lossy(bytes.strip_prefix(BOM).unwrap_or(bytes)))
+}
+
 pub struct FileText {
     path: PathBuf,
     lines: Vec<String>,
@@ -77,7 +82,7 @@ pub struct FileText {
 
 impl FileText {
     pub fn of(path: PathBuf, bytes: &[u8]) -> Self {
-        if bytes[..bytes.len().min(NUL_SNIFF_BYTES)].contains(&0) {
+        let Some(text) = text_of(bytes) else {
             return Self {
                 path,
                 lines: vec![String::new()],
@@ -91,8 +96,7 @@ impl FileText {
                 syntax: None,
                 disk_hash: 0,
             };
-        }
-        let text = String::from_utf8_lossy(bytes.strip_prefix(BOM).unwrap_or(bytes));
+        };
         let lossy = matches!(text, std::borrow::Cow::Owned(_));
         let mut lines: Vec<String> = text
             .split('\n')
